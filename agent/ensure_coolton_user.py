@@ -12,6 +12,10 @@ def ensure_coolton_user_in_channel(client, channel_id: str) -> None:
     coolton_user_id = os.environ.get("COOLTON_USER_ID")
     if not coolton_user_id or not channel_id:
         return
+    from agent.rfc_tags import join_error
+
+    if join_error(channel_id):  # RFC 2i: never into a channel tagged no-agents-as-members
+        return
     try:
         if _is_member(client, channel_id, coolton_user_id):
             return

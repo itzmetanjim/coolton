@@ -135,17 +135,38 @@ def _channel_param(params: dict) -> str:
     return value if isinstance(value, str) else ""
 
 
-def channel_read_error(channel_id: str, current_channel_id: str) -> str | None:
+def channel_read_error(channel_id: str, current_channel_id: str, thread_ts: str = "",
+                       current_thread_ts: str = "", content: bool = True) -> str | None:
     """None if `channel_id` may be read for a request made in
     `current_channel_id`, else the reason it can't. A user id (reading
-    cooltonUser's DM with that person) is never readable."""
+    cooltonUser's DM with that person) is never readable.
+
+    `content`: reading messages (the thread `thread_ts`, or the whole channel), which a
+    channel's RFC 2i tags can rule out (agent.rfc_tags.read_error); metadata (name,
+    topic, description, members) is never restricted by them."""
     if not channel_id:
         return "a channel id is required."
-    if channel_id == current_channel_id:
-        return None
     if _USER_ID_RE.match(channel_id):
         return "Reading DMs, private channels, or external conversations is not allowed."
-    return assert_readable_channel(channel_id, current_channel_id)
+    if channel_id != current_channel_id:
+        denied = assert_readable_channel(channel_id, current_channel_id)
+        if denied:
+            return denied
+    if content:
+        from agent.rfc_tags import read_error
+
+        return read_error(channel_id, current_channel_id, thread_ts, current_thread_ts)
+    return None
+
+
+# Methods that act in the channel they name (posting, reacting, pinning, uploading): never
+# in a channel tagged no-agents-as-members (RFC 2i, agent.rfc_tags.member_error).
+ACTING_METHODS = {
+    "chat.meMessage", "chat.postEphemeral", "chat.postMessage", "chat.scheduleMessage", "chat.update",
+    "pins.add", "pins.remove", "reactions.add", "reactions.remove", "files.completeUploadExternal",
+}
+# Content reads that are metadata only, which RFC 2i tags never restrict.
+_METADATA_READS = {"conversations.info", "conversations.members"}
 
 
 def api_error_note(res_json: dict) -> str:
@@ -157,7 +178,8 @@ def api_error_note(res_json: dict) -> str:
     return ""
 
 
-def check_api_call(method: str, params: dict, current_channel_id: str, requester_id: str = "") -> str | None:
+def check_api_call(method: str, params: dict, current_channel_id: str, requester_id: str = "",
+                   current_thread_ts: str = "") -> str | None:
     """None if slack_api_call(_as_bot_tool) may make this call, else an
     "Error: ..." string to hand back to the model."""
     if method not in ALLOWED_API_METHODS:
@@ -168,12 +190,35 @@ def check_api_call(method: str, params: dict, current_channel_id: str, requester
     if "token" in params:
         return "Error: api_parameters must not include a token."
     channel = _channel_param(params)
+    from agent import rfc_tags
+
+    targets = [channel] if channel else []
+    if method == "files.completeUploadExternal" and isinstance(params.get("channels"), str):
+        targets += [c.strip() for c in params["channels"].split(",") if c.strip()]
+    if method in ACTING_METHODS | CHANNEL_CHANGE_METHODS:
+        for target in targets:
+            denied = rfc_tags.member_error(target)
+            if denied:
+                return f"Error: {method} refused for {target}: {denied}."
+    if method == "conversations.join" and channel:
+        denied = rfc_tags.join_error(channel)
+        if denied:
+            return f"Error: conversations.join refused: {denied}."
+    if method == "conversations.invite" and channel:
+        own = {os.environ.get("COOLTON_BOT_ID"), os.environ.get("COOLTON_USER_ID")} - {None, ""}
+        invited = {u.strip() for u in str(params.get("users") or "").split(",")}
+        if own & invited:
+            denied = rfc_tags.join_error(channel)
+            if denied:
+                return f"Error: conversations.invite refused: {denied}."
     if method in CHANNEL_READ_METHODS:
-        denied = channel_read_error(channel, current_channel_id)
+        thread = str(params.get("ts") or "") if method == "conversations.replies" else ""
+        denied = channel_read_error(channel, current_channel_id, thread, current_thread_ts,
+                                    content=method not in _METADATA_READS)
         if denied:
             return f"Error: {method} refused — {denied}"
     if method in CHANNEL_CHANGE_METHODS:
-        denied = channel_read_error(channel, current_channel_id)
+        denied = channel_read_error(channel, current_channel_id, content=False)
         if denied:
             return (
                 f"Error: {method} refused for {channel or 'that channel'}: it must be a public channel or the "
@@ -219,7 +264,16 @@ def file_info_read_error(file_info: dict, current_channel_id: str, requester_id:
         shared_in.update(file_info.get(key) or [])
     if current_channel_id and current_channel_id in shared_in:
         return None
-    if public_shares or file_info.get("channels") or file_info.get("is_public"):
+    public_in = set(public_shares) | set(file_info.get("channels") or [])
+    if public_in:
+        # Readable through a public channel, unless every one it's in is tagged
+        # no-agent-reads (RFC 2i: that channel's messages are never context elsewhere).
+        from agent import rfc_tags
+
+        if all(rfc_tags.tags_for(c).has(rfc_tags.READS) for c in public_in):
+            return "that file is only shared in channels tagged `!--no-agent-reads--!` (RFC 2i)."
+        return None
+    if file_info.get("is_public"):
         return None
     return "that file isn't shared in this conversation or in a public channel, and you didn't upload it."
 

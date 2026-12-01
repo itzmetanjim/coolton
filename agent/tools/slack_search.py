@@ -86,11 +86,23 @@ def search_slack_messages(
         res_json = response.json()
         if not res_json.get("ok"):
             return f"Slack API error: {res_json}"
-        messages = [
-            m for m in (res_json.get("messages") or {}).get("matches", [])
-            if (current_channel_id and (m.get("channel") or {}).get("id") == current_channel_id)
-            or _is_public_search_channel(m.get("channel") or {})
-        ][:count]
+        from agent import rfc_tags
+
+        messages = []
+        for m in (res_json.get("messages") or {}).get("matches", []):
+            channel = m.get("channel") or {}
+            if not ((current_channel_id and channel.get("id") == current_channel_id)
+                    or _is_public_search_channel(channel)):
+                continue
+            # RFC 2i: asides are never context, and a no-agent-reads channel is never
+            # searched (its tags looked up only for matches that would otherwise be kept).
+            if rfc_tags.ignored_text(m.get("text") or ""):
+                continue
+            if rfc_tags.tags_for(channel.get("id") or "").has(rfc_tags.READS):
+                continue
+            messages.append(m)
+            if len(messages) >= count:
+                break
         if not messages:
             return "No Slack messages found."
         lines = []
@@ -177,6 +189,10 @@ def _join_channel_as_bot(bot_token: str, channel_id: str) -> bool:
         ch = info.get("channel") or {}
         if ch.get("is_org_shared") or ch.get("is_ext_shared") or ch.get("is_private"):
             return False
+        from agent.rfc_tags import join_error
+
+        if join_error(channel_id):
+            return False
         response = requests.post(
             f"{SLACK_API}/conversations.join",
             json={"channel": channel_id},
@@ -194,6 +210,7 @@ def read_conversation_history(
     cursor: str = "",
     thread_ts: str = "",
     current_channel_id: str = "",
+    current_thread_ts: str = "",
 ) -> str:
     """Read recent messages from a Slack channel, or replies within a thread.
 
@@ -211,6 +228,11 @@ def read_conversation_history(
     if not channel_id:
         return "Error: channel_id is required"
     denied = assert_readable_channel(channel_id, current_channel_id)
+    if denied:
+        return f"Error: {denied}"
+    from agent import rfc_tags
+
+    denied = rfc_tags.read_error(channel_id, current_channel_id, thread_ts, current_thread_ts)
     if denied:
         return f"Error: {denied}"
     try:
@@ -253,7 +275,7 @@ def read_conversation_history(
             user = m.get("user") or m.get("username") or "bot"
             subtype = m.get("subtype", "")
             text = m.get("text", "") or ""
-            if subtype == "channel_join":
+            if subtype == "channel_join" or rfc_tags.ignored_text(text):
                 continue
             text = text.replace("\n", " ")
             text, mentions_bot = _neutralize_self_mentions(text)

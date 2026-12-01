@@ -7,6 +7,7 @@ from logging import Logger
 from slack_bolt import BoltContext, Say, SayStream
 from slack_sdk import WebClient
 
+from agent import rfc_tags
 from agent.code_channel_store import CODE_CHANNEL_THREAD_TS, is_code_channel
 from agent.leave_thread_store import is_thread_engaged
 from agent.stop_store import is_stop_command
@@ -34,6 +35,8 @@ PING_GROUP_MENTION_RE = re.compile(r"<!(channel|here|everyone)>|<!subteam\^")
 # attached, and a thread reply also sent to the channel. Every other subtype (edits,
 # deletes, joins, ...) is skipped.
 _ANSWERED_SUBTYPES = {None, "file_share", "thread_broadcast"}
+# Slack's notice that a channel's topic or description (purpose) changed.
+_TOPIC_SUBTYPES = {"channel_topic", "channel_purpose", "group_topic", "group_purpose"}
 
 if not os.environ.get("COOLTON_BOT_ID"):
     _module_logger.warning(
@@ -52,6 +55,13 @@ def handle_message(
     set_status,  # SetStatus — unused, we call API directly
 ):
     """Handle messages sent to the agent via DM or in threads the bot is part of."""
+
+    # A channel's topic or description changed: its RFC 2i tags may have too.
+    if event.get("subtype") in _TOPIC_SUBTYPES:
+        channel = event.get("channel") or context.channel_id or ""
+        rfc_tags.forget(channel)
+        rfc_tags.enforce(channel, refresh=True)
+        return
 
     if event.get("subtype") not in _ANSWERED_SUBTYPES or is_ignored(context, event):
         return
@@ -80,11 +90,11 @@ def handle_message(
                              say=say, say_stream=say_stream, set_status=set_status)
         return
 
-    # ## double-hash: never process or respond to a message starting with "##",
-    # not even commands like !stop. Checked before !stop so "## !stop" is
-    # ignored rather than halting runs.
-    if text.strip().startswith("##"):
-        logger.info(f"Ignoring message starting with '##': {text}")
+    # Asides: never process or respond to a message starting with "##" (RFC i), ";;" or
+    # "aside ##" (RFC 2i), not even commands like !stop. Checked before !stop so
+    # "## !stop" is ignored rather than halting runs.
+    if rfc_tags.ignored_text(text):
+        logger.info(f"Ignoring an aside (##, ;; or aside ##): {text[:80]}")
         return
 
     channel_id = context.channel_id
@@ -174,6 +184,16 @@ def handle_message(
     # there's no engagement step to gate on.
     if not at_channel_level and not is_thread_engaged(channel_id, thread_ts, is_dm):
         logger.info(f"Ignoring message in unjoined thread {thread_ts} ({channel_id})")
+        return
+    # RFC 2i, checked only now that the message is one coolton would answer (every channel
+    # message reaches this handler): no-agents-as-members leaves the channel and does
+    # nothing else (!stop above still works: tags never override it).
+    if not is_dm and rfc_tags.enforce(channel_id):
+        return
+    # no-agent-thread-subscriptions: a thread joined before the tag landed isn't followed
+    # any more (a mention still gets an answer, through app_mentioned).
+    if not is_dm and not at_channel_level and rfc_tags.subscription_error(channel_id):
+        logger.info(f"Not following thread {thread_ts} in {channel_id}: no-agent-thread-subscriptions")
         return
 
     pass_to_private_hooks(event)

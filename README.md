@@ -117,6 +117,12 @@ two things only: bare social replies & one-line factual lookups ("hi", "what is 
   run in progress instead of racing a second, separate turn.
 - **`!stop`**: halts every coolton run in a thread immediately, keeping context of what was
   already done.
+- **agent rule tags (RFC 2i)**: a channel's topic or description can carry
+  `!--no-agents-as-members--!` (coolton leaves and never rejoins), `!--no-agent-reads--!`
+  (no reading its messages beyond the thread it was asked in), `!--no-agent-thread-subscriptions--!`
+  (no following threads there) or `!--no-agents--!` (all three), in normal or Unicode tag
+  characters. `@coolton !rfc` shows what it found. Messages starting with `##`, `;;` or
+  `aside ##` are never answered or read (`agent/rfc_tags.py`).
 - **DMs, channel @mentions, and the Assistant panel**: all three surfaces are supported with the
   same turn pipeline.
 - **App Home**: settings, custom instructions, BYOK endpoints, and MCP server management.
@@ -299,6 +305,8 @@ third (`oauth-server.service`, `oauth_server.py`).
 - **assistant panel**: add the agent via Slack's _add agent_.
 - **`!stop`**: mention the bot with exactly `!stop` (or just `!stop` in a DM) to halt every
   coolton run in that thread immediately.
+- **`!rfc`**: mention the bot with `!rfc` to see the RFC 2i agent rule tags in the channel's
+  topic and description, which field each came from, the rules in force and anything ignored.
 
 ask coolton to use or make skills directly: _"create a skill for summarizing standups"_ or
 _"use the summarize-channel skill on #general"_. ask it to build things: _"make a website for

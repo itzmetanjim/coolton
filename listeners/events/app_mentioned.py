@@ -4,7 +4,9 @@ from logging import Logger
 from slack_bolt import BoltContext, Say, SayStream
 from slack_sdk import WebClient
 
+from agent import rfc_tags
 from agent.code_channel_store import CODE_CHANNEL_THREAD_TS, is_code_channel
+from agent.mention_ids import as_coolton_mention
 from agent.ensure_coolton_user import ensure_coolton_user_in_channel
 from agent.leave_thread_store import join_thread
 from agent.stop_store import is_stop_command
@@ -45,8 +47,14 @@ def handle_app_mentioned(
             return
 
         text = event.get("text", "")
-        if text.strip().startswith("##"):
-            logger.info(f"Ignoring message starting with '##': {text}")
+        # RFC i/2i: a message starting with `##`, `;;` or `aside ##` is never answered.
+        if rfc_tags.ignored_text(text):
+            logger.info(f"Ignoring an aside (##, ;; or aside ##): {text[:80]}")
+            return
+        # RFC 2i no-agents-as-members: leave and do nothing else, except honor !stop.
+        if (event.get("channel_type") != "im"
+                and not is_stop_command(as_coolton_mention(text), os.environ.get("COOLTON_BOT_ID", ""))
+                and rfc_tags.enforce(channel_id)):
             return
         pass_to_private_hooks(event)
 
@@ -65,7 +73,6 @@ def handle_app_mentioned(
         bot_id = os.environ.get("COOLTON_BOT_ID", "")
         # Commands work after a mention of either of coolton's bots (agent.mention_ids);
         # the model still gets the message exactly as written.
-        from agent.mention_ids import as_coolton_mention
         command_text = as_coolton_mention(text)
 
         # !stop: immediately halt every coolton run in this thread. Must be the
@@ -110,7 +117,8 @@ def handle_app_mentioned(
         if held_by_private_hooks(client, event, channel_id, thread_ts):
             return
 
-        # Silently make sure cooltonUser is a member of this channel (not in DMs).
+        # Silently make sure cooltonUser is a member of this channel (not in DMs; never
+        # one whose RFC 2i tags rule joining out, see ensure_coolton_user_in_channel).
         if event.get("channel_type") != "im":
             ensure_coolton_user_in_channel(client, channel_id)
 
@@ -119,7 +127,8 @@ def handle_app_mentioned(
         # but does NOT join — we only respond again when mentioned again. A
         # code channel's channel level has no thread to join — it already
         # responds to everything by definition.
-        if not at_channel_level and event["ts"] == thread_ts:
+        # Not in a channel tagged no-agent-thread-subscriptions (RFC 2i).
+        if not at_channel_level and event["ts"] == thread_ts and rfc_tags.subscription_error(channel_id) is None:
             join_thread(channel_id, thread_ts)
 
         # The bot mention stays in the text verbatim — the model is taught to read

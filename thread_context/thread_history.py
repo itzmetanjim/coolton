@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 
 from pydantic_ai.messages import ModelRequest, ModelResponse, UserPromptPart, TextPart
 
+from agent import rfc_tags
+
 logger = logging.getLogger(__name__)
 
 MAX_TOTAL = 500
@@ -136,7 +138,9 @@ def build_unseen_messages(
     in a thread coolton already has context in, where people kept talking
     without mentioning it. None if there are none (or the fetch failed).
 
-    Skips the message being answered, "##" asides, coolton's own messages
+    Skips the message being answered, asides ("##", ";;", "aside ##"; and in a channel
+    tagged no-agent-reads + no-agent-thread-subscriptions, anything not mentioning
+    coolton, agent.rfc_tags.context_allowed), coolton's own messages
     (the bot and cooltonUser — its replies are already in history as its own
     turns), and anything whose text is already in history.
     """
@@ -159,7 +163,7 @@ def build_unseen_messages(
             continue
         if ts <= after or msg.get("ts") == exclude_ts:
             continue
-        if not _has_content(msg) or text.strip().startswith("##") or msg.get("user") in own_ids:
+        if not _has_content(msg) or not rfc_tags.context_allowed(channel_id, msg) or msg.get("user") in own_ids:
             continue
         if text.strip() and text.strip() in seen_text:
             continue
@@ -191,14 +195,15 @@ def build_thread_context(
     if fetched is None:
         return None
 
-    # "##"-prefixed messages are never processed or responded to (see
+    # Asides ("##", ";;", "aside ##") are never processed or responded to (see
     # listeners/events/message.py / app_mentioned.py) — they must stay out of the
     # model's context too, not just skip triggering a response, or a private
     # aside dropped into a thread leaks in the moment a real message pulls this
-    # thread's history for the first time.
+    # thread's history for the first time. In a channel tagged both no-agent-reads
+    # and no-agent-thread-subscriptions only messages mentioning coolton go in (RFC 2i).
     prior = [
         m for m in fetched
-        if m.get("ts") != exclude_ts and _has_content(m) and not (m.get("text") or "").strip().startswith("##")
+        if m.get("ts") != exclude_ts and _has_content(m) and rfc_tags.context_allowed(channel_id, m)
     ]
     if not prior:
         return None

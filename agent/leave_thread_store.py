@@ -25,7 +25,13 @@ def leave_thread(channel_id: str, thread_ts: str) -> str:
 
 
 def join_thread(channel_id: str, thread_ts: str) -> str:
-    """Mark a thread as joined - bot will respond to every message here until told to leave."""
+    """Mark a thread as joined - bot will respond to every message here until told to leave.
+    Refused in a channel tagged no-agent-thread-subscriptions (RFC 2i, agent.rfc_tags)."""
+    from agent.rfc_tags import subscription_error
+
+    blocked = subscription_error(channel_id)
+    if blocked:
+        return f"Can't join this thread: {blocked}."
     key = f"{channel_id}:{thread_ts}"
     with leave_thread_lock:
         data = _load_store()

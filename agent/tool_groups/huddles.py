@@ -99,7 +99,7 @@ def _other_huddle_channel(ctx: RunContext[AgentDeps], channel: str) -> str:
     channel's huddle must be in a public channel, which anyone in the workspace may join, so
     nobody can use coolton to get into a private call. Returns the id or an "Error: ..." line."""
     if not (channel or "").strip():
-        return ctx.deps.channel_id
+        return _huddle_tags_error(ctx.deps.channel_id) or ctx.deps.channel_id
     from agent.tools.slack_info import _resolve_channel_id
     from agent.tools.slack_search import assert_readable_channel
 
@@ -109,7 +109,18 @@ def _other_huddle_channel(ctx: RunContext[AgentDeps], channel: str) -> str:
     refused = assert_readable_channel(target, ctx.deps.channel_id)
     if refused:
         return f"Error: you only join huddles in public channels (or this conversation's): {refused}"
-    return target
+    return _huddle_tags_error(target) or target
+
+
+def _huddle_tags_error(channel_id: str) -> str | None:
+    """A huddle is acting in its channel, and its chat is that channel's messages: not in
+    one tagged no-agents-as-members or no-agent-reads (RFC 2i)."""
+    from agent import rfc_tags
+
+    refused = rfc_tags.member_error(channel_id)
+    if not refused and rfc_tags.tags_for(channel_id).has(rfc_tags.READS):
+        refused = "this channel's topic or description has `!--no-agent-reads--!` (RFC 2i)"
+    return f"Error: can't join a huddle there: {refused}." if refused else None
 
 
 def leave_huddle_tool(ctx: RunContext[AgentDeps]) -> str:

@@ -140,6 +140,10 @@ def _dispatch_wake(
     if channel_id == WEB_CHANNEL_ID:
         _wake_web(thread_ts, user_id, banner, prompt, owner_id)
     else:
+        from agent.rfc_tags import member_error
+        if member_error(channel_id):  # RFC 2i no-agents-as-members: coolton doesn't act there
+            logger.warning("Not waking coolton in %s: tagged no-agents-as-members", channel_id)
+            return
         _wake_slack(channel_id, thread_ts, user_id, banner, prompt, owner_id)
 
 

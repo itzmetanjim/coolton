@@ -242,6 +242,10 @@ def _fire_task(task_id: str):
     if is_banned(task["user_id"]):
         logger.warning("Scheduled task %s: owner %s is banned; not firing", task_id, task["user_id"])
         return
+    from agent.rfc_tags import member_error
+    if member_error(task["channel_id"]):
+        logger.warning("Scheduled task %s: %s is tagged no-agents-as-members; not firing", task_id, task["channel_id"])
+        return
 
     bot_token = os.environ.get("SLACK_BOT_TOKEN")
     if not bot_token:
@@ -695,6 +699,19 @@ def start_scheduler(app):
         except Exception:
             logger.exception("Background job polling failed")
 
+    def poll_rfc_tags_job():
+        # RFC 2i: refresh the agent rule tags of every channel coolton is in (Slack sends no
+        # topic events for channels the bot itself isn't in) and leave any tagged
+        # no-agents-as-members.
+        try:
+            from agent.rfc_tags import poll_memberships
+
+            left = poll_memberships()
+            if left:
+                logger.info("RFC 2i poll: left %d channel(s) tagged no-agents-as-members", left)
+        except Exception:
+            logger.exception("RFC 2i tag poll failed")
+
     _scheduler.add_job(check_reminders, "interval", seconds=30, id="check_reminders")
     _scheduler.add_job(poll_background_jobs_job, "interval", seconds=5, id="poll_background_jobs")
     _scheduler.add_job(check_token_rotation, "interval", seconds=15 * 60, id="check_token_rotation")
@@ -711,6 +728,9 @@ def start_scheduler(app):
     _scheduler.add_job(
         refresh_mcp_health_job, "interval", seconds=MCP_HEALTH_INTERVAL_SECONDS,
         id="refresh_mcp_health", next_run_time=_datetime.now(),
+    )
+    _scheduler.add_job(
+        poll_rfc_tags_job, "interval", seconds=10 * 60, id="poll_rfc_tags", next_run_time=_datetime.now(),
     )
     _scheduler.start()
     _sync_cron_jobs()
