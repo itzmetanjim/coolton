@@ -148,6 +148,14 @@ reached through a browser instead of chat. a few things underpin that:
   coolton's already working on folds into that run instead of racing a second one
   (`agent.active_runs` / `agent.steering_store`, shared in-memory with the Slack side since the
   web UI runs in the same process, not a separate one).
+- **a markdown composer** (`web/static/editor.js`): a formatting toolbar, or type markdown and it
+  formats as you go; what's sent is markdown, and your messages render as markdown like coolton's.
+  A message shows the moment you send it (with "Thinking…" until the first step), and what you've
+  typed in each session (New session too) is kept in the browser until you send it.
+- **settings** (`web/settings.py`, `web/static/settings.js`): everything the Slack App Home does
+  (policy, BYOK endpoints and defaults, custom instructions, MCP servers, reminders, the fallback
+  cache), from the gear on your profile card. The policy opt-in is answered right in the
+  conversation, with the same prompt Slack shows.
 - **a real progress view, not `{key=value}`**: tool calls, args, and results stream as structured
   JSON events instead of a truncated flattened string, rendered as an expandable step timeline.
 
