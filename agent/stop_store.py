@@ -28,11 +28,18 @@ def request_stop(channel_id: str, thread_ts: str) -> None:
             del _stop_times[k]
 
 
+def request_stop_channel(channel_id: str) -> None:
+    """Stop every run already going in any thread of `channel_id` (coolton leaving a
+    channel tagged no-agents-as-members, agent.rfc_tags)."""
+    request_stop(channel_id, "*")
+
+
 def stop_requested_for(channel_id: str, thread_ts: str, run_started_at: float) -> bool:
-    """True if a !stop was requested in this thread after this run started."""
+    """True if a !stop was requested in this thread, or for its whole channel, after
+    this run started."""
     with _lock:
-        ts = _stop_times.get((channel_id, thread_ts))
-        return ts is not None and ts > run_started_at
+        times = [_stop_times.get((channel_id, thread_ts)), _stop_times.get((channel_id, "*"))]
+        return any(ts is not None and ts > run_started_at for ts in times)
 
 
 def is_stop_command(text: str, bot_id: str = "") -> bool:

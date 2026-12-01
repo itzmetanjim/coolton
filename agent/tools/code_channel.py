@@ -67,7 +67,10 @@ def _add_code_channel_bot(client, channel_id: str) -> bool:
     """Invite the code channel app's bot to `channel_id` so Slack accepts an origin
     there. False if it can't be (a DM, or invites are restricted)."""
     from agent.mention_ids import CODE_CHANNEL_BOT_ID
+    from agent.rfc_tags import join_error
 
+    if join_error(channel_id):  # RFC 2i: an agent of coolton's never joins a tagged channel
+        return False
     try:
         client.conversations_invite(channel=channel_id, users=CODE_CHANNEL_BOT_ID)
     except Exception as e:

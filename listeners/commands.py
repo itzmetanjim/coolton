@@ -1,4 +1,4 @@
-"""`!help` and `!connections`: chat commands answered ephemerally, like `!stop`,
+"""`!help`, `!connections` and `!rfc`: chat commands answered ephemerally, like `!stop`,
 without starting a turn."""
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-COMMANDS = ("!help", "!connections")
+COMMANDS = ("!help", "!connections", "!rfc")
 
 
 def parse_command(text: str, bot_id: str = "") -> str | None:
@@ -28,13 +28,15 @@ def help_text() -> str:
         "• `!help`: this list",
         "• `!stop`: stop everything i'm running in this thread",
         "• `!connections`: your MCP servers and model endpoints, with their status",
+        "• `!rfc`: the RFC 2i agent rule tags i found in this channel's topic and description, "
+        "and what they stop me doing",
         "",
         "*in a message*",
         "• `[!WITH:tag]`: force a class of model for that turn, e.g. `[!WITH:vision]`",
         "• `[!DEBUG]`: after the reply, get a breakdown of where the time went",
         "• `[!FAST]`: answer quickly instead of researching carefully",
         "• `[!FLAGTHIS]`: try coolton's \"are you a person\" check on yourself",
-        "• start a message with `##` and i'll ignore it",
+        "• start a message with `##`, `;;` or `aside ##` and i'll ignore it",
         "",
         "custom instructions, your own models (BYOK) and MCP servers are in my *Home* tab.",
     ])
@@ -91,7 +93,12 @@ def connections_text(user_id: str) -> str:
 
 
 def respond(client, command: str, channel_id: str, user_id: str, thread_ts: str | None) -> None:
-    text = help_text() if command == "!help" else connections_text(user_id)
+    if command == "!rfc":
+        from agent.rfc_tags import report
+
+        text = report(channel_id)
+    else:
+        text = help_text() if command == "!help" else connections_text(user_id)
     try:
         client.chat_postEphemeral(channel=channel_id, user=user_id, text=text, thread_ts=thread_ts or None)
     except Exception:

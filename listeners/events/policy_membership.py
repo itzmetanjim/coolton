@@ -6,7 +6,14 @@ from agent.policy_consent import POLICY_CHANNEL_ID, record_consent, revoke_conse
 
 
 def handle_member_joined_channel(client: WebClient, event: dict, logger: Logger):
-    """Joining #coolton grants the user's policy consent."""
+    """Joining #coolton grants the user's policy consent. coolton (its bot or cooltonUser)
+    added to a channel tagged no-agents-as-members leaves it at once (RFC 2i)."""
+    import os
+
+    from agent import rfc_tags
+
+    if event.get("user") in {os.environ.get("COOLTON_BOT_ID"), os.environ.get("COOLTON_USER_ID")} - {None, ""}:
+        rfc_tags.enforce(event.get("channel") or "", refresh=True)
     if event.get("channel") != POLICY_CHANNEL_ID:
         return
     user_id = event.get("user")

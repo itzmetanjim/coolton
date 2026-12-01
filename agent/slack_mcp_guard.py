@@ -89,9 +89,20 @@ def guard_args(name: str, args: dict[str, Any], deps: Any) -> tuple[dict[str, An
     if name in BLOCKED_SLACK_MCP_TOOLS:
         return None, f"Error: {name} isn't available to coolton."
     if name in _CHANNEL_READ_TOOLS:
-        denied = channel_read_error(str(args.get(_CHANNEL_READ_TOOLS[name]) or ""), current)
+        thread = str(args.get("message_ts") or "") if name in ("slack_read_thread", "slack_get_reactions") else ""
+        denied = channel_read_error(str(args.get(_CHANNEL_READ_TOOLS[name]) or ""), current, thread,
+                                    getattr(deps, "thread_ts", "") or "",
+                                    content=name != "slack_list_channel_members")
         if denied:
             return None, f"Error: {name} refused — {denied}"
+    elif args.get("channel_id"):
+        # Anything else naming a channel acts in it (posting, scheduling, reacting,
+        # uploading): never in one tagged no-agents-as-members (RFC 2i).
+        from agent.rfc_tags import member_error
+
+        denied = member_error(str(args["channel_id"]))
+        if denied:
+            return None, f"Error: {name} refused — {denied}."
     if name in _CHANNEL_LISTING_TOOLS:
         param, default = _CHANNEL_LISTING_TOOLS[name]
         types = {t.strip() for t in str(args.get(param) or default).split(",") if t.strip()}

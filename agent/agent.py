@@ -297,7 +297,11 @@ def invite_coolton_user_to_channel(ctx: RunContext[AgentDeps]) -> str:
         return "Error: COOLTON_USER_ID not configured."
     if not bot_token:
         return "Error: SLACK_BOT_TOKEN not configured."
-        
+    from agent.rfc_tags import join_error
+    denied = join_error(channel_id)
+    if denied:
+        return f"Error: {denied}."
+
     url = "https://slack.com/api/conversations.invite"
     headers = {
         "Authorization": f"Bearer {bot_token}",
@@ -1309,13 +1313,18 @@ def summarize_thread_tool(ctx: RunContext[AgentDeps], channel_id: str = "", thre
     # always means "summarize that other Slack thread", which is inherently
     # Slack-specific regardless of what platform is running this turn.
     if not channel_id and not thread_ts:
+        if getattr(_surface(ctx.deps), "name", "slack") == "slack":
+            from agent.rfc_tags import read_error
+            denied = read_error(ctx.deps.channel_id, ctx.deps.channel_id, ctx.deps.thread_ts, ctx.deps.thread_ts)
+            if denied:
+                return f"Error: {denied}"
         return _surface(ctx.deps).summarize()
     if not channel_id:
         channel_id = ctx.deps.channel_id
     if not thread_ts:
         thread_ts = ctx.deps.thread_ts
     from agent.slack_access import channel_read_error
-    denied = channel_read_error(channel_id, ctx.deps.channel_id)
+    denied = channel_read_error(channel_id, ctx.deps.channel_id, thread_ts, ctx.deps.thread_ts)
     if denied:
         return f"Error: {denied}"
     user_token = ctx.deps.user_token or os.environ.get("SLACK_USER_TOKEN")
@@ -1336,7 +1345,7 @@ def list_channel_threads_tool(ctx: RunContext[AgentDeps], channel_id: str = "", 
     if not channel_id:
         channel_id = ctx.deps.channel_id
     from agent.slack_access import channel_read_error
-    denied = channel_read_error(channel_id, ctx.deps.channel_id)
+    denied = channel_read_error(channel_id, ctx.deps.channel_id, current_thread_ts=ctx.deps.thread_ts)
     if denied:
         return f"Error: {denied}"
     user_token = ctx.deps.user_token or os.environ.get("SLACK_USER_TOKEN")
@@ -1582,7 +1591,8 @@ def read_conversation_history_tool(
         thread_ts: If set, read replies in that thread instead of the channel.
     """
     from agent.tools.slack_search import read_conversation_history
-    return read_conversation_history(channel_id, limit, cursor, thread_ts, current_channel_id=ctx.deps.channel_id)
+    return read_conversation_history(channel_id, limit, cursor, thread_ts, current_channel_id=ctx.deps.channel_id,
+                                     current_thread_ts=ctx.deps.thread_ts)
 
 
 @agent.tool
@@ -1978,7 +1988,7 @@ def _prepare_slack_api_call(ctx: RunContext[AgentDeps], method: str, api_paramet
     from agent.slack_access import check_api_call
     if not is_valid_method(method):
         return None, f"Error: invalid Slack API method {method!r} — pass just the method name, e.g. 'chat.postMessage'."
-    denied = check_api_call(method, parsed_parameters, ctx.deps.channel_id, ctx.deps.user_id)
+    denied = check_api_call(method, parsed_parameters, ctx.deps.channel_id, ctx.deps.user_id, ctx.deps.thread_ts)
     if denied:
         return None, denied
     if method == "chat.postMessage":

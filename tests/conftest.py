@@ -77,6 +77,29 @@ def _isolated_leave_thread_store(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_rfc_tags(tmp_path, monkeypatch):
+    """RFC 2i tags (agent.rfc_tags) are read from Slack per channel: every channel is a
+    plain, untagged public one unless a test sets `rfc_tags.TEST_CHANNELS[id]` to a
+    channel object (with "topic"/"purpose") or to an exception for an unreadable one."""
+    from agent import rfc_tags
+
+    channels: dict = {}
+
+    def fake_info(channel_id):
+        found = channels.get(channel_id, {})
+        if isinstance(found, Exception):
+            raise found
+        return {"id": channel_id, "is_private": False, **found}
+
+    rfc_tags._cache.clear()
+    monkeypatch.setattr(rfc_tags, "_info", fake_info)
+    monkeypatch.setattr(rfc_tags, "TEST_CHANNELS", channels, raising=False)
+    monkeypatch.setattr(rfc_tags, "LEFT_FILE", str(tmp_path / "rfc_left_channels.json"))
+    yield
+    rfc_tags._cache.clear()
+
+
+@pytest.fixture(autouse=True)
 def _fresh_mention_claims():
     """Mentions are answered once per message (agent.mention_ids), and tests reuse
     the same message timestamps."""
