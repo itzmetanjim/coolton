@@ -18,6 +18,14 @@
     <g id="i-trash"><path d="M4 7h16"/><path d="M9.5 7V5.2a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V7"/><path d="M6.5 7v12a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V7"/></g>
     <g id="i-plus"><path d="M12 5v14"/><path d="M5 12h14"/></g>
     <g id="i-download"><path d="M12 4v12"/><path d="M6.5 10.5 12 16l5.5-5.5"/><path d="M4.5 19.5h15"/></g>
+    <g id="i-gear"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></g>
+    <g id="i-x"><path d="M6 6l12 12"/><path d="M18 6 6 18"/></g>
+    <g id="i-link"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></g>
+    <g id="i-ul"><path d="M9 6h11"/><path d="M9 12h11"/><path d="M9 18h11"/><circle cx="4.5" cy="6" r="1" fill="currentColor"/><circle cx="4.5" cy="12" r="1" fill="currentColor"/><circle cx="4.5" cy="18" r="1" fill="currentColor"/></g>
+    <g id="i-ol"><path d="M10 6h10"/><path d="M10 12h10"/><path d="M10 18h10"/><path d="M4 4.5h1.5V9"/><path d="M3.5 14.5c.4-.6 1-.9 1.6-.8.8.1 1.2.8.9 1.5L3.5 18.5H6.5"/></g>
+    <g id="i-quote"><path d="M5 7v10"/><path d="M10 9h9"/><path d="M10 15h7"/></g>
+    <g id="i-codeblock"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="m9.5 10-2.5 2 2.5 2"/><path d="m14.5 10 2.5 2-2.5 2"/></g>
+    <g id="i-code"><path d="m8.5 8-4 4 4 4"/><path d="m15.5 8 4 4-4 4"/></g>
   </defs>
 </svg>
 
@@ -27,6 +35,8 @@
   </button>
 
   <aside id="sidebar" class="sidebar">
+    <div id="sidebarResizer" class="sidebar-resizer" role="separator" aria-orientation="vertical"
+         aria-label="Resize the sidebar" tabindex="0" title="Drag to resize · double-click to reset"></div>
     <div class="sidebar-head">
       <img class="brand-mark" src="/static/coolton.png" alt="">
       <span class="brand-name">coolton web (beta)</span>
@@ -63,8 +73,28 @@
 
     <form id="composer" class="composer">
       <div id="attachmentTray" class="attachment-tray" hidden></div>
+      <div class="composer-box">
+      <div id="formatBar" class="format-bar" role="toolbar" aria-label="Formatting">
+        <button type="button" class="fmt-btn" data-format="bold" title="Bold (Ctrl/Cmd+B)" aria-label="Bold" aria-pressed="false"><b>B</b></button>
+        <button type="button" class="fmt-btn" data-format="italic" title="Italic (Ctrl/Cmd+I)" aria-label="Italic" aria-pressed="false"><i>I</i></button>
+        <button type="button" class="fmt-btn" data-format="strike" title="Strikethrough (Ctrl/Cmd+Shift+X)" aria-label="Strikethrough" aria-pressed="false"><s>S</s></button>
+        <span class="fmt-sep" aria-hidden="true"></span>
+        <button type="button" class="fmt-btn" data-format="code" title="Inline code (Ctrl/Cmd+E)" aria-label="Inline code" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24"><use href="#i-code"/></svg></button>
+        <button type="button" class="fmt-btn" data-format="link" title="Link (Ctrl/Cmd+K)" aria-label="Link" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24"><use href="#i-link"/></svg></button>
+        <span class="fmt-sep" aria-hidden="true"></span>
+        <button type="button" class="fmt-btn" data-format="ul" title="Bulleted list" aria-label="Bulleted list" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24"><use href="#i-ul"/></svg></button>
+        <button type="button" class="fmt-btn" data-format="ol" title="Numbered list" aria-label="Numbered list" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24"><use href="#i-ol"/></svg></button>
+        <button type="button" class="fmt-btn" data-format="quote" title="Quote" aria-label="Quote" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24"><use href="#i-quote"/></svg></button>
+        <button type="button" class="fmt-btn" data-format="codeblock" title="Code block" aria-label="Code block" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24"><use href="#i-codeblock"/></svg></button>
+        <div id="linkPopover" class="link-popover" hidden>
+          <input id="linkText" class="link-field" placeholder="Text" aria-label="Link text">
+          <input id="linkUrl" class="link-field" placeholder="https://" aria-label="Link address">
+          <button type="button" id="linkSave" class="link-save">Add link</button>
+        </div>
+      </div>
       <div class="composer-row">
-        <textarea id="composerInput" class="composer-input" placeholder="Message coolton" rows="1"></textarea>
+        <div id="composerInput" class="composer-input md" contenteditable="true" role="textbox"
+             aria-multiline="true" aria-label="Message coolton" data-placeholder="Message coolton" spellcheck="true"></div>
         <div class="composer-actions">
           <button type="button" id="attachBtn" class="icon-btn" title="Attach a file" aria-label="Attach a file">
             <svg class="icon" viewBox="0 0 24 24"><use href="#i-clip"/></svg>
@@ -78,8 +108,9 @@
           </button>
         </div>
       </div>
+      </div>
       <div class="composer-foot">
-        <p class="composer-hint">Enter to send &middot; Shift+Enter for a new line &middot; send while it&rsquo;s working to steer it</p>
+        <p class="composer-hint">Enter to send &middot; Shift+Enter for a new line &middot; type markdown or use the toolbar &middot; send while it&rsquo;s working to steer it</p>
         <span id="statusStateComposer" class="status-state status-state--composer">
           <span class="state-dot"></span><span class="status-state-text">Idle</span>
         </span>
@@ -96,12 +127,37 @@
         <img class="actor-avatar" alt="">
         <span class="actor-name">You</span>
       </div>
-      <div class="row-text"></div>
+      <div class="row-text md"></div>
       <div class="row-attachments"></div>
       <div class="row-reactions"></div>
     </div>
   </div>
 </template>
+
+<div id="settingsOverlay" class="settings-overlay" hidden>
+  <div class="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settingsHeading">
+    <header class="settings-header">
+      <h2 id="settingsHeading" class="settings-heading">Settings</h2>
+      <button type="button" id="settingsClose" class="settings-close" aria-label="Close settings">
+        <svg class="icon" viewBox="0 0 24 24"><use href="#i-x"/></svg>
+      </button>
+    </header>
+    <div class="settings-body">
+      <nav class="settings-nav" aria-label="Settings sections">
+        <label class="settings-search">
+          <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          <input id="settingsSearch" type="search" placeholder="Search" aria-label="Search settings" autocomplete="off">
+        </label>
+        <div id="settingsTabs" class="settings-tabs" role="tablist"></div>
+        <a href="/oauth/logout" class="settings-signout">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 16.5 5.5 12 10 7.5"/><path d="M5.5 12H15"/></svg>
+          <span>Sign out</span>
+        </a>
+      </nav>
+      <section id="settingsPanel" class="settings-panel" role="tabpanel"></section>
+    </div>
+  </div>
+</div>
 
 <template id="tpl-turn">
   <div class="row row-agent turn working">
@@ -156,6 +212,8 @@
 <script src="/static/vendor/hljs-lang/diff.min.js"></script>
 <script src="/static/vendor/hljs-lang/xml.min.js"></script>
 <script src="/static/vendor/hljs-lang/css.min.js"></script>
+<script src="/static/editor.js"></script>
+<script src="/static/settings.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

@@ -106,8 +106,8 @@
     }
   }
 
-  function renderMarkdown(text) {
-    const raw = marked.parse(convertShortcodesHTML(text || ''));
+  function renderMarkdown(text, opts) {
+    const raw = marked.parse(convertShortcodesHTML(text || ''), (opts && opts.breaks) ? { breaks: true } : undefined);
     // A <template> parses without loading anything, so blocked images never fetch.
     const template = document.createElement('template');
     template.innerHTML = DOMPurify.sanitize(raw, { ADD_ATTR: ['target', 'rel'] });
@@ -193,6 +193,13 @@
   let pendingAttachments = []; // [{id, url, name, mime, size}]
   let isWorking = false;
   let isStopping = false;
+  // Messages shown the moment they're sent, before the server echoes them back as
+  // user_message events: [{text, userNode, turnNode, failed}]. The turn row each one
+  // opened ("Thinking…") becomes the real turn when turn_start (or anything else that
+  // needs a turn) arrives.
+  let pendingSends = [];
+  let pendingTurnEl = null;
+  let policyConsented = null; // from /api/me; the opt-in card asks until this is true
 
   // ---------------------------------------------------------------------
   // API helpers
@@ -235,10 +242,15 @@
     img.alt = '';
     const name = document.createElement('span');
     name.textContent = me.display_name;
-    const logout = document.createElement('a');
-    logout.href = '/oauth/logout';
-    logout.textContent = 'Sign out';
-    userFooterEl.append(img, name, logout);
+    const settingsBtn = document.createElement('button');
+    settingsBtn.type = 'button';
+    settingsBtn.className = 'footer-settings';
+    settingsBtn.title = 'Settings';
+    settingsBtn.setAttribute('aria-label', 'Settings');
+    settingsBtn.appendChild(icon('i-gear'));
+    settingsBtn.addEventListener('click', () => { closeDrawer(); window.CooltonSettings.open(); });
+    userFooterEl.append(img, name, settingsBtn);
+    policyConsented = !!me.policy_consent;
   }
 
   async function loadConversations(selectId, selectOpts) {
@@ -369,11 +381,13 @@
     btn.querySelector('.session-item-title').textContent = title || UNTITLED;
   }
 
+  // Called from the draft state by the first send or upload: what's on screen (the
+  // message just sent, the text still being typed) carries over into the new session.
   async function createConversation() {
     const meta = await apiJson('/api/conversations', { method: 'POST' });
-    await loadConversations(meta.id);
+    await loadConversations(meta.id, { keepPending: true, fromDraft: true });
     closeDrawer();
-    composerInput.focus();
+    editor.focus(true);
     return meta.id;
   }
 
@@ -399,6 +413,8 @@
   // the composer submit handler, the only place that calls createConversation.
   function showDraftState(opts) {
     if (eventSource) { eventSource.close(); eventSource = null; }
+    flushDraft();
+    dropPendingSends();
     currentConversationId = null;
     activeTurnEl = null;
     spineNodeByStepId = new Map();
@@ -411,6 +427,7 @@
     markSidebarActive(null);
     statusTitleEl.textContent = 'New session';
     showEmptyState();
+    loadDraft(null);
     if (!opts || !opts.skipHistory) history.pushState(null, '', location.pathname);
   }
 
@@ -431,6 +448,9 @@
 
   async function selectConversation(id, opts) {
     if (eventSource) { eventSource.close(); eventSource = null; }
+    const keepPending = !!(opts && opts.keepPending);
+    if (opts && opts.fromDraft) adoptDraftFor(id); else { flushDraft(); loadDraft(id); }
+    if (!keepPending) dropPendingSends();
     currentConversationId = id;
     activeTurnEl = null;
     spineNodeByStepId = new Map();
@@ -462,8 +482,15 @@
       isWorking = true;
       updateComposerState();
       updateStatusBar('working');
+      if (!activeTurnEl.querySelector('.spine-node')) setThinking(activeTurnEl);
     }
-    if (!data.events.length) {
+    if (keepPending && pendingSends.length) {
+      // The draft view's messages, wiped by the redraw above: put them back.
+      for (const p of pendingSends) {
+        transcriptEl.appendChild(p.userNode);
+        if (p.turnNode) transcriptEl.appendChild(p.turnNode);
+      }
+    } else if (!data.events.length) {
       // Same copy as the pre-sign-in empty state (#emptyState in index.html) —
       // an empty conversation isn't a different situation from never having
       // started one, so it shouldn't say something different.
@@ -550,11 +577,21 @@
       case 'agent_message': return handleAgentMessage(ev);
       case 'turn_end': return endTurn(ev, opts);
       case 'reaction': return handleReaction(ev);
+      case 'policy_prompt': return renderPolicyPrompt(ev);
       default: return;
     }
   }
 
+  // People write markdown too (the composer sends it), so their messages render the
+  // same way coolton's do, keeping single line breaks.
+  function fillUserText(node, text) {
+    const el = node.querySelector('.row-text');
+    el.innerHTML = renderMarkdown(text || '', { breaks: true });
+    linkifyExternal(el);
+  }
+
   function renderUserMessage(ev) {
+    if (adoptPendingSend(ev)) return;
     const node = tplUserMessage.content.firstElementChild.cloneNode(true);
     node.dataset.seq = ev.seq;
     node.querySelector('.row-time').textContent = fmtClock(ev.ts);
@@ -563,7 +600,7 @@
     const mine = me && ev.user_id === me.slack_id;
     img.src = mine ? me.avatar_url : `https://cachet.dunkirk.sh/users/${encodeURIComponent(ev.user_id || '')}/r`;
     node.querySelector('.actor-name').textContent = mine ? (me.display_name || 'You') : (ev.user_id || 'Someone');
-    node.querySelector('.row-text').textContent = ev.text || '';
+    fillUserText(node, ev.text);
 
     const attachEl = node.querySelector('.row-attachments');
     for (const a of ev.attachments || []) attachEl.appendChild(renderAttachmentChip(a));
@@ -595,18 +632,42 @@
     return chip;
   }
 
-  function startTurn(ev, opts) {
+  function newTurnNode(ts) {
     const node = tplTurn.content.firstElementChild.cloneNode(true);
-    node.dataset.seq = ev.seq;
-    node.querySelector('.row-time').textContent = fmtClock(ev.ts);
+    node.querySelector('.row-time').textContent = fmtClock(ts);
     node.querySelector('.spine-head').addEventListener('click', () => {
+      if (node.classList.contains('thinking')) return;
       node.classList.toggle('steps-collapsed');
     });
-    transcriptEl.appendChild(node);
+    return node;
+  }
+
+  // A working turn with no steps yet says "Thinking…" where its step count goes.
+  function setThinking(turn) {
+    turn.querySelector('.spine-group').hidden = false;
+    turn.classList.add('thinking');
+    turn.querySelector('.spine-count').textContent = 'Thinking…';
+  }
+
+  function takePendingTurn() {
+    const node = pendingTurnEl && pendingTurnEl.isConnected ? pendingTurnEl : null;
+    pendingTurnEl = null;
+    return node;
+  }
+
+  function startTurn(ev, opts) {
+    const replay = opts && opts.replay;
+    let node = replay ? null : takePendingTurn();
+    if (!node) {
+      node = newTurnNode(ev.ts);
+      transcriptEl.appendChild(node);
+    }
+    node.dataset.seq = ev.seq;
     activeTurnEl = node;
     spineNodeByStepId = new Map();
     stepStartTs = new Map();
-    if (opts && opts.replay) return;
+    if (replay) return;
+    if (!node.querySelector('.spine-node')) setThinking(node);
     isWorking = true;
     isStopping = false;
     updateComposerState();
@@ -616,7 +677,11 @@
   }
 
   function ensureTurn() {
-    if (!activeTurnEl) startTurn({ seq: 0, ts: Date.now() / 1000 }, { replay: true });
+    if (!activeTurnEl) {
+      const pending = takePendingTurn();
+      if (pending) activeTurnEl = pending;
+      else startTurn({ seq: 0, ts: Date.now() / 1000 }, { replay: true });
+    }
     return activeTurnEl;
   }
 
@@ -643,6 +708,8 @@
 
   function updateStepCount(turn) {
     const n = turn.querySelectorAll('.spine-node').length;
+    if (!n) return; // still "Thinking…" (or nothing to show)
+    turn.classList.remove('thinking');
     turn.querySelector('.spine-count').textContent = `${n} step${n === 1 ? '' : 's'}`;
   }
 
@@ -1284,7 +1351,8 @@
 
   function endTurn(ev, opts) {
     const turn = activeTurnEl || ensureTurn();
-    turn.classList.remove('working');
+    turn.classList.remove('working', 'thinking');
+    if (!turn.querySelector('.spine-node')) turn.querySelector('.spine-group').hidden = true;
     const failed = ev.state === 'error' || ev.state === 'stopped';
     if (failed) turn.classList.add('failed');
 
@@ -1295,7 +1363,9 @@
       turn.classList.add('steps-collapsed');
     }
 
-    if (failed) {
+    if (failed && ev.reason === 'no policy consent') {
+      turn.classList.remove('failed'); // the opt-in card above says what to do
+    } else if (failed) {
       const note = document.createElement('div');
       note.className = `turn-end-note state-${ev.state}`;
       note.textContent = ev.state === 'stopped' ? 'Stopped' : (ev.reason || 'Something went wrong');
@@ -1420,45 +1490,226 @@
     stopBtn.disabled = isStopping;
   }
 
-  function autoGrow() {
-    composerInput.style.height = 'auto';
-    composerInput.style.height = Math.min(composerInput.scrollHeight, 200) + 'px';
-  }
-  composerInput.addEventListener('input', autoGrow);
-  composerInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      composerEl.requestSubmit();
-    }
+  const editor = window.CooltonEditor.createEditor(composerInput, $('formatBar'), {
+    onSubmit: () => composerEl.requestSubmit(),
+    onFiles: async (files) => { for (const file of files) await uploadAttachment(file); },
   });
 
-  async function sendText(text, attachments) {
-    if (!currentConversationId) await createConversation();
-    if (!currentConversationId) return;
+  // --- drafts: what's typed in each session (and in New session) survives switching
+  // sessions and closing the tab, in this browser's localStorage.
+  const DRAFT_PREFIX = 'coolton.draft.';
+  const NEW_DRAFT = 'new';
+  let draftOwner; // the session whose draft is in the editor (null: New session); undefined until loaded
+  let draftTimer = null;
+
+  function draftStorageKey(id) { return DRAFT_PREFIX + (id || NEW_DRAFT); }
+
+  function saveDraft() {
+    clearTimeout(draftTimer);
+    if (draftOwner === undefined) return;
     try {
-      await api(`/api/conversations/${currentConversationId}/messages`, {
+      if (editor.isEmpty()) localStorage.removeItem(draftStorageKey(draftOwner));
+      else localStorage.setItem(draftStorageKey(draftOwner), editor.getHTML());
+    } catch (e) { /* storage full or blocked: drafts just don't persist */ }
+  }
+
+  function flushDraft() { saveDraft(); }
+
+  function loadDraft(id) {
+    let html = '';
+    try { html = localStorage.getItem(draftStorageKey(id)) || ''; } catch (e) { html = ''; }
+    editor.setHTML(html);
+    draftOwner = id || null;
+  }
+
+  // New session became a real one (its first send or upload): its draft moves with it.
+  function adoptDraftFor(id) {
+    clearTimeout(draftTimer);
+    try { localStorage.removeItem(draftStorageKey(null)); } catch (e) { /* ignore */ }
+    draftOwner = id;
+    saveDraft();
+  }
+
+  function clearDraft() {
+    clearTimeout(draftTimer);
+    try { localStorage.removeItem(draftStorageKey(draftOwner)); } catch (e) { /* ignore */ }
+  }
+
+  editor.onChange(() => {
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(saveDraft, 250);
+  });
+  window.addEventListener('beforeunload', saveDraft);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveDraft(); });
+
+  // --- sending: the message shows up right away, with "Thinking…" under it, and the
+  // server's own copy of it (user_message) takes that row over when it arrives.
+  function addPendingSend(text, attachments) {
+    const empty = transcriptEl.querySelector('.empty-state');
+    if (empty) empty.remove();
+    const node = tplUserMessage.content.firstElementChild.cloneNode(true);
+    node.classList.add('pending');
+    node.querySelector('.row-time').textContent = fmtClock(Date.now() / 1000);
+    const img = node.querySelector('.actor-avatar');
+    if (me) img.src = me.avatar_url;
+    node.querySelector('.actor-name').textContent = (me && me.display_name) || 'You';
+    fillUserText(node, text);
+    const attachEl = node.querySelector('.row-attachments');
+    for (const a of attachments || []) attachEl.appendChild(renderAttachmentChip(a));
+    transcriptEl.appendChild(node);
+
+    let turnNode = null;
+    if (!isWorking) { // a message sent mid-turn steers that turn instead of starting one
+      turnNode = newTurnNode(Date.now() / 1000);
+      setThinking(turnNode);
+      transcriptEl.appendChild(turnNode);
+      pendingTurnEl = turnNode;
+      isWorking = true;
+      updateComposerState();
+      updateStatusBar('working', 'Thinking');
+    }
+    const pending = { text, userNode: node, turnNode, failed: false };
+    pendingSends.push(pending);
+    scrollToBottom();
+    return pending;
+  }
+
+  function adoptPendingSend(ev) {
+    if (!me || ev.user_id !== me.slack_id) return false;
+    const i = pendingSends.findIndex((p) => !p.failed && p.text === (ev.text || ''));
+    if (i < 0) return false;
+    const [pending] = pendingSends.splice(i, 1);
+    const node = pending.userNode;
+    node.classList.remove('pending');
+    node.dataset.seq = ev.seq;
+    node.querySelector('.row-time').textContent = fmtClock(ev.ts);
+    messageElBySeq.set(ev.seq, node);
+    if (!activeTurnEl || !activeTurnEl.classList.contains('working')) activeTurnEl = null;
+    return true;
+  }
+
+  function failPendingSend(pending) {
+    pending.failed = true;
+    pendingSends = pendingSends.filter((p) => p !== pending);
+    pending.userNode.classList.remove('pending');
+    pending.userNode.classList.add('send-failed');
+    const note = document.createElement('div');
+    note.className = 'send-failed-note';
+    note.textContent = "Couldn't send this. It's back in the message box.";
+    pending.userNode.querySelector('.row-main').appendChild(note);
+    if (pending.turnNode) {
+      pending.turnNode.remove();
+      if (pendingTurnEl === pending.turnNode) pendingTurnEl = null;
+      if (!activeTurnEl) { isWorking = false; updateComposerState(); updateStatusBar('idle'); }
+    }
+    if (editor.isEmpty()) {
+      editor.setHTML(escapeHtml(pending.text).replace(/\n/g, '<br>'));
+      saveDraft();
+    }
+  }
+
+  function dropPendingSends() {
+    pendingSends = [];
+    pendingTurnEl = null;
+  }
+
+  async function sendText(text, attachments) {
+    const pending = addPendingSend(text, attachments);
+    if (!currentConversationId) {
+      try { await createConversation(); } catch (err) { console.error('Failed to create a session', err); }
+    }
+    if (!currentConversationId) { failPendingSend(pending); return; }
+    try {
+      const resp = await api(`/api/conversations/${currentConversationId}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text, attachment_ids: (attachments || []).map((a) => a.id) }),
       });
+      if (!resp.ok) throw new Error(`send -> ${resp.status}`);
     } catch (err) {
       console.error('Failed to send message', err);
+      failPendingSend(pending);
     }
   }
   cardPromptSender = sendText;
 
   composerEl.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const text = composerInput.value.trim();
+    const text = editor.toMarkdown().trim();
     if (!text && !pendingAttachments.length) return;
 
     const attachments = pendingAttachments;
     pendingAttachments = [];
     renderAttachmentTray();
-    composerInput.value = '';
-    autoGrow();
+    editor.clear();
+    clearDraft();
     await sendText(text, attachments);
   });
+
+  // --- the policy opt-in, answered right here (same prompt as Slack's) -----------------
+
+  function renderPolicyPrompt(ev) {
+    const turn = ensureTurn();
+    const card = document.createElement('div');
+    card.className = 'policy-card';
+    const text = document.createElement('div');
+    text.innerHTML = renderMarkdown(ev.text || '');
+    linkifyExternal(text);
+    const actions = document.createElement('div');
+    actions.className = 'policy-actions';
+    const join = document.createElement('button');
+    join.type = 'button';
+    join.className = 'btn btn-primary';
+    join.textContent = 'opt in and join channel';
+    const noJoin = document.createElement('button');
+    noJoin.type = 'button';
+    noJoin.className = 'btn';
+    noJoin.textContent = 'opt in without joining channel';
+    const view = document.createElement('a');
+    view.className = 'policy-view';
+    view.href = safeUrl(ev.url) || '#';
+    view.target = '_blank';
+    view.rel = 'noopener noreferrer';
+    view.textContent = 'Read the policy in Slack';
+    const status = document.createElement('p');
+    status.className = 'policy-status';
+    status.setAttribute('role', 'status');
+    actions.append(join, noJoin, view);
+    card.append(text, actions, status);
+    turn.querySelector('.turn-content').appendChild(card);
+    if (policyConsented) markPolicyDone(card);
+
+    const optIn = async (joinChannel) => {
+      join.disabled = noJoin.disabled = true;
+      status.textContent = 'Opting in…';
+      try {
+        await apiJson('/api/settings/policy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ opt_in: true, join_channel: joinChannel }),
+        });
+        setPolicyConsented(true);
+      } catch (err) {
+        console.error('Opt-in failed', err);
+        join.disabled = noJoin.disabled = false;
+        status.textContent = "Couldn't opt you in. Try again.";
+      }
+    };
+    join.addEventListener('click', () => optIn(true));
+    noJoin.addEventListener('click', () => optIn(false));
+  }
+
+  function markPolicyDone(card) {
+    card.classList.add('done');
+    card.querySelectorAll('.policy-actions button').forEach((b) => { b.disabled = true; });
+    card.querySelector('.policy-status').textContent =
+      "You're opted in. Send your message again and coolton will answer it.";
+  }
+
+  function setPolicyConsented(value) {
+    policyConsented = value;
+    if (value) transcriptEl.querySelectorAll('.policy-card:not(.done)').forEach(markPolicyDone);
+  }
 
   stopBtn.addEventListener('click', async () => {
     if (!currentConversationId || isStopping) return;
@@ -1487,10 +1738,6 @@
   composerEl.addEventListener('drop', async (e) => {
     e.preventDefault();
     for (const file of e.dataTransfer.files) await uploadAttachment(file);
-  });
-  composerInput.addEventListener('paste', async (e) => {
-    const files = Array.from((e.clipboardData && e.clipboardData.files) || []);
-    for (const file of files) await uploadAttachment(file);
   });
 
   async function uploadAttachment(file) {
@@ -1554,7 +1801,61 @@
   newConvoBtn.addEventListener('click', () => {
     showDraftState();
     closeDrawer();
-    composerInput.focus();
+    editor.focus(true);
+  });
+
+  // ---------------------------------------------------------------------
+  // Resizing the sidebar (drag its edge; arrow keys on the handle; double-click resets)
+  // ---------------------------------------------------------------------
+
+  const SIDEBAR_KEY = 'coolton.sidebarWidth';
+  const SIDEBAR_DEFAULT = 252;
+  const sidebarResizer = $('sidebarResizer');
+
+  function clampSidebar(w) {
+    return Math.round(Math.max(200, Math.min(w, Math.min(520, window.innerWidth - 380))));
+  }
+
+  function setSidebarWidth(w, persist) {
+    const width = clampSidebar(w);
+    document.documentElement.style.setProperty('--sidebar-w', `${width}px`);
+    sidebarResizer.setAttribute('aria-valuenow', String(width));
+    if (persist) { try { localStorage.setItem(SIDEBAR_KEY, String(width)); } catch (e) { /* ignore */ } }
+    return width;
+  }
+
+  try {
+    const saved = parseInt(localStorage.getItem(SIDEBAR_KEY) || '', 10);
+    if (saved) setSidebarWidth(saved, false);
+  } catch (e) { /* ignore */ }
+
+  sidebarResizer.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    sidebarResizer.setPointerCapture(e.pointerId);
+    document.body.classList.add('resizing-sidebar');
+    const left = $('sidebar').getBoundingClientRect().left;
+    const move = (ev) => setSidebarWidth(ev.clientX - left, false);
+    const up = (ev) => {
+      setSidebarWidth(ev.clientX - left, true);
+      document.body.classList.remove('resizing-sidebar');
+      sidebarResizer.removeEventListener('pointermove', move);
+      sidebarResizer.removeEventListener('pointerup', up);
+      sidebarResizer.removeEventListener('pointercancel', up);
+    };
+    sidebarResizer.addEventListener('pointermove', move);
+    sidebarResizer.addEventListener('pointerup', up);
+    sidebarResizer.addEventListener('pointercancel', up);
+  });
+  sidebarResizer.addEventListener('dblclick', () => setSidebarWidth(SIDEBAR_DEFAULT, true));
+  sidebarResizer.addEventListener('keydown', (e) => {
+    const current = $('sidebar').getBoundingClientRect().width;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); setSidebarWidth(current - 16, true); }
+    if (e.key === 'ArrowRight') { e.preventDefault(); setSidebarWidth(current + 16, true); }
+  });
+  window.addEventListener('resize', () => {
+    const current = $('sidebar').getBoundingClientRect().width;
+    if (window.innerWidth > 900 && clampSidebar(current) !== Math.round(current)) setSidebarWidth(current, false);
   });
 
   window.addEventListener('popstate', async () => {
@@ -1583,6 +1884,14 @@
       );
       return;
     }
+    window.CooltonSettings.init({
+      apiJson,
+      getMe: () => me,
+      onPolicyChange: (value) => {
+        setPolicyConsented(value);
+        if (me) me.policy_consent = value;
+      },
+    });
     try {
       await emojiMapReady;
       await loadMe();

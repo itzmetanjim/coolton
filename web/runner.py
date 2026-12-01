@@ -70,16 +70,15 @@ def submit_message(conversation_id: str, user_id: str, text: str, attachments: l
     # proxy, slack_api_call as SLACK_USER_TOKEN) without ever giving the
     # consent Slack requires first. ensure_consent itself needs a Slack `say`
     # to post interactive opt-in buttons into, which the web surface has none
-    # of — check the cheap, file-backed has_consent() directly and point the
-    # user at the Slack flow instead of trying to reproduce it here.
+    # of — check the cheap, file-backed has_consent() directly and ask with the
+    # same prompt Slack shows (agent.policy_consent.build_opt_in_blocks): the web UI
+    # draws it as a card whose buttons opt in through /api/settings/policy.
     from agent.policy_consent import POLICY_URL, has_consent
     if not has_consent(user_id):
         log.append_event(conversation_id, {
-            "type": "agent_message", "variant": "final",
-            "text": (
-                f"you need to opt in to the [Coolton policy]({POLICY_URL}) before using coolton here. "
-                "DM coolton on Slack once to opt in, then come back."
-            ),
+            "type": "policy_prompt", "url": POLICY_URL,
+            "text": (f"before using Coolton, you need to opt in to the [Coolton policy]({POLICY_URL}). "
+                     "you can join the `#coolton` channel or opt in without joining it."),
         })
         log.append_event(conversation_id, {"type": "turn_end", "state": "error", "reason": "no policy consent"})
         return
