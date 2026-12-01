@@ -30,6 +30,16 @@ _view_locks = KeyedLocks()
 
 _COMMAND_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,30}$")
 
+# github.com pull request URLs, for the PR tab's view_key: Slack requires one on every view
+# type but diff, and names it owner/repo#number.
+_PR_URL_RE = re.compile(r"^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)(?:[/?#].*)?$")
+
+
+def _pr_view_key(pr_url: str) -> str:
+    """owner/repo#number when pr_url is a github.com pull request, else the bare url."""
+    match = _PR_URL_RE.match((pr_url or "").strip())
+    return f"{match.group(1)}/{match.group(2)}#{match.group(3)}" if match else (pr_url or "").strip()
+
 
 def not_a_code_channel(channel_id: str) -> str | None:
     if not is_code_channel(channel_id):
@@ -95,7 +105,11 @@ def set_view(channel_id: str, view_type: str, view_key: str = "", name: str = ""
     elif view_type == "pull_request":
         if not pr_url:
             return "Error: a pull_request tab needs pr_url."
-        params["pr_url"] = pr_url
+        # Slack requires a view_key on every view type except diff (it's the upsert key), so a
+        # PR tab without one fails with a bare missing_required_arg. Derive owner/repo#number
+        # from the url when none was passed, so the same PR keeps updating the same tab.
+        view_key = view_key or _pr_view_key(pr_url)
+        params.update(pr_url=pr_url, view_key=view_key)
     elif view_type == "canvas":
         if not markdown:
             return "Error: a canvas tab needs markdown content."
