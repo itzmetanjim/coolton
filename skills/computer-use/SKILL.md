@@ -71,11 +71,10 @@ BEFORE the desktop was up stays headless and invisible (the stream shows an empt
 the stream first; if a tool tells you a headless browser is running, `agent-browser close` that
 session and open the page again.
 
-`run_linux_command` defaults to a 60s timeout — plenty for a quick command, not for a cold browser
-session opening a page and waiting for it to load. Raise `timeout` up front (a few hundred
-seconds, or up to 1800) for anything chained (`open ... && wait ...`) rather than finding out from
-a "context deadline exceeded" error. `timeout=0` disables it entirely if you're confident the
-command will finish on its own.
+`run_linux_command` waits up to 5 minutes (its `timeout`, the default and the maximum) and then
+leaves a still-running command going in the background, with its job id and output files, instead
+of killing it. A cold browser session opening a page fits comfortably; pass a shorter `timeout` when
+you only want something started and will check on it later.
 
 ## The loop
 1. `computer_use(action="screenshot")` first, always — see the actual current state before acting.

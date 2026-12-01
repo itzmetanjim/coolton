@@ -1,14 +1,14 @@
-"""agent/tools/sandbox_background.py — coolton's equivalent of Claude Code's
-Bash(run_in_background) + BashOutput + KillShell. Job OUTPUT lives entirely
-in the sandbox's own filesystem (a log + pid file per job under
-~/.coolton_bg/), so these tests fake sandbox.commands.run and assert on the
-scripts it builds and how their canned output is interpreted. Job TRACKING
-(agent.background_jobs_store, used to decide whether to keep the sandbox
-warm instead of pausing — see this module's own docstring) is faked directly
-so these tests don't touch the real background_jobs.json or spawn a real
-sandbox_keepalive timer.
+"""agent/tools/sandbox_background.py: commands as jobs in the sandbox, each with its own
+folder (stdout, stderr, stdin, pid, exit_code) under JOBS_DIR.
+
+The shell itself was checked against a real E2B sandbox (prompts handed back early,
+input through the stdin file, end of input, pty, killing the whole group). These tests
+fake sandbox.commands.run: they check the scripts built and how the waiter's report
+(between random marker lines) is read. Job tracking (agent.background_jobs_store) and
+the keepalive are faked so nothing touches background_jobs.json or starts a timer.
 """
 
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -16,24 +16,33 @@ import pytest
 from agent.tools import sandbox_background as bg
 
 
-class _FakeCommands:
-    def __init__(self, canned=None):
-        self.calls = []
-        self._canned = canned or []  # list of (substring, SimpleNamespace(stdout=..., stderr=..., exit_code=...))
-        self.default = SimpleNamespace(stdout="", stderr="", exit_code=0)
-
-    def run(self, cmd, timeout=None):
-        self.calls.append(cmd)
-        for substring, response in self._canned:
-            if substring in cmd:
-                return response
-        return self.default
+def report(script, status="DONE", code: int | None = 0, out="", err="", sizes=None, pid=None):
+    m = re.search(r"(COOLTON_JOB_[0-9a-f]+)", script).group(1)
+    lines = [f"{m} STATUS {status} {'' if code is None else code}"]
+    if pid:
+        lines.append(f"{m} PID {pid}")
+    if sizes is not None:
+        lines.append(f"{m} SIZES {' '.join(map(str, sizes))}")
+    lines += [f"{m} STDOUT", out, "", f"{m} STDERR", err, "", f"{m} END"]
+    return SimpleNamespace(stdout="\n".join(lines) + "\n", stderr="", exit_code=0)
 
 
-class _FakeSandbox:
-    def __init__(self, canned=None):
-        self.commands = _FakeCommands(canned)
+class FakeSandbox:
+    """Answers each script with `respond(script)` (or a plain ok)."""
+
+    def __init__(self, respond=None):
+        self.scripts = []
+        self.respond = respond
         self.paused = 0
+        self.commands = self
+
+    def run(self, cmd, envs=None, timeout=None):
+        self.scripts.append(cmd)
+        if self.respond:
+            answer = self.respond(cmd)
+            if answer is not None:
+                return answer
+        return SimpleNamespace(stdout="4242" if cmd.startswith("cat ") else "", stderr="", exit_code=0)
 
     def pause(self):
         self.paused += 1
@@ -41,8 +50,8 @@ class _FakeSandbox:
 
 @pytest.fixture
 def sandbox_env(monkeypatch):
-    def _patch(canned=None):
-        fake = _FakeSandbox(canned)
+    def _patch(respond=None):
+        fake = FakeSandbox(respond)
         monkeypatch.setattr(bg, "get_or_create_sandbox", lambda c, t: (fake, {}))
         return fake
 
@@ -51,16 +60,9 @@ def sandbox_env(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def bg_store(monkeypatch):
-    """Fakes agent.background_jobs_store (register/unregister/has_pending_jobs)
-    and agent.sandbox_keepalive.arm — real versions would write to the repo's
-    actual background_jobs.json and spawn a real threading.Timer. Defaults to
-    "no other jobs pending" (has_pending_jobs -> False); override per test by
-    reassigning has_pending_jobs on the returned namespace."""
     from agent import background_jobs_store, sandbox_keepalive
 
-    state = SimpleNamespace(
-        registered=[], unregistered=[], armed=[], has_pending=lambda c, t: False,
-    )
+    state = SimpleNamespace(registered=[], unregistered=[], armed=[], has_pending=lambda c, t: False)
     monkeypatch.setattr(background_jobs_store, "register_job", lambda *a: state.registered.append(a))
     monkeypatch.setattr(background_jobs_store, "unregister_job", lambda job_id: state.unregistered.append(job_id))
     monkeypatch.setattr(background_jobs_store, "has_pending_jobs", lambda c, t: state.has_pending(c, t))
@@ -68,217 +70,179 @@ def bg_store(monkeypatch):
     return state
 
 
-# ---------------------------------------------------------------------------
-# run_background_command
-# ---------------------------------------------------------------------------
+def job_id_in(text):
+    return re.search(r"id `([0-9a-f]{8})`", text).group(1)
 
 
-def test_run_background_command_returns_a_job_id(sandbox_env):
-    sandbox_env()
-    result = bg.run_background_command("C1", "1.1", "npm run dev", "U1")
-    assert "Started background command with id `" in result
+# --- run_and_wait (run_linux_command) ---------------------------------------------------------
+
+def test_a_quick_command_is_reported_like_a_plain_one_in_one_round_trip():
+    sb = FakeSandbox(lambda s: report(s, code=0, out="hello", err="warn", sizes=[5, 4]) if "STATUS" in s else None)
+    text, job = bg.run_and_wait(sb, "echo hello", 300)
+    assert job is None
+    assert text == "STDOUT:\nhello\n\nSTDERR:\nwarn\n\nExit Code: 0"
+    assert len(sb.scripts) == 1
+    assert "cleanup=1" in sb.scripts[0]  # the waiter removes the folder of output it reported in full
 
 
-def test_run_background_command_backgrounds_on_its_own_line(sandbox_env):
-    """setsid nohup ... & must be on its own statement, not combined with &&
-    on the same line as the & — that backgrounds the whole compound list and
-    makes $! capture a wrapping subshell's PID instead of the actual
-    detached process, which then couldn't be found again to check/kill."""
-    fake = sandbox_env()
-    bg.run_background_command("C1", "1.1", "npm run dev", "U1")
-    script = fake.commands.calls[0]
-    lines = script.splitlines()
-    bg_line = next(line for line in lines if line.rstrip().endswith("&"))
-    assert "&&" not in bg_line
-    assert bg_line.strip().startswith("setsid nohup")
-    assert "npm run dev" in bg_line
-    # $! is captured on the very next line, in the same shell invocation.
-    idx = lines.index(bg_line)
-    assert lines[idx + 1].strip().startswith("echo $!")
+def test_the_command_is_written_verbatim_and_started_detached_in_its_own_group():
+    sb = FakeSandbox(lambda s: report(s, sizes=[0, 0]) if "STATUS" in s else None)
+    command = "cd /tmp\necho \"$HOME\" 'quoted' `date`"
+    bg.run_and_wait(sb, command, 10)
+    script = sb.scripts[0]
+    heredoc = re.search(r"<<'(COOLTON_CMD_[0-9a-f]+)'\n(.*?)\n\1\n", script, re.S)
+    assert heredoc and heredoc.group(2) == command
+    # Backgrounded on its own (no && or ; around the &), so $! is the setsid'd group leader.
+    assert re.search(r'^setsid nohup bash -c .* job "\$d" \S+ [01] </dev/null >/dev/null 2>&1 &\necho \$! > "\$d/pid"$',
+                     script, re.S | re.M)
 
 
-def test_run_background_command_includes_cwd_when_given(sandbox_env):
-    fake = sandbox_env()
-    bg.run_background_command("C1", "1.1", "npm run dev", "U1", cwd="/home/user/app")
-    script = fake.commands.calls[0]
-    assert "cd /home/user/app" in script
+def test_output_too_long_to_return_keeps_its_folder_and_says_where():
+    big = bg.OUTPUT_LIMIT + 1
+    sb = FakeSandbox(lambda s: report(s, out="tail end", sizes=[big, 0]) if "STATUS" in s else None)
+    text, _ = bg.run_and_wait(sb, "cat huge", 10)
+    assert "only its end is shown" in text and "/home/user/.coolton/jobs/" in text
 
 
-def test_run_background_command_reports_a_nonzero_exit(sandbox_env):
-    fake = sandbox_env(canned=[("setsid", SimpleNamespace(stdout="", stderr="permission denied", exit_code=1))])
-    result = bg.run_background_command("C1", "1.1", "npm run dev", "U1")
-    assert "Error starting background command" in result
-    assert "permission denied" in result
-    assert fake.paused == 1
+def test_a_killed_command_says_so():
+    sb = FakeSandbox(lambda s: report(s, status="GONE", code=None, sizes=[0, 0]) if "STATUS" in s else None)
+    text, job = bg.run_and_wait(sb, "sleep 5", 10)
+    assert job is None and "the process was killed" in text
 
 
-def test_run_background_command_propagates_sandbox_connect_errors(monkeypatch):
-    def _boom(channel_id, thread_ts):
-        raise RuntimeError("expired")
-
-    monkeypatch.setattr(bg, "get_or_create_sandbox", _boom)
-    assert bg.run_background_command("C1", "1.1", "npm run dev", "U1") == "Error: expired"
-
-
-def test_run_background_command_registers_the_job(sandbox_env, bg_store):
-    sandbox_env()
-    bg.run_background_command("C1", "1.1", "npm run dev", "U1")
-    assert len(bg_store.registered) == 1
-    job_id, channel_id, thread_ts, user_id, command = bg_store.registered[0]
-    assert (channel_id, thread_ts, user_id, command) == ("C1", "1.1", "U1", "npm run dev")
-    assert len(job_id) == 8
+def test_waiting_continues_in_chunks_until_the_limit_then_backgrounds():
+    sb = FakeSandbox(lambda s: report(s, status="RUNNING", out="building") if "STATUS" in s else None)
+    text, job = bg.run_and_wait(sb, "make", 50)
+    waits = [s for s in sb.scripts if "limit=" in s]
+    assert [int(re.search(r"limit=(\d+)", s).group(1)) for s in waits] == [20, 20, 10]
+    assert sum("setsid" in s for s in waits) == 1  # started once, then only waited on
+    assert job and f"/home/user/.coolton/jobs/{job}/stdin" in text
+    assert "Still running after 50s" in text and "PID 4242" in text and "building" in text
 
 
-def test_run_background_command_does_not_register_on_start_failure(sandbox_env, bg_store):
-    sandbox_env(canned=[("setsid", SimpleNamespace(stdout="", stderr="nope", exit_code=1))])
-    bg.run_background_command("C1", "1.1", "npm run dev", "U1")
-    assert bg_store.registered == []
+def test_a_prompt_is_handed_back_early():
+    sb = FakeSandbox(lambda s: report(s, status="INPUT", out="Continue? [y/N]") if "STATUS" in s else None)
+    text, job = bg.run_and_wait(sb, "apt-get install x", 300)
+    assert job and "waiting for input" in text and "Continue? [y/N]" in text
+    assert len([s for s in sb.scripts if "limit=" in s]) == 1
 
 
-def test_run_background_command_keeps_sandbox_warm_instead_of_pausing(sandbox_env, bg_store):
-    """A freshly-started job needs the sandbox to actually run, not freeze —
-    pausing immediately (the old behavior) gave it milliseconds of CPU time."""
-    fake = sandbox_env()
-    bg.run_background_command("C1", "1.1", "npm run dev", "U1")
-    assert fake.paused == 0
-    assert bg_store.armed == [("C1", "1.1", bg.BG_JOB_KEEPALIVE_SECONDS)]
+def test_a_stop_kills_the_job():
+    sb = FakeSandbox(lambda s: report(s, status="RUNNING") if "STATUS" in s else None)
+    text, job = bg.run_and_wait(sb, "sleep 1000", 300, should_stop=lambda: True)
+    assert job is None and text.startswith("Stopped")
+    assert any("kill -- -" in s for s in sb.scripts)
 
 
-# ---------------------------------------------------------------------------
-# check_background_command / get_job_status
-# ---------------------------------------------------------------------------
+def test_the_wait_is_capped_at_five_minutes():
+    sb = FakeSandbox(lambda s: report(s, status="RUNNING") if "STATUS" in s else None)
+    text, _ = bg.run_and_wait(sb, "sleep 1000", 99999)
+    assert "Still running after 5 min" in text
 
 
-def test_check_background_command_rejects_a_malformed_job_id(sandbox_env):
-    sandbox_env()
-    result = bg.check_background_command("C1", "1.1", "not-a-job-id")
-    assert "invalid job id" in result
+def test_pty_runs_it_under_script():
+    sb = FakeSandbox(lambda s: report(s, sizes=[0, 0]) if "STATUS" in s else None)
+    bg.run_and_wait(sb, "ssh host", 10, pty=True)
+    assert re.search(r'job "\$d" \'\' 1 </dev/null', sb.scripts[0])
+    assert "script -qfec" in sb.scripts[0]
 
 
-def test_check_background_command_still_running(sandbox_env):
-    fake = sandbox_env(canned=[
-        ("kill -0", SimpleNamespace(stdout="RUNNING\n", stderr="", exit_code=0)),
-        ("tail -n", SimpleNamespace(stdout="server listening on :3000\n", stderr="", exit_code=0)),
-    ])
-    result = bg.check_background_command("C1", "1.1", "abcd1234")
-    assert "is still running" in result
-    assert "server listening on :3000" in result
-    assert fake.paused == 0  # kept warm, not paused, while still running
+# --- run_background_command ---------------------------------------------------------------------
+
+def test_run_background_command_returns_id_pid_and_paths(sandbox_env, bg_store):
+    sb = sandbox_env()
+    text = bg.run_background_command("C1", "1.2", "npm run dev", "U1", cwd="/home/user/app")
+    job = job_id_in(text)
+    assert "PID 4242" in text and f"{bg.JOBS_DIR}/{job}/stdout" in text and f"{bg.JOBS_DIR}/{job}/stdin" in text
+    assert "/home/user/app" in sb.scripts[0]
+    assert bg_store.registered == [(job, "C1", "1.2", "U1", "npm run dev")]
+    assert bg_store.armed and sb.paused == 0
 
 
-def test_check_background_command_rearms_when_still_running(sandbox_env, bg_store):
-    sandbox_env(canned=[("kill -0", SimpleNamespace(stdout="RUNNING\n", stderr="", exit_code=0))])
-    bg.check_background_command("C1", "1.1", "abcd1234")
-    assert bg_store.armed == [("C1", "1.1", bg.BG_JOB_KEEPALIVE_SECONDS)]
-    assert bg_store.unregistered == []
+def test_run_background_command_doesnt_register_a_failed_start(sandbox_env, bg_store):
+    sb = sandbox_env(lambda s: SimpleNamespace(stdout="", stderr="no space", exit_code=1) if "setsid" in s else None)
+    text = bg.run_background_command("C1", "1.2", "x", "U1")
+    assert "no space" in text and bg_store.registered == [] and sb.paused == 1
 
 
-def test_check_background_command_finished(sandbox_env):
-    fake = sandbox_env(canned=[
-        ("kill -0", SimpleNamespace(stdout="EXITED\n", stderr="", exit_code=0)),
-        ("tail -n", SimpleNamespace(stdout="done\n", stderr="", exit_code=0)),
-    ])
-    result = bg.check_background_command("C1", "1.1", "abcd1234")
-    assert "is finished" in result
-    assert fake.paused == 1  # nothing left needs the sandbox warm
+def test_run_background_command_propagates_sandbox_errors(monkeypatch):
+    def boom(c, t):
+        raise RuntimeError("E2B down")
+
+    monkeypatch.setattr(bg, "get_or_create_sandbox", boom)
+    assert bg.run_background_command("C1", "1.2", "x", "U1") == "Error: E2B down"
 
 
-def test_check_background_command_unregisters_when_finished(sandbox_env, bg_store):
-    sandbox_env(canned=[("kill -0", SimpleNamespace(stdout="EXITED\n", stderr="", exit_code=0))])
-    bg.check_background_command("C1", "1.1", "abcd1234")
-    assert bg_store.unregistered == ["abcd1234"]
+# --- status, check, kill, input ----------------------------------------------------------------------
+
+def test_status_running_keeps_the_sandbox_warm(sandbox_env, bg_store):
+    sandbox_env(lambda s: report(s, status="RUNNING", code=None, out="tick", pid="77") if "STATUS" in s else None)
+    status, output = bg.get_job_status("C1", "1.2", "abcd1234")
+    assert status == "RUNNING" and "tick" in output
+    assert bg_store.unregistered == [] and bg_store.armed
 
 
-def test_check_background_command_stays_warm_when_other_jobs_still_pending(sandbox_env, bg_store):
-    """This job finished, but another job on the same thread hasn't — pausing
-    now would freeze that other job's progress too."""
-    fake = sandbox_env(canned=[("kill -0", SimpleNamespace(stdout="EXITED\n", stderr="", exit_code=0))])
-    bg_store.has_pending = lambda c, t: True
-    bg.check_background_command("C1", "1.1", "abcd1234")
-    assert fake.paused == 0
-    assert bg_store.armed == [("C1", "1.1", bg.BG_JOB_KEEPALIVE_SECONDS)]
+def test_status_finished_unregisters_with_its_exit_code(sandbox_env, bg_store):
+    sandbox_env(lambda s: report(s, status="EXITED", code=3, out="done") if "STATUS" in s else None)
+    status, output = bg.get_job_status("C1", "1.2", "abcd1234")
+    assert status == "EXITED" and output.startswith("Exit code 3.") and bg_store.unregistered == ["abcd1234"]
 
 
-def test_check_background_command_unknown_job(sandbox_env):
-    result = sandbox_env(canned=[
-        ("kill -0", SimpleNamespace(stdout="UNKNOWN\n", stderr="", exit_code=0)),
-    ])
-    result = bg.check_background_command("C1", "1.1", "abcd1234")
-    assert "no background command with id" in result
+def test_a_killed_job_counts_as_ended(sandbox_env, bg_store):
+    sandbox_env(lambda s: report(s, status="KILLED", code=None) if "STATUS" in s else None)
+    status, output = bg.get_job_status("C1", "1.2", "abcd1234")
+    assert status == "EXITED" and "killed" in output
 
 
-def test_check_background_command_respects_tail_lines(sandbox_env):
-    fake = sandbox_env(canned=[
-        ("kill -0", SimpleNamespace(stdout="RUNNING\n", stderr="", exit_code=0)),
-    ])
-    bg.check_background_command("C1", "1.1", "abcd1234", tail_lines=50)
-    assert any("tail -n 50" in c for c in fake.commands.calls)
+def test_status_still_reads_old_layout_jobs(sandbox_env):
+    sb = sandbox_env(lambda s: report(s, status="RUNNING", code=None) if "STATUS" in s else None)
+    bg.get_job_status("C1", "1.2", "abcd1234")
+    assert "~/.coolton_bg/abcd1234" in sb.scripts[0]
 
 
-def test_check_background_command_no_output_yet(sandbox_env):
-    sandbox_env(canned=[
-        ("kill -0", SimpleNamespace(stdout="RUNNING\n", stderr="", exit_code=0)),
-        ("tail -n", SimpleNamespace(stdout="", stderr="", exit_code=1)),
-    ])
-    result = bg.check_background_command("C1", "1.1", "abcd1234")
-    assert "(no output yet)" in result
+def test_check_shows_pid_paths_and_both_streams(sandbox_env):
+    sandbox_env(lambda s: report(s, status="RUNNING", code=None, out="o", err="e", pid="77") if "STATUS" in s else None)
+    text = bg.check_background_command("C1", "1.2", "abcd1234", tail_lines=5)
+    assert "is still running" in text and "PID 77" in text and "kill -- -77" in text
+    assert "Last 5 lines (stdout):\no" in text and "Last 5 lines (stderr):\ne" in text
 
 
-def test_get_job_status_returns_status_and_output_tuple(sandbox_env):
-    sandbox_env(canned=[
-        ("kill -0", SimpleNamespace(stdout="RUNNING\n", stderr="", exit_code=0)),
-        ("tail -n", SimpleNamespace(stdout="hi\n", stderr="", exit_code=0)),
-    ])
-    result = bg.get_job_status("C1", "1.1", "abcd1234")
-    assert result == ("RUNNING", "hi\n")
+def test_check_unknown_and_malformed_ids(sandbox_env):
+    sandbox_env(lambda s: report(s, status="UNKNOWN", code=None) if "STATUS" in s else None)
+    assert "no background command" in bg.check_background_command("C1", "1.2", "abcd1234")
+    assert bg.check_background_command("C1", "1.2", "../etc").startswith("Error: invalid job id")
 
 
-def test_get_job_status_invalid_job_id_is_an_error_string(sandbox_env):
-    sandbox_env()
-    result = bg.get_job_status("C1", "1.1", "nope!")
-    assert isinstance(result, str)
-    assert "invalid job id" in result
+def test_kill_stops_the_whole_group(sandbox_env, bg_store):
+    sb = sandbox_env(lambda s: SimpleNamespace(stdout="KILLED\n", stderr="", exit_code=0) if "kill" in s else None)
+    assert bg.kill_background_command("C1", "1.2", "abcd1234") == "Killed job `abcd1234`."
+    assert 'kill -- -"$pid"' in sb.scripts[0] and bg_store.unregistered == ["abcd1234"]
 
 
-# ---------------------------------------------------------------------------
-# kill_background_command
-# ---------------------------------------------------------------------------
+def test_input_is_appended_without_shell_quoting_issues(sandbox_env):
+    sb = sandbox_env(lambda s: report(s, status="RUNNING", code=None, out="got it") if "STATUS" in s else None)
+    text = bg.send_input("C1", "1.2", "abcd1234", "it's $HOME `x`")
+    import base64
+    sent = re.search(r"printf %s (\S+) \| base64 -d >> ", sb.scripts[0]).group(1)
+    assert base64.b64decode(sent).decode() == "it's $HOME `x`\n"
+    assert text.startswith("Sent the input. It's still running.") and "got it" in text
 
 
-def test_kill_background_command_rejects_a_malformed_job_id(sandbox_env):
-    sandbox_env()
-    result = bg.kill_background_command("C1", "1.1", "nope!")
-    assert "invalid job id" in result
+def test_input_can_end_stdin(sandbox_env):
+    sb = sandbox_env(lambda s: report(s, status="DONE", code=0, out="a\nb", sizes=[3, 0]) if "STATUS" in s else None)
+    text = bg.send_input("C1", "1.2", "abcd1234", "", newline=False, close=True)
+    assert "base64" not in sb.scripts[0] and "stdin.pid" in sb.scripts[0]
+    assert text.startswith("Ended its input. It finished (exit code 0).")
 
 
-def test_kill_background_command_success(sandbox_env):
-    fake = sandbox_env(canned=[("kill \"$pid\"", SimpleNamespace(stdout="KILLED\n", stderr="", exit_code=0))])
-    result = bg.kill_background_command("C1", "1.1", "abcd1234")
-    assert "Killed job `abcd1234`" in result
-    assert fake.paused == 1
+def test_enter_alone_sends_a_newline(sandbox_env):
+    import base64
+    sb = sandbox_env(lambda s: report(s, status="RUNNING", code=None) if "STATUS" in s else None)
+    bg.send_input("C1", "1.2", "abcd1234", "")
+    sent = re.search(r"printf %s (\S+) \| base64", sb.scripts[0]).group(1)
+    assert base64.b64decode(sent) == b"\n"
 
 
-def test_kill_background_command_unregisters_the_job(sandbox_env, bg_store):
-    sandbox_env(canned=[("kill \"$pid\"", SimpleNamespace(stdout="KILLED\n", stderr="", exit_code=0))])
-    bg.kill_background_command("C1", "1.1", "abcd1234")
-    assert bg_store.unregistered == ["abcd1234"]
-
-
-def test_kill_background_command_already_finished(sandbox_env):
-    sandbox_env(canned=[("kill \"$pid\"", SimpleNamespace(stdout="NOT_RUNNING\n", stderr="", exit_code=0))])
-    result = bg.kill_background_command("C1", "1.1", "abcd1234")
-    assert "was not running" in result
-
-
-def test_kill_background_command_unknown_job(sandbox_env):
-    sandbox_env(canned=[("kill \"$pid\"", SimpleNamespace(stdout="UNKNOWN\n", stderr="", exit_code=0))])
-    result = bg.kill_background_command("C1", "1.1", "abcd1234")
-    assert "no background command with id" in result
-
-
-def test_kill_background_command_stops_the_whole_process_group(sandbox_env):
-    """setsid made the job its own process group; killing only the bash wrapper
-    left a dev server's children running."""
-    fake = sandbox_env(canned=[("kill \"$pid\"", SimpleNamespace(stdout="KILLED\n", stderr="", exit_code=0))])
-    bg.kill_background_command("C1", "1.1", "abcd1234")
-    assert 'kill -- -"$pid"' in fake.commands.calls[0]
+def test_input_to_a_missing_job(sandbox_env):
+    sandbox_env(lambda s: SimpleNamespace(stdout="NOJOB\n", stderr="", exit_code=0) if "NOJOB" in s else None)
+    assert "no background command" in bg.send_input("C1", "1.2", "abcd1234", "y")

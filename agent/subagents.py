@@ -130,6 +130,8 @@ _READ_TOOLS = (
 _SANDBOX_READ_TOOLS = (
     "run_linux_command", "read_sandbox_file_tool", "list_sandbox_files_tool",
     "search_sandbox_files_tool", "check_background_command_tool", "see_image_from_sandbox",
+    # run_linux_command backgrounds whatever is still running after 5 minutes (or waits on a prompt)
+    "background_command_input_tool", "kill_background_command_tool",
 )
 _ALL = "*"
 # Function tools each subagent gets (before SUBAGENT_EXCLUDED_TOOLS); _ALL is every one.

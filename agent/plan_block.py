@@ -386,6 +386,7 @@ TOOL_DISPLAY_NAMES = {
     "run_background_command_tool": "Starting background command",
     "check_background_command_tool": "Checking background command",
     "kill_background_command_tool": "Stopping background command",
+    "background_command_input_tool": "Typing into a background command",
     "extract_tar_gz_tool": "Extracting archive",
     "analyze_csv_tool": "Analyzing CSV",
     "run_sql_on_csv_tool": "Running SQL on CSV",

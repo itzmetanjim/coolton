@@ -201,12 +201,16 @@ build tools and `gh`.
 - **Something missing? Install it and retry right away**: `pip install --break-system-packages`
   (no venv), `sudo apt-get install -y`, `npm install -g`. Mention it only if the install fails.
 - No remote access tools (`sshx`, `tmate`, ...).
-- **`timeout` defaults to 60s:** raise it before anything slow (installs, builds, page loads), up to
-  1800s, or `timeout=0` when sure it ends on its own.
-- **Long work goes in the background** (`run_background_command`): dev servers, watchers, and
-  anything that may take more than a couple of minutes. While a `run_linux_command` runs, nobody can
-  reach you (a 10-minute download once left someone waiting 12 minutes). You're notified when a
-  background job ends, so never poll it or `wait_tool` for it; keep working meanwhile.
+- **Commands are never killed for taking long:** `run_linux_command` waits up to `timeout` seconds
+  (default and max 300), then leaves the command running in the background and gives you its job
+  id, PID and `stdout`/`stderr`/`stdin` file paths (`~/.coolton/jobs/<id>/`). A command waiting on a
+  prompt comes back early: answer it with `background_command_input_tool`. Read the files with
+  `tail`, kill a job with `kill_background_command_tool`.
+- **Long work goes in the background from the start** (`run_background_command_tool`): dev servers,
+  watchers, and anything that may take more than a couple of minutes. While a `run_linux_command`
+  waits, nobody can reach you (a 10-minute download once left someone waiting 12 minutes), so pass a
+  short `timeout` when you only need it started. You're notified when a background job ends, so
+  never poll it or `wait_tool` for it; keep working meanwhile.
 - The sandbox file tools (`read_`, `write_`, `edit_`, `search_`, `list_sandbox_file(s)`) beat
   `cat`/`sed`/`grep`/`find` for what they cover.
 - **Many repeated tool calls** (looping over Slack API results, bulk checks): one Python program in
