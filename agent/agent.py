@@ -322,33 +322,36 @@ def invite_coolton_user_to_channel(ctx: RunContext[AgentDeps]) -> str:
         return f"Error: {str(e)}"
 
 
-_RUN_LINUX_COMMAND_MIN_TIMEOUT = 10
-_RUN_LINUX_COMMAND_MAX_TIMEOUT = 1800
-_RUN_LINUX_COMMAND_DEFAULT_TIMEOUT = 60
+def _run_in_thread_sandbox(ctx: RunContext[AgentDeps], use, command: str, wait: int, pty: bool = False):
+    """run_linux_command's run, inside its sandbox_use block: the command as a job
+    (agent.tools.sandbox_background), waited on for up to `wait` seconds. Returns the text
+    for the model; a job still running by then is registered as a background job."""
+    from agent.stop_store import stop_requested_for
+    from agent.tools import sandbox_background
 
-
-def _run_in_thread_sandbox(ctx: RunContext[AgentDeps], use, command: str, timeout: int):
-    """run_linux_command's command run, inside its sandbox_use block."""
     channel_id = ctx.deps.channel_id
     thread_ts = ctx.deps.thread_ts
     sandbox, proxy_info = get_or_create_sandbox(channel_id, thread_ts)
     use.sandbox = sandbox
     # Pass the GitHub proxy env directly (E2B `envs=`) so gh/git/curl are authenticated
     # via the host proxy on every command; the real token never enters the sandbox.
-    # timeout=0 here means "disabled" (falsy timeout -> no deadline sent, per the E2B
-    # SDK's own timeout_to_ms helper) — the model opts into that explicitly per call,
-    # it isn't the implicit default.
     try:
-        return run_command(sandbox, command, envs=_proxy_env(proxy_info), timeout=timeout)
+        text, job_id = sandbox_background.run_and_wait(
+            sandbox, command, wait, envs=_proxy_env(proxy_info), pty=pty,
+            should_stop=lambda: stop_requested_for(channel_id, thread_ts, getattr(ctx.deps, "run_started_at", 0.0)),
+        )
+        if job_id:
+            sandbox_background.register(channel_id, thread_ts, job_id, ctx.deps.user_id, command)
+        return text
     finally:
         # A VNC stream (deps.sandbox_keepalive_seconds > 0) needs the sandbox to
         # survive between commands, not pause the instant this one returns — arm a
         # countdown instead (agent.sandbox_keepalive), reset on every action, so it
-        # only actually pauses after real inactivity. A pending run_background_command
-        # job on this thread needs the same thing for the same reason (see
-        # agent.tools.sandbox_background's module docstring) — an unrelated
-        # run_linux_command call must not freeze it back to zero progress. Otherwise
-        # sandbox_use pauses it, unless another call is still using it.
+        # only actually pauses after real inactivity. A background job on this thread
+        # (this command, if it just got backgrounded) needs the same thing for the same
+        # reason (see agent.tools.sandbox_background's module docstring): a paused
+        # sandbox freezes it. Otherwise sandbox_use pauses it, unless another call is
+        # still using it.
         from agent.background_jobs_store import has_pending_jobs
         from agent.tools.sandbox_background import BG_JOB_KEEPALIVE_SECONDS
         has_bg_jobs = has_pending_jobs(channel_id, thread_ts)
@@ -359,21 +362,26 @@ def _run_in_thread_sandbox(ctx: RunContext[AgentDeps], use, command: str, timeou
 
 
 @agent.tool
-def run_linux_command(ctx: RunContext[AgentDeps], command: str, timeout: int = _RUN_LINUX_COMMAND_DEFAULT_TIMEOUT) -> str:
+def run_linux_command(ctx: RunContext[AgentDeps], command: str, timeout: int = 300, pty: bool = False) -> str:
     """Execute a bash/shell command inside a private cloud Linux sandbox (E2B).
 
     The sandbox PERSISTS across messages in your thread.
 
+    Nothing is killed for taking long. If the command is still running after `timeout`
+    seconds (default and max 300, i.e. 5 minutes), it keeps running in the background and
+    you get its job id, PID and the paths of its stdout, stderr and stdin files instead of
+    its result; you're told when it finishes. If it stops to wait for input (a prompt), it's
+    handed back as soon as that's clear, so you can answer it through its stdin file
+    (background_command_input_tool) instead of waiting the clock out. Use a shorter
+    timeout when you'd rather get control back sooner (e.g. starting something you'll
+    check on later).
+
     Args:
         command: The shell command to run.
-        timeout: Max seconds to let the command run before giving up (default 60,
-            same as a quick shell command needs). Raise this BEFORE running anything
-            you expect to be slow (agent-browser opening a page and waiting for it
-            to load, npm installs, builds, long scripts), don't wait to find out
-            from a "context deadline exceeded" error. Pass 0 to disable the timeout
-            entirely and let the command run as long as it needs; only do this when
-            you're confident it will actually finish on its own. Any other value is
-            clamped to 10-1800 seconds.
+        timeout: Seconds to wait for it before it's moved to the background (1-300,
+            default 300). It is not killed.
+        pty: Run it in a pseudo-terminal, for programs that need one (password or
+            ssh prompts, full-screen tools). stdout and stderr are then one stream.
 
     About to run `agent-browser open --headed <url>` for a nontrivial session? Call
     `agent_browser_stream_tool` first (before this command, not after), otherwise the
@@ -384,58 +392,51 @@ def run_linux_command(ctx: RunContext[AgentDeps], command: str, timeout: int = _
         return "Error: E2B_API_KEY not configured."
     channel_id = ctx.deps.channel_id
     thread_ts = ctx.deps.thread_ts
-    if timeout != 0:
-        timeout = max(_RUN_LINUX_COMMAND_MIN_TIMEOUT, min(timeout, _RUN_LINUX_COMMAND_MAX_TIMEOUT))
+    from agent.tools.sandbox_background import MAX_WAIT
+    wait = MAX_WAIT if not timeout else max(1, min(int(timeout), MAX_WAIT))
     try:
         with sandbox_use(channel_id, thread_ts) as use:
-            result = _run_in_thread_sandbox(ctx, use, command, timeout)
-        output = []
-        if result.stdout:
-            output.append(f"STDOUT:\n{result.stdout}")
-        if result.stderr:
-            output.append(f"STDERR:\n{result.stderr}")
-        output.append(f"Exit Code: {result.exit_code}")
-        return "\n\n".join(output)
+            return _run_in_thread_sandbox(ctx, use, command, wait, pty)
     except Exception as e:
         return f"Error: {str(e)}"
 
 
 @agent.tool
-def run_background_command_tool(ctx: RunContext[AgentDeps], command: str, cwd: str = "") -> str:
+def run_background_command_tool(ctx: RunContext[AgentDeps], command: str, cwd: str = "", pty: bool = False) -> str:
     """Start a command in the sandbox running DETACHED IN THE BACKGROUND and
-    return immediately with a job id, instead of blocking the turn until it
-    finishes, use this for a dev server, a watcher, or any long-running
-    process you need to keep alive while you do other things (check its
-    output later with check_background_command_tool, stop it with
-    kill_background_command_tool). For anything that just needs to finish and
-    give you its output, use run_linux_command instead, don't background
-    something you're only going to immediately wait on.
+    return immediately with its job id, PID and the paths of its stdout, stderr
+    and stdin files, instead of waiting at all: for a dev server, a watcher, or
+    anything you'll keep alive while you do other things. (run_linux_command
+    already backgrounds anything still running after 5 minutes, so use this only
+    when you don't want to wait at all.)
 
-    You'll be notified automatically when it finishes, mid-turn as a steering
-    note if you're still working, or as a fresh message if you've already
-    finished responding, so there's no need to keep calling
-    check_background_command_tool just to wait on it.
+    Read its output files with run_linux_command (`tail -f` / `tail -n`) or
+    check_background_command_tool, send it input with
+    background_command_input_tool, stop it with kill_background_command_tool.
+    You'll be told automatically when it finishes, mid-turn as a steering note
+    if you're still working, or as a fresh message if you've already finished
+    responding, so there's no need to keep checking just to wait on it.
 
     Args:
         command: The shell command to run in the background.
-        cwd: Directory to run it from (optional, defaults to the sandbox's
-            default working directory).
+        cwd: Directory to run it from (optional, defaults to the home directory).
+        pty: Run it in a pseudo-terminal (stdout and stderr become one stream).
     """
     from agent.tools.sandbox_background import run_background_command
-    return run_background_command(ctx.deps.channel_id, ctx.deps.thread_ts, command, ctx.deps.user_id, cwd)
+    return run_background_command(ctx.deps.channel_id, ctx.deps.thread_ts, command, ctx.deps.user_id, cwd, pty=pty)
 
 
 @agent.tool
 def check_background_command_tool(
     ctx: RunContext[AgentDeps], job_id: str, tail_lines: int = 200,
 ) -> str:
-    """Check whether a background command (started with
-    run_background_command_tool) is still running, and see the most recent
-    lines of its output.
+    """Check whether a background command (started with run_background_command_tool,
+    or moved to the background by run_linux_command) is still running, its PID and
+    file paths, and the most recent lines of its stdout and stderr.
 
     Args:
-        job_id: The id returned by run_background_command_tool.
-        tail_lines: How many of the most recent output lines to return
+        job_id: The job's id.
+        tail_lines: How many of the most recent lines of each stream to return
             (default 200).
     """
     from agent.tools.sandbox_background import check_background_command
@@ -443,11 +444,31 @@ def check_background_command_tool(
 
 
 @agent.tool
-def kill_background_command_tool(ctx: RunContext[AgentDeps], job_id: str) -> str:
-    """Stop a background command started with run_background_command_tool.
+def background_command_input_tool(
+    ctx: RunContext[AgentDeps], job_id: str, text: str = "", press_enter: bool = True, end_input: bool = False,
+) -> str:
+    """Type into a background command: append `text` to its stdin (followed by Enter
+    unless press_enter is false), then wait a few seconds and show what it printed.
+    Use it to answer a prompt ("y", a choice, a value). With end_input, its input is
+    closed afterwards, for programs that read until the end of their input.
+    (The same as appending to its stdin file yourself.)
 
     Args:
-        job_id: The id returned by run_background_command_tool.
+        job_id: The job's id.
+        text: What to type. Empty with press_enter just presses Enter.
+        press_enter: Add a newline after the text (default true).
+        end_input: Close its stdin after sending this, so it sees end of input.
+    """
+    from agent.tools.sandbox_background import send_input
+    return send_input(ctx.deps.channel_id, ctx.deps.thread_ts, job_id, text, press_enter, end_input)
+
+
+@agent.tool
+def kill_background_command_tool(ctx: RunContext[AgentDeps], job_id: str) -> str:
+    """Stop a background command and everything it started (its whole process group).
+
+    Args:
+        job_id: The job's id.
     """
     from agent.tools.sandbox_background import kill_background_command
     return kill_background_command(ctx.deps.channel_id, ctx.deps.thread_ts, job_id)
@@ -465,6 +486,7 @@ CODE_MODE_EXCLUDED_TOOLS = {
     "list_sandbox_files_tool",
     "run_background_command_tool",
     "check_background_command_tool",
+    "background_command_input_tool",
     "kill_background_command_tool",
     "download_attachments_to_sandbox",
     "extract_tar_gz_tool",

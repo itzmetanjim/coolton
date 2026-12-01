@@ -1282,19 +1282,37 @@ def test_agent_browser_stream_tool_requires_e2b_api_key(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# run_linux_command must not silently use commands.run()'s own 60s default without
-# the model being able to change it — a bare "context deadline exceeded" from the
-# SDK is what a user actually hit running a slow agent-browser command this way.
+# run_linux_command runs the command as a job (agent.tools.sandbox_background): it waits
+# up to `timeout` seconds (max 5 minutes), never kills for time, and a command still
+# running is registered as a background job instead.
 # ---------------------------------------------------------------------------
 
 
-def _fake_sandbox_recording_timeout(monkeypatch):
+def _job_reply(script, status="DONE", code=0, out="ok", err=""):
+    """What the sandbox prints for one of run_and_wait's scripts (its random marker included)."""
+    import re
+    from types import SimpleNamespace
+
+    m = re.search(r"^m=(COOLTON_JOB_[0-9a-f]+)$", script, re.M).group(1)
+    lines = [f"{m} STATUS {status} {code if status == 'DONE' else ''}"]
+    if status == "DONE":
+        lines.append(f"{m} SIZES {len(out)} {len(err)}")
+    lines += [f"{m} STDOUT", out, "", f"{m} STDERR", err, "", f"{m} END"]
+    return SimpleNamespace(stdout="\n".join(lines) + "\n", stderr="", exit_code=0)
+
+
+def _fake_sandbox_recording_timeout(monkeypatch, **reply):
     from types import SimpleNamespace
 
     class _FakeCommands:
+        calls = []
+
         def run(self, cmd, envs=None, timeout=None):
             _FakeCommands.last_call = {"cmd": cmd, "envs": envs, "timeout": timeout}
-            return SimpleNamespace(stdout="ok", stderr="", exit_code=0)
+            _FakeCommands.calls.append(cmd)
+            if "m=COOLTON_JOB_" in cmd:
+                return _job_reply(cmd, **reply)
+            return SimpleNamespace(stdout="4242", stderr="", exit_code=0)  # e.g. reading the pid
 
     class _FakeSandbox:
         def __init__(self):
@@ -1304,65 +1322,73 @@ def _fake_sandbox_recording_timeout(monkeypatch):
         def pause(self):
             self.paused += 1
 
+    _FakeCommands.calls = []
     fake_sandbox = _FakeSandbox()
     monkeypatch.setattr(agent_mod, "get_or_create_sandbox", lambda c, t: (fake_sandbox, None))
     return _FakeCommands, fake_sandbox
 
 
-def test_run_linux_command_defaults_to_a_60s_timeout(monkeypatch):
+def test_run_linux_command_waits_up_to_5_minutes_by_default(monkeypatch):
+    from agent.tools import sandbox_background
+
     monkeypatch.setenv("E2B_API_KEY", "e2b-test")
-    fake_commands, fake_sandbox = _fake_sandbox_recording_timeout(monkeypatch)
+    seen = {}
+    monkeypatch.setattr(agent_mod, "get_or_create_sandbox", lambda c, t: (Mock(), None))
+    monkeypatch.setattr(sandbox_background, "run_and_wait",
+                        lambda sb, cmd, wait, **kw: seen.update(wait=wait, pty=kw.get("pty")) or ("done", None))
     ctx = _run_ctx(Mock())
     agent_mod.run_linux_command(ctx, "echo hi")
-    assert fake_commands.last_call["timeout"] == 60
+    assert seen == {"wait": 300, "pty": False}
+    for given, expected in ((0, 300), (30, 30), (999999, 300), (-5, 1)):
+        agent_mod.run_linux_command(ctx, "echo hi", timeout=given)
+        assert seen["wait"] == expected
 
 
-def test_run_linux_command_lets_the_model_raise_the_timeout(monkeypatch):
+def test_run_linux_command_reports_a_finished_command_like_a_plain_one(monkeypatch):
     monkeypatch.setenv("E2B_API_KEY", "e2b-test")
-    fake_commands, fake_sandbox = _fake_sandbox_recording_timeout(monkeypatch)
-    ctx = _run_ctx(Mock())
-    agent_mod.run_linux_command(ctx, "agent-browser open https://en.wikipedia.org/wiki/AI", timeout=1500)
-    assert fake_commands.last_call["timeout"] == 1500
-
-
-def test_run_linux_command_timeout_zero_disables_it(monkeypatch):
-    """0 is the model's explicit opt-in to let a command run unbounded — matches
-    commands.run()'s own SDK semantics (falsy timeout -> no deadline sent)."""
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
-    fake_commands, fake_sandbox = _fake_sandbox_recording_timeout(monkeypatch)
-    ctx = _run_ctx(Mock())
-    agent_mod.run_linux_command(ctx, "echo hi", timeout=0)
-    assert fake_commands.last_call["timeout"] == 0
-
-
-def test_run_linux_command_clamps_an_out_of_range_positive_timeout(monkeypatch):
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
-    fake_commands, fake_sandbox = _fake_sandbox_recording_timeout(monkeypatch)
-    ctx = _run_ctx(Mock())
-
-    agent_mod.run_linux_command(ctx, "echo hi", timeout=1)
-    assert fake_commands.last_call["timeout"] == 10  # floor
-
-    agent_mod.run_linux_command(ctx, "echo hi", timeout=999999)
-    assert fake_commands.last_call["timeout"] == 1800  # ceiling
-
-
-def test_run_linux_command_shows_the_output_of_a_command_that_fails(monkeypatch):
-    """E2B raises CommandExitException on a non-zero exit, and its str() is the
-    stderr alone, so the model never saw what the command printed or its code."""
-    from e2b.sandbox.commands.command_handle import CommandExitException
-
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
-    fake_commands, fake_sandbox = _fake_sandbox_recording_timeout(monkeypatch)
-
-    def _fail(self, cmd, envs=None, timeout=None):
-        raise CommandExitException(stderr="boom", stdout="test output", exit_code=1, error="exit status 1")
-
-    monkeypatch.setattr(fake_commands, "run", _fail)
+    _fake_sandbox_recording_timeout(monkeypatch, code=1, out="test output", err="boom")
     result = agent_mod.run_linux_command(_run_ctx(Mock()), "make test")
-    assert "STDOUT:\ntest output" in result
-    assert "STDERR:\nboom" in result
-    assert "Exit Code: 1" in result
+    assert result == "STDOUT:\ntest output\n\nSTDERR:\nboom\n\nExit Code: 1"
+
+
+def test_run_linux_command_backgrounds_a_command_still_running(monkeypatch):
+    from agent import background_jobs_store
+
+    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
+    registered = []
+    monkeypatch.setattr(background_jobs_store, "register_job", lambda *a: registered.append(a))
+    monkeypatch.setattr(background_jobs_store, "has_pending_jobs", lambda c, t: bool(registered))
+    monkeypatch.setattr(agent_mod.sandbox_keepalive, "arm", lambda *a: None)
+    fake_commands, fake_sandbox = _fake_sandbox_recording_timeout(monkeypatch, status="RUNNING", out="step 1")
+
+    result = agent_mod.run_linux_command(_run_ctx(Mock()), "make build", timeout=5)
+
+    assert "now running in the background" in result and "PID 4242" in result
+    assert "/home/user/.coolton/jobs/" in result and "stdin" in result and "step 1" in result
+    assert registered and registered[0][4] == "make build"
+    assert fake_sandbox.paused == 0  # a paused sandbox would freeze the job
+
+
+def test_run_linux_command_hands_back_a_command_waiting_for_input(monkeypatch):
+    from agent import background_jobs_store
+
+    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
+    monkeypatch.setattr(background_jobs_store, "register_job", lambda *a: None)
+    monkeypatch.setattr(agent_mod.sandbox_keepalive, "arm", lambda *a: None)
+    _fake_sandbox_recording_timeout(monkeypatch, status="INPUT", out="Continue? [y/N]")
+    result = agent_mod.run_linux_command(_run_ctx(Mock()), "apt-get install foo")
+    assert "waiting for input" in result and "Continue? [y/N]" in result and "background_command_input_tool" in result
+
+
+def test_run_linux_command_kills_the_job_when_the_run_is_stopped(monkeypatch):
+    from agent import stop_store
+
+    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
+    fake_commands, _ = _fake_sandbox_recording_timeout(monkeypatch, status="RUNNING")
+    monkeypatch.setattr(stop_store, "stop_requested_for", lambda *a: True)
+    result = agent_mod.run_linux_command(_run_ctx(Mock()), "sleep 1000")
+    assert result.startswith("Stopped")
+    assert any("kill -- -" in c for c in fake_commands.calls)
 
 
 # ---------------------------------------------------------------------------
@@ -1439,8 +1465,9 @@ def _capturing(captured, retval):
     (unlike `lambda *a: captured.setdefault(...) or retval`, which breaks the
     moment `a` itself is truthy — setdefault returns the stored value, so a
     non-empty args tuple short-circuits the `or` and `retval` never wins)."""
-    def _fn(*args):
+    def _fn(*args, **kwargs):
         captured["args"] = args
+        captured["kwargs"] = kwargs
         return retval
     return _fn
 
@@ -1495,6 +1522,7 @@ def test_run_background_command_tool_forwards_command_user_and_cwd(monkeypatch):
     ctx = _run_ctx(Mock())
     agent_mod.run_background_command_tool(ctx, "npm run dev", cwd="/app")
     assert captured["args"] == ("C1", "1.2", "npm run dev", "U_TEST", "/app")
+    assert captured["kwargs"] == {"pty": False}
 
 
 # ---------------------------------------------------------------------------
