@@ -77,7 +77,10 @@ def code_channel_create_view_tool(
       (access_level "comment", the default) while only you edit it. Updating an existing
       canvas tab keeps comments on unchanged sections. Needs view_key and markdown. Read
       its comments with code_channel_read_canvas_tool.
-    - "pull_request": a pull request, by pr_url.
+    - "pull_request": a pull request on github.com, by pr_url. Slack shows it live from
+      GitHub, so its state, checks and reviews stay current on their own. Needs an
+      approved Slack Code GitHub App installation on that repository. view_key defaults to
+      owner/repo#number from pr_url.
 
     Args:
         view_type: One of "html", "diff", "block_kit", "canvas", "pull_request".
