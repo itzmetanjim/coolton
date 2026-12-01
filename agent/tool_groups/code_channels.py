@@ -57,7 +57,8 @@ def create_code_channel_tool(ctx: RunContext[AgentDeps], name: str, task: str = 
 
 def code_channel_create_view_tool(
     ctx: RunContext[AgentDeps], view_type: str, view_key: str = "", name: str = "", content: str = "",
-    content_file: str = "", blocks: str = "", markdown: str = "", pr_url: str = "", base_branch: str = "",
+    content_file: str = "", blocks: str = "", blocks_file: str = "", markdown: str = "",
+    pr_url: str = "", base_branch: str = "",
     head_branch: str = "", access_level: str = "comment", resource_domains: str = "",
 ) -> str:
     """CREATE a tab (an artifact) in this code channel, shown next to the chat. Calling it
@@ -72,7 +73,8 @@ def code_channel_create_view_tool(
     - "diff": the work's changes as a unified diff (`git diff` output). Needs content (or
       content_file); base_branch and head_branch label it. One per channel.
     - "block_kit": Block Kit blocks (a JSON array as a string). Buttons and selects work:
-      when someone uses one, you get a message saying what they did. Needs view_key.
+      when someone uses one, you get a message saying what they did. Needs view_key and the
+      blocks, in blocks, blocks_file or content_file.
     - "canvas": a plan or document as markdown, which channel members can comment on
       (access_level "comment", the default) while only you edit it. Updating an existing
       canvas tab keeps comments on unchanged sections. Needs view_key and markdown. Read
@@ -91,6 +93,9 @@ def code_channel_create_view_tool(
             Block Kit JSON array, or canvas markdown), read for whichever of content, blocks
             or markdown the view_type uses.
         blocks: Block Kit blocks as a JSON array string, for block_kit.
+        blocks_file: A sandbox file holding the Block Kit JSON array, for block_kit. Same
+            name and meaning as block_kit_validate_tool's blocks_file, so the file you just
+            validated can be passed straight through.
         markdown: The canvas content, for canvas.
         pr_url: The pull request's https URL, for pull_request.
         base_branch: Base branch label, for diff.
@@ -99,6 +104,12 @@ def code_channel_create_view_tool(
         resource_domains: HTML only: comma-separated https origins the page may load from.
     """
     from agent.tools.code_channel_tools import set_view
+
+    if blocks_file:
+        if view_type.strip().lower() != "block_kit":
+            return ("Error: blocks_file is only for block_kit tabs. Use content_file for html, "
+                    "diff and canvas tabs.")
+        content_file = content_file or blocks_file
 
     if content_file:
         try:
