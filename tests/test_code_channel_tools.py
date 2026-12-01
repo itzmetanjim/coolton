@@ -52,6 +52,32 @@ def test_an_html_tab_is_an_upsert_by_view_key_with_its_allowed_origins(slack):
         "content": "<!doctype html>", "csp": {"resource_domains": ["https://cdn.jsdelivr.net"]}})]
 
 
+def test_a_pull_request_tab_sends_the_view_key_slack_requires(slack):
+    """Every view type but diff needs a view_key; without one setView just answers
+    missing_required_arg, which is what a PR tab used to do."""
+    calls, responses = slack
+    responses["agents.conversations.setView"] = {"ok": True, "view_id": "Ct2", "content_version": 1}
+
+    tools.set_view("CCODE", "pull_request",
+                   pr_url="https://github.com/itzmetanjim/coolton/pull/16", name="PR 16")
+
+    assert calls == [("agents.conversations.setView", {
+        "channel_id": "CCODE", "type": "pull_request", "name": "PR 16",
+        "pr_url": "https://github.com/itzmetanjim/coolton/pull/16",
+        "view_key": "itzmetanjim/coolton#16"})]
+
+
+def test_a_pull_request_tab_keeps_an_explicit_view_key_and_any_other_url(slack):
+    calls, _ = slack
+
+    tools.set_view("CCODE", "pull_request", "billing#42", pr_url="https://github.com/borant/billing/pull/42")
+    assert calls[0][1]["view_key"] == "billing#42"
+
+    calls[:] = []
+    tools.set_view("CCODE", "pull_request", pr_url="https://gitlab.com/borant/billing/merge_requests/42")
+    assert calls[0][1]["view_key"] == "https://gitlab.com/borant/billing/merge_requests/42"
+
+
 def test_tabs_are_sent_to_slack_one_at_a_time_per_channel(slack, monkeypatch):
     """Slack fails tab creations that race in one channel (view_creation_failed), and
     coolton makes several tabs with parallel tool calls."""
