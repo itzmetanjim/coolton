@@ -142,9 +142,29 @@ def set_view(channel_id: str, view_type: str, view_key: str = "", name: str = ""
         remember_canvas_view(channel_id, view_key, params["canvas_id"], response.get("view_id", ""), name)
     remember_view(channel_id, view_key or view_type, view_type, response.get("view_id", ""),
                   response.get("file_id") or params.get("canvas_id", ""), name)
-    return (f"Tab {'updated' if (response.get('content_version') or 1) > 1 else 'added'}: view_key "
-            f"{view_key or view_type}, view_id {response.get('view_id')} (link to it in a message with a "
-            f"rich_text channel element whose tab_id is that view_id).")
+    added = (f"Tab {'updated' if (response.get('content_version') or 1) > 1 else 'added'}: view_key "
+             f"{view_key or view_type}, view_id {response.get('view_id')} (link to it in a message with a "
+             f"rich_text channel element whose tab_id is that view_id).")
+    return added + _warning_note(response)
+
+
+# Warnings setView answers with while still saving the tab, and what they mean for it.
+_WARNINGS = {
+    "github_not_connected": "the tab was saved but can't load: the Slack Code GitHub App isn't installed and "
+                            "approved for that repository (or the viewer hasn't connected GitHub in Slack). "
+                            "Tell the user it won't show until that's set up.",
+}
+
+
+def _warning_note(response: dict) -> str:
+    """Slack saved the tab but warned about it (e.g. a PR tab whose GitHub isn't connected):
+    without this the model would report a tab nobody can see as done."""
+    codes = [w.strip() for w in str(response.get("warning") or "").split(",") if w.strip()]
+    codes += [w for w in (response.get("response_metadata") or {}).get("warnings") or [] if w not in codes]
+    codes = [c for c in codes if c != "missing_charset"]  # the web client's, not about the tab
+    if not codes:
+        return ""
+    return " Warning: " + "; ".join(f"{c}: {_WARNINGS[c]}" if c in _WARNINGS else c for c in codes)
 
 
 def _channel_tabs(client, channel_id: str) -> list[dict] | None:
