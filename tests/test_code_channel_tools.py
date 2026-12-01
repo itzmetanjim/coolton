@@ -67,6 +67,18 @@ def test_a_pull_request_tab_sends_the_view_key_slack_requires(slack):
         "view_key": "itzmetanjim/coolton#16"})]
 
 
+def test_a_saved_tab_slack_warns_about_says_so(slack):
+    """setView saves a PR tab whose GitHub isn't connected but warns; it can't load, so
+    "Tab added" alone would be wrong."""
+    _, responses = slack
+    responses["agents.conversations.setView"] = {"ok": True, "view_id": "Ct2", "warning": "github_not_connected",
+                                                 "response_metadata": {"warnings": ["github_not_connected"]}}
+
+    result = tools.set_view("CCODE", "pull_request", pr_url="https://github.com/o/r/pull/1")
+
+    assert "Tab added" in result and result.count("github_not_connected") == 1 and "can't load" in result
+
+
 def test_a_pull_request_tab_keeps_an_explicit_view_key_and_any_other_url(slack):
     calls, _ = slack
 
