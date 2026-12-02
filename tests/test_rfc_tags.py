@@ -239,6 +239,15 @@ def test_a_topic_change_event_is_acted_on(ctx, slack_posts):  # noqa: F811
     assert "conversations.leave" in [m for m, _ in slack_posts]
 
 
+def test_the_poll_names_the_workspace_for_an_org_wide_install(slack_posts, monkeypatch):
+    seen = []
+    monkeypatch.setenv("SLACK_TEAM_ID", "T0266FRGM")
+    monkeypatch.setattr(rfc_tags.requests, "get", lambda url, params=None, **k: seen.append(params) or Mock(
+        json=lambda: {"ok": True, "channels": []}))
+    rfc_tags.poll_memberships()
+    assert seen and all(p["team_id"] == "T0266FRGM" for p in seen)
+
+
 def test_the_poll_leaves_tagged_channels_it_finds(slack_posts, monkeypatch):
     listing = {"ok": True, "channels": [
         {"id": "C1", "topic": {"value": "!--no-agents--!"}, "purpose": {"value": ""}},
