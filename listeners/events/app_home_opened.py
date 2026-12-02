@@ -13,7 +13,12 @@ from agent.admin_alerts import is_admin
 from agent.policy_consent import has_consent, user_is_in_policy_channel, record_consent
 
 
-def handle_app_home_opened(client: WebClient, context: BoltContext, logger: Logger):
+def handle_app_home_opened(client: WebClient, context: BoltContext, event: dict, logger: Logger):
+    # With Slack's agent messaging experience (manifest features.agent_view) this event
+    # also fires for the DM's Messages tab (and the Tasks tab); only the Home tab shows
+    # the view this builds. The DM's suggested prompts come from the manifest.
+    if (event or {}).get("tab", "home") != "home":
+        return
     try:
         user_id = context.user_id
         install_url = None
