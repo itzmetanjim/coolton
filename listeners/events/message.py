@@ -64,6 +64,11 @@ def handle_message(
         return
 
     if event.get("subtype") not in _ANSWERED_SUBTYPES or is_ignored(context, event):
+        # Slack's agent Tasks tab (features.agent_view) doesn't document how a task's run
+        # reaches the agent: a DM event coolton skips is logged, so a new kind shows up.
+        if (event.get("channel_type") == "im" and event.get("subtype") not in _ANSWERED_SUBTYPES
+                and event.get("subtype") not in ("message_changed", "message_deleted", "bot_message")):
+            logger.info("Skipped DM event subtype=%r keys=%s", event.get("subtype"), sorted(event))
         return
 
     text = event.get("text", "")

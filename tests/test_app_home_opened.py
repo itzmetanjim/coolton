@@ -19,6 +19,7 @@ class TestAppHomeOpened:
         handle_app_home_opened(
             client=self.fake_client,
             context=self.fake_context,
+            event={"type": "app_home_opened", "tab": "home"},
             logger=test_logger,
         )
 
@@ -33,8 +34,21 @@ class TestAppHomeOpened:
         handle_app_home_opened(
             client=self.fake_client,
             context=self.fake_context,
+            event={"type": "app_home_opened", "tab": "home"},
             logger=test_logger,
         )
 
         self.fake_client.views_publish.assert_called_once()
         assert "test exception" in caplog.text
+
+    def test_the_dm_tabs_publish_nothing(self):
+        """Under agent messaging (features.agent_view) opening the DM's Messages or Tasks tab
+        sends app_home_opened too; rebuilding the Home view for those would be wasted work."""
+        for tab in ("messages", "tasks"):
+            handle_app_home_opened(
+                client=self.fake_client,
+                context=self.fake_context,
+                event={"type": "app_home_opened", "tab": tab},
+                logger=test_logger,
+            )
+        self.fake_client.views_publish.assert_not_called()

@@ -123,7 +123,7 @@ two things only: bare social replies & one-line factual lookups ("hi", "what is 
   (no following threads there) or `!--no-agents--!` (all three), in normal or Unicode tag
   characters. `@coolton !rfc` shows what it found. Messages starting with `##`, `;;` or
   `aside ##` are never answered or read (`agent/rfc_tags.py`).
-- **DMs, channel @mentions, and the Assistant panel**: all three surfaces are supported with the
+- **DMs (with the agent Tasks tab), channel @mentions and code channels**: all supported with the
   same turn pipeline.
 - **App Home**: settings, custom instructions, BYOK endpoints, and MCP server management.
 - **feedback buttons**: every response carries thumbs up/down feedback.
@@ -310,7 +310,9 @@ third (`oauth-server.service`, `oauth_server.py`).
 - **channel @mentions**: `@coolton <message>`; it responds in-thread and, on a top-level mention,
   joins the thread for subsequent replies.
 - **app home**: settings, custom instructions, BYOK endpoints, MCP servers.
-- **assistant panel**: add the agent via Slack's _add agent_.
+- **agent DM and Tasks tab**: coolton uses Slack's agent messaging experience (`agent_view` in
+  `manifest.json`), so its DM has suggested prompts and a **Tasks** tab where you can hand it
+  recurring work (a morning digest, a weekly report) that it runs on its own.
 - **`!stop`**: mention the bot with exactly `!stop` (or just `!stop` in a DM) to halt every
   coolton run in that thread immediately.
 - **`!rfc`**: mention the bot with `!rfc` to see the RFC 2i agent rule tags in the channel's

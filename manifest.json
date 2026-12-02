@@ -10,8 +10,26 @@
       "messages_tab_enabled": true,
       "messages_tab_read_only_enabled": false
     },
-    "assistant_view": {
-      "assistant_description": "coolton is a self-improving agent on slack. this one is prod. made by Lily (KitKat)"
+    "agent_view": {
+      "agent_description": "coolton is a self-improving agent on slack. this one is prod. made by Lily (KitKat)",
+      "suggested_prompts": [
+        {
+          "title": "Search the web",
+          "message": "Search the web for the latest on AI agents"
+        },
+        {
+          "title": "Generate an image",
+          "message": "Generate an image of a mountain lake at sunset"
+        },
+        {
+          "title": "Write code",
+          "message": "Write a Python script to fetch data from an API"
+        },
+        {
+          "title": "Summarize",
+          "message": "Can you summarize the current thread?"
+        }
+      ]
     },
     "bot_user": {
       "display_name": "coolton",
@@ -173,7 +191,6 @@
         "agent_session_stopped",
         "app_home_opened",
         "app_mention",
-        "assistant_thread_started",
         "member_joined_channel",
         "member_left_channel",
         "link_shared",
