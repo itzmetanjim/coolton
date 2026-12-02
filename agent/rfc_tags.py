@@ -373,6 +373,8 @@ def poll_memberships() -> int:
         cursor = ""
         for _ in range(50):
             params = {"types": "public_channel,private_channel", "exclude_archived": "true", "limit": 200}
+            if os.environ.get("SLACK_TEAM_ID"):  # an org-wide (Enterprise Grid) install needs it
+                params["team_id"] = os.environ["SLACK_TEAM_ID"]
             if cursor:
                 params["cursor"] = cursor
             try:
