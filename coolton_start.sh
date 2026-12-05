@@ -4,7 +4,7 @@ set -e
 # user only: without this, new files came out world-readable on the server.
 umask 077
 
-REPO="/home/tanjim/coolton-private"
+REPO="/home/tanjim/apps/coolton"
 VENV="$REPO/.venv/bin/python"
 
 # Tear down BOTH children on any exit path — a signal to this wrapper (systemd
