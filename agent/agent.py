@@ -2280,7 +2280,8 @@ async def text_only_response(ctx: RunContext[AgentDeps], emoji_name: str, respon
     Args:
         emoji_name: Slack emoji name without colons to react with (same rules as add_emoji_reaction).
         response: Your complete final reply, exactly as you'd otherwise write it (Markdown supported),
-            in your usual style: lowercase, casual, no em dashes (see WRITING STYLE).
+            in your usual style: lowercase, casual, no em dashes (see WRITING STYLE), but keep
+            quoted content, code and Slack user/channel IDs exactly as they are.
     """
     try:
         await add_emoji_reaction(ctx, emoji_name)
