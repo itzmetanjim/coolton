@@ -527,13 +527,14 @@ def test_build_plan_hooks_does_not_track_when_plan_ts_unset():
     assert deps.plan_tasks == {}
 
 
-@pytest.mark.parametrize("error,status", [
-    (RuntimeError("nope"), "error"),
-    # wait_tool/skip end the turn by raising HaltRun: the step worked, it isn't a failure.
-    (HaltRun("wait"), "complete"),
-    (HaltRun("!stop requested"), "error"),
+@pytest.mark.parametrize("error,output", [
+    (RuntimeError("nope"), "nope"),
+    (HaltRun("wait"), "wait"),  # wait_tool/skip end the turn this way: the step worked
+    (HaltRun("!stop requested"), "!stop requested"),
 ])
-def test_build_plan_hooks_tool_error_marks_the_step_and_reraises(error, status):
+def test_build_plan_hooks_tool_error_completes_the_step_and_reraises(error, output):
+    """A failed tool call never puts the plan in Slack's red error state (the model
+    usually recovers from it); its error is the step's output instead."""
     hooks = build_plan_hooks()
     deps = _deps(plan_ts="100.100")
     ctx = SimpleNamespace(deps=deps, messages=[])
@@ -549,7 +550,9 @@ def test_build_plan_hooks_tool_error_marks_the_step_and_reraises(error, status):
             )
 
     asyncio.run(run())
-    assert deps.plan_tasks["task_abc123"]["status"] == status
+    task = deps.plan_tasks["task_abc123"]
+    assert task["status"] == "complete"
+    assert output in str(task["output"])
 
 
 def test_before_tool_hook_snapshots_messages_and_halts_on_stop(monkeypatch):

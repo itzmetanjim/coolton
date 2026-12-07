@@ -628,7 +628,10 @@ def build_plan_hooks():
             task_id = f"task_{call.tool_call_id}"
             task = deps.plan_tasks.get(task_id)
             if task is not None:
-                task["status"] = "complete" if ended else "error"
+                # A failed call isn't marked "error" either: the model usually recovers
+                # from it, and Slack's red error state made the whole plan look failed.
+                # The error itself is still its output.
+                task["status"] = "complete"
                 task["output"] = _combined_io(
                     task.get("input", ""), ended or _redact(str(error), context=f"tool error {call.tool_name}")
                 )
