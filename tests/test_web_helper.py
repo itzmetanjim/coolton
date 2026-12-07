@@ -100,8 +100,12 @@ def test_nothing_but_uploaded_files_is_served(client):
 
 @pytest.fixture
 def antibot(helper, monkeypatch):
-    """The check route with two tokens configured and the private check stubbed out."""
+    """The check route with two tokens configured and the private check stubbed out.
+    A fake Slack token is set (and the user token cleared) so permalink lookups don't
+    depend on whatever the shell running the tests happens to have."""
     monkeypatch.setenv("ANTIBOT_API_TOKENS", "tok-a, tok-b")
+    monkeypatch.delenv("SLACK_USER_TOKEN", raising=False)
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
     seen = []
     monkeypatch.setattr(helper, "_antibot_verdict",
                         lambda event: seen.append(event) or {"verdict": "watch", "categories": ["ios"]})
