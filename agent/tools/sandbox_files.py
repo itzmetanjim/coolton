@@ -13,6 +13,9 @@ from agent.sandbox_helpers import get_or_create_sandbox
 
 _MAX_LINE_CHARS = 2000
 _DEFAULT_READ_LIMIT = 2000
+# A file bigger than this is read a range at a time inside the sandbox instead of being
+# loaded whole into coolton's own memory (a multi-GB log or dataset used to be).
+_READ_WHOLE_MAX_BYTES = 2 * 1024 * 1024
 _DEFAULT_GREP_HEAD_LIMIT = 100
 _DEFAULT_GLOB_LIMIT = 200
 
@@ -53,6 +56,17 @@ def read_sandbox_file(
     sandbox, err = _get_sandbox(channel_id, thread_ts)
     if err:
         return err
+    offset = max(1, offset)
+    limit = max(1, limit)
+    end = offset - 1 + limit
+    try:
+        size = sandbox.files.get_info(path).size
+    except FileNotFoundException:
+        return f"Error: File not found at {path}"
+    except Exception:
+        size = None
+    if isinstance(size, int) and size > _READ_WHOLE_MAX_BYTES:
+        return _read_range_in_sandbox(sandbox, path, offset, limit, size)
     try:
         content = sandbox.files.read(path)
     except FileNotFoundException:
@@ -65,11 +79,8 @@ def read_sandbox_file(
         return f"(empty file: {path})"
 
     lines = text.splitlines()
-    offset = max(1, offset)
     if offset > len(lines):
         return f"Error: offset {offset} is beyond the end of the file ({len(lines)} lines total)."
-    limit = max(1, limit)
-    end = offset - 1 + limit
     selected = lines[offset - 1 : end]
 
     out_lines = []
@@ -82,6 +93,39 @@ def read_sandbox_file(
     remaining = len(lines) - end
     if remaining > 0:
         result += f"\n\n... {remaining} more line(s) not shown. Re-read with offset={end + 1} to continue."
+    return result
+
+
+def _read_range_in_sandbox(sandbox, path: str, offset: int, limit: int, size: int) -> str:
+    """read_sandbox_file for a big file: the lines are picked (and long ones cut) by sed and
+    cut inside the sandbox, so only those lines cross over."""
+    quoted = shlex.quote(path)
+    end = offset - 1 + limit
+    script = (f"wc -l < {quoted}; echo '---coolton-range---'; "
+              f"sed -n '{offset},{end}p;{end + 1}q' {quoted} | cut -c1-{_MAX_LINE_CHARS + 1}")
+    try:
+        run = sandbox.commands.run(script, timeout=120)
+    except Exception as e:
+        return f"Error reading file: {e}"
+    count_text, _, body = (run.stdout or "").partition("---coolton-range---\n")
+    try:
+        total = int(count_text.strip())
+    except ValueError:
+        total = None
+    selected = body.splitlines()
+    if not selected:
+        if total is not None and offset > total:
+            return f"Error: offset {offset} is beyond the end of the file ({total} lines total)."
+        return f"(nothing at line {offset} onwards in {path})"
+    out_lines = []
+    for i, line in enumerate(selected, start=offset):
+        if len(line) > _MAX_LINE_CHARS:
+            line = line[:_MAX_LINE_CHARS] + "... (line truncated)"
+        out_lines.append(f"{i:6d}\t{line}")
+    result = f"({path} is {size / 1024 / 1024:.1f} MB; showing lines {offset}-{offset + len(selected) - 1})\n"
+    result += "\n".join(out_lines)
+    if total is not None and total > end:
+        result += f"\n\n... about {total - end} more line(s) not shown. Re-read with offset={end + 1} to continue."
     return result
 
 
