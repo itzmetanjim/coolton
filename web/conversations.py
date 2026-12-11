@@ -66,6 +66,14 @@ def list_conversations_route(request: Request):
     return rows
 
 
+@router.get("/api/conversations/search")
+def search_conversations_route(q: str, request: Request):
+    owner_id = require_slack_id(request)
+    if not owner_id:
+        raise HTTPException(401, "Not signed in")
+    return log.search_conversations(owner_id, q[:200])
+
+
 @router.post("/api/conversations")
 def create_conversation_route(request: Request):
     owner_id = require_slack_id(request)

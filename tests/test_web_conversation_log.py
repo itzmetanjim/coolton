@@ -219,3 +219,23 @@ def test_title_from_message_cuts_long_text_on_a_word_boundary():
 
 def test_title_from_message_is_empty_for_an_empty_message():
     assert log.title_from_message("   \n  ") == ""
+
+
+def test_search_finds_your_sessions_by_title_messages_and_replies():
+    deploy = log.create_conversation("U1", title="deploy notes")
+    log.append_event(deploy, {"type": "user_message", "text": "how do I restart the service"})
+    log.append_event(deploy, {"type": "agent_message", "variant": "final", "text": "Run systemctl restart coolton."})
+    log.append_event(deploy, {"type": "agent_message", "variant": "status", "text": "checking the kafka logs"})
+    other = log.create_conversation("U1", title="lunch")
+    log.append_event(other, {"type": "user_message", "text": "pizza or tacos"})
+    theirs = log.create_conversation("U2", title="their systemctl session")
+    log.append_event(theirs, {"type": "user_message", "text": "systemctl"})
+
+    found = log.search_conversations("U1", "SYSTEMCTL restart")
+    assert [r["id"] for r in found] == [deploy]
+    assert "systemctl" in found[0]["snippet"].lower()
+
+    assert [r["id"] for r in log.search_conversations("U1", "lunch")] == [other]  # by title
+    assert log.search_conversations("U1", "kafka") == []  # status lines aren't searched
+    assert log.search_conversations("U1", "systemctl tacos") == []  # every word must match
+    assert log.search_conversations("U1", "   ") == []

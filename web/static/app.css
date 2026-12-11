@@ -159,6 +159,25 @@ body.resizing-sidebar { cursor: col-resize; user-select: none; }
 .new-session .icon { font-size: 15px; color: var(--green-live); }
 .new-session:hover { color: var(--bone); border-color: var(--green-mid); background: var(--green-glow); }
 
+.session-search {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0 10px 4px; padding: 0 10px;
+  border: 1px solid transparent; border-radius: var(--r);
+  color: var(--bone-3);
+}
+.session-search:focus-within { border-color: var(--line-lit); background: var(--panel); }
+.session-search .icon { font-size: 14px; flex-shrink: 0; }
+.session-search input {
+  flex: 1; min-width: 0; padding: 7px 0;
+  background: none; border: none; outline: none;
+  color: var(--bone); font: inherit; font-size: 13px;
+}
+.session-search input::placeholder { color: var(--bone-3); }
+.session-item-snippet {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  font-size: 12px; color: var(--bone-3); margin-top: 2px;
+}
+
 .session-list { flex: 1; overflow-y: auto; padding: 4px 10px 10px; min-height: 0; }
 
 .session-item {
