@@ -20,7 +20,7 @@
     {"provider": "openrouter_fb", "model": "openrouter:google/gemma-4-31b-it:free", "display": "OpenRouter Gemma 4 31B (free)", "tags": ["gemma-4-31b", "vision", "free"], "context_window": 262144},
     {"provider": "openrouter_fb", "model": "openrouter:google/gemma-4-26b-a4b-it:free", "display": "OpenRouter Gemma 4 26B A4B (free)", "tags": ["gemma-4-26b", "vision", "free"], "context_window": 262144},
     {"provider": "groq", "model": "groq:openai/gpt-oss-120b", "display": "Groq GPT-OSS-120B", "tags": ["gpt-oss-120b"], "context_window": 131072},
-    {"provider": "groq", "model": "groq:openai/gpt-oss-20b", "display": "Groq GPT-OSS-20B", "tags": ["gpt-oss-20b"], "context_window": 131072},
+    {"provider": "groq", "model": "groq:openai/gpt-oss-20b", "display": "Groq GPT-OSS-20B", "tags": ["gpt-oss-20b", "preload"], "context_window": 131072},
     {"provider": "hcai", "model": "google/gemini-3-pro-image-preview", "display": "HCAI Gemini 3 Pro Image (high)", "tags": ["image-high"], "kind": "image"},
     {"provider": "hcai", "model": "google/gemini-2.5-flash-image", "display": "HCAI Gemini 2.5 Flash Image (low)", "tags": ["image-low"], "kind": "image"},
     {"provider": "hcai", "model": "jev-latest", "display": "HCAI Jev", "tags": ["jev"], "kind": "jev", "api_path": "/jev/systemone"}
