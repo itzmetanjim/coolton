@@ -366,7 +366,9 @@ def _run_in_thread_sandbox(ctx: RunContext[AgentDeps], use, command: str, wait: 
 def run_linux_command(ctx: RunContext[AgentDeps], command: str, timeout: int = 300, pty: bool = False) -> str:
     """Execute a bash/shell command inside a private cloud Linux sandbox (E2B).
 
-    The sandbox PERSISTS across messages in your thread.
+    The sandbox PERSISTS across messages in your thread. It's Debian with git, gh, node,
+    bun, python3 (pandas, numpy, duckdb, pillow, rembg), uv, ImageMagick (`magick`), ffmpeg,
+    yt-dlp, gifsicle, poppler (`pdftotext`, `pdftoppm`) and webp already installed.
 
     Nothing is killed for taking long. If the command is still running after `timeout`
     seconds (default and max 300, i.e. 5 minutes), it keeps running in the background and
