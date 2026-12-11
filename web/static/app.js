@@ -251,6 +251,7 @@
     settingsBtn.addEventListener('click', () => { closeDrawer(); window.CooltonSettings.open(); });
     userFooterEl.append(img, name, settingsBtn);
     policyConsented = !!me.policy_consent;
+    setTraceStyle(me.trace_style);
   }
 
   async function loadConversations(selectId, selectOpts) {
@@ -748,12 +749,14 @@
       let node = spineNodeByStepId.get(ev.step_id);
       if (!node) {
         node = newSpineNode(ev.status, 'tool');
+        node.dataset.seq = ev.seq || 0;
         wireSpineToggle(node);
         spine.appendChild(node);
         spineNodeByStepId.set(ev.step_id, node);
         stepStartTs.set(ev.step_id, ev.ts);
         updateStepCount(turn);
       }
+      if (ev.args || !node.dataset.label) node.dataset.label = actionLabel(ev.display || ev.tool_name, ev.args);
       node.dataset.status = ev.status;
       node.querySelector('.spine-marker').textContent = MARKERS[ev.status] || MARKERS.in_progress;
       node.querySelector('.spine-title').textContent = ev.display || ev.tool_name;
@@ -767,6 +770,109 @@
         const started = stepStartTs.get(ev.step_id);
         if (started) node.querySelector('.spine-time').textContent = fmtElapsed(ev.ts - started);
       }
+      renderCompactTrace(turn);
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // The compact thinking trace (Settings > Display; agent/compact_trace.py
+  // draws the same in Slack): a turn's tool calls grouped into a few steps,
+  // each named by the status line coolton wrote before them (the ones before
+  // its first status line, after the first of them), one line per action,
+  // repeats as ×N. It's
+  // drawn from the detailed nodes, which stay in the page, so switching the
+  // setting redraws past turns too.
+  // ---------------------------------------------------------------------
+
+  let traceStyle = 'detailed';
+  const SUBJECT_ARGS = ['query', 'command', 'url', 'path', 'file_path', 'pattern', 'name', 'skill_name',
+    'channel', 'channel_id', 'user', 'user_id', 'emoji', 'title', 'task'];
+
+  function oneLine(text, max) {
+    const flat = String(text || '').replace(/\s+/g, ' ').trim();
+    return flat.length <= max ? flat : `${flat.slice(0, max - 1).trimEnd()}…`;
+  }
+
+  function actionLabel(display, args) {
+    let subject = '';
+    if (args && typeof args === 'object') {
+      for (const key of SUBJECT_ARGS) {
+        const value = args[key];
+        if (typeof value === 'string' && value.trim()) {
+          subject = key === 'path' || key === 'file_path' ? value.replace(/\/+$/, '').split('/').pop() : value;
+          break;
+        }
+      }
+    }
+    return oneLine(subject ? `${display}: ${subject}` : display, 90);
+  }
+
+  function compactSteps(turn) {
+    const items = [...turn.querySelectorAll('.spine-node[data-kind="tool"], .status-line')]
+      .sort((a, b) => Number(a.dataset.seq || 0) - Number(b.dataset.seq || 0));
+    const steps = [];
+    for (const item of items) {
+      let step = steps[steps.length - 1];
+      if (item.classList.contains('status-line')) {
+        const title = oneLine((item.textContent || '').trim().split('\n')[0], 60);
+        if (title && (!step || step.title !== title)) steps.push({ title, actions: [], open: false });
+        continue;
+      }
+      const label = item.dataset.label || item.querySelector('.spine-title').textContent;
+      if (!step) {
+        step = { title: oneLine(label, 60), actions: [], open: false };
+        steps.push(step);
+      }
+      const last = step.actions[step.actions.length - 1];
+      if (last && last.label === label) last.count += 1;
+      else step.actions.push({ label, count: 1 });
+      if (item.dataset.status === 'in_progress') step.open = true;
+    }
+    return steps.filter((step) => step.actions.length);
+  }
+
+  function renderCompactTrace(turn) {
+    let box = turn.querySelector('.spine-compact');
+    if (traceStyle !== 'compact') {
+      if (box) box.replaceChildren();
+      return;
+    }
+    if (!box) {
+      box = el('div', 'spine-compact');
+      turn.querySelector('.spine').after(box);
+    }
+    const steps = compactSteps(turn);
+    const working = turn === activeTurnEl && isWorking;
+    box.replaceChildren(...steps.map((step, i) => {
+      const status = step.open || (working && i === steps.length - 1) ? 'in_progress' : 'complete';
+      const node = el('div', 'compact-step');
+      node.dataset.status = status;
+      const head = el('div', 'compact-step-title');
+      head.append(el('span', 'spine-marker', MARKERS[status]), el('span', 'compact-step-name', step.title));
+      node.append(head);
+      // A step named after its one action doesn't list it again under itself.
+      const only = step.actions.length === 1 && step.actions[0].count === 1 && step.actions[0].label === step.title;
+      if (!only) {
+        const list = el('ul', 'compact-actions');
+        for (const action of step.actions) {
+          list.append(el('li', null, action.count > 1 ? `${action.label} ×${action.count}` : action.label));
+        }
+        node.append(list);
+      }
+      return node;
+    }));
+    if (steps.length) {
+      turn.classList.remove('thinking');
+      turn.querySelector('.spine-count').textContent = `${steps.length} step${steps.length === 1 ? '' : 's'}`;
+    }
+  }
+
+  function setTraceStyle(style) {
+    traceStyle = style === 'compact' ? 'compact' : 'detailed';
+    document.body.classList.toggle('trace-compact', traceStyle === 'compact');
+    for (const turn of transcriptEl.querySelectorAll('.turn')) {
+      updateStepCount(turn);
+      renderCompactTrace(turn);
     }
   }
 
@@ -1248,9 +1354,11 @@
     if (ev.variant === 'status') {
       const line = document.createElement('div');
       line.className = 'status-line';
+      line.dataset.seq = ev.seq || 0;
       line.innerHTML = renderMarkdown(ev.text || '');
       linkifyExternal(line);
       content.appendChild(line);
+      renderCompactTrace(turn);
       return;
     }
     if (ev.variant === 'image') {
@@ -1379,6 +1487,7 @@
 
     activeTurnEl = null;
     isStopping = false;
+    renderCompactTrace(turn);
     if (opts && opts.replay) return;
     isWorking = false;
     updateComposerState();
@@ -1890,6 +1999,10 @@
       onPolicyChange: (value) => {
         setPolicyConsented(value);
         if (me) me.policy_consent = value;
+      },
+      onTraceStyle: (value) => {
+        if (me) me.trace_style = value;
+        setTraceStyle(value);
       },
     });
     try {

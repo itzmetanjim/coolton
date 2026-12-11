@@ -22,6 +22,7 @@
     account: '<circle cx="12" cy="8" r="3.6"/><path d="M5 20c.8-3.5 3.6-5.5 7-5.5s6.2 2 7 5.5"/>',
     models: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9.5 9.5h5v5h-5z"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>',
     instructions: '<path d="M14.5 4.5 19.5 9.5 9 20H4v-5z"/><path d="M12.5 6.5 17.5 11.5"/>',
+    display: '<path d="M4 6h16M4 12h10M4 18h6"/><circle cx="18" cy="16" r="2.5"/>',
     connections: '<path d="M9 7V3.5M15 7V3.5"/><path d="M6.5 7h11v4a5.5 5.5 0 0 1-11 0z"/><path d="M12 16.5V21"/>',
     reminders: '<path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>',
     system: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
@@ -30,6 +31,7 @@
     { id: 'account', label: 'Account', group: 0, keywords: 'profile policy consent opt in out channel' },
     { id: 'models', label: 'Models', group: 1, keywords: 'byok endpoint api key openai default text image model' },
     { id: 'instructions', label: 'Instructions', group: 1, keywords: 'custom instructions prompt personal' },
+    { id: 'display', label: 'Display', group: 1, keywords: 'thinking trace steps compact detailed progress' },
     { id: 'connections', label: 'Connections', group: 2, keywords: 'mcp server slack integration notion linear' },
     { id: 'reminders', label: 'Reminders', group: 2, keywords: 'reminder schedule due' },
     { id: 'system', label: 'System', group: 3, keywords: 'fallback cache provider test version commit' },
@@ -288,6 +290,26 @@
       status)];
   }
 
+  function renderDisplay() {
+    const status = h('span', { class: 'set-msg', role: 'status' });
+    const current = data.trace_style === 'compact' ? 'compact' : 'detailed';
+    const sel = h('select', {},
+      h('option', { value: 'detailed', text: 'Detailed', selected: current === 'detailed' }),
+      h('option', { value: 'compact', text: 'Compact', selected: current === 'compact' }));
+    sel.addEventListener('change', async () => {
+      try {
+        await call('/prefs', 'PUT', { trace_style: sel.value });
+        data.trace_style = sel.value;
+        if (deps.onTraceStyle) deps.onTraceStyle(sel.value);
+        message(status, 'Saved', 'ok');
+      } catch (err) { message(status, "Couldn't save", 'err'); }
+    });
+    return [section('Thinking trace', null,
+      line('How turns show their work',
+        'Detailed lists every step with what went in and came out. Compact groups them into a few named steps, one line per action. Applies here (past turns too) and in Slack from your next turn.',
+        h('div', { class: 'set-inline' }, sel, status)))];
+  }
+
   function renderConnections() {
     const mcp = data.slack_mcp;
     const slackStatus = line('Slack MCP server', 'Lets coolton search and read Slack for you.',
@@ -421,7 +443,7 @@
   }
 
   const RENDERERS = {
-    account: renderAccount, models: renderModels, instructions: renderInstructions,
+    account: renderAccount, models: renderModels, instructions: renderInstructions, display: renderDisplay,
     connections: renderConnections, reminders: renderReminders, system: renderSystem,
   };
 
