@@ -80,10 +80,35 @@ def test_poll_one_abandons_jobs_past_max_age(monkeypatch):
         "agent.tools.sandbox_background.get_job_status",
         lambda *a, **k: checked.append(a) or ("RUNNING", ""),
     )
+    monkeypatch.setattr(poller, "_notify_abandoned", lambda job: None)
     old_job = _job(started_at=time.time() - poller._MAX_JOB_AGE_SECONDS - 1)
     poller._poll_one(old_job)
     assert unregistered == ["abcd1234"]
     assert checked == []  # never even checked its status — already given up
+
+
+def test_an_abandoned_job_is_announced_in_its_thread(monkeypatch):
+    """It used to be dropped without a word, so whoever was waiting never heard."""
+    monkeypatch.setattr("agent.background_jobs_store.unregister_job", lambda job_id: None)
+    monkeypatch.setattr("agent.active_runs.is_run_active", lambda c, t: False)
+    monkeypatch.setattr("agent.rfc_tags.member_error", lambda c: None)
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+    client = Mock()
+    monkeypatch.setattr(poller, "WebClient", lambda token: client)
+    poller._poll_one(_job(started_at=time.time() - poller._MAX_JOB_AGE_SECONDS - 1))
+    kwargs = client.chat_postMessage.call_args.kwargs
+    assert kwargs["channel"] == "C1" and kwargs["thread_ts"] == "1.1"
+    assert "npm run build" in kwargs["text"] and "stopped watching" in kwargs["text"]
+
+
+def test_an_abandoned_job_is_folded_into_a_running_turn(monkeypatch):
+    monkeypatch.setattr("agent.background_jobs_store.unregister_job", lambda job_id: None)
+    monkeypatch.setattr("agent.active_runs.is_run_active", lambda c, t: True)
+    queued = []
+    monkeypatch.setattr("agent.steering_store.queue_steering_message",
+                        lambda c, t, text, user_id, message_ts: queued.append(text))
+    poller._poll_one(_job(started_at=time.time() - poller._MAX_JOB_AGE_SECONDS - 1))
+    assert "no longer tracked" in queued[0]
 
 
 # ---------------------------------------------------------------------------
