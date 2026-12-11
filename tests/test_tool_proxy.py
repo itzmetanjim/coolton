@@ -7,6 +7,7 @@ import json
 import time
 import uuid
 
+import pytest
 import requests
 
 import agent.tool_proxy as tool_proxy
@@ -180,6 +181,47 @@ def test_sandbox_module_json_encodes_a_dict_argument_before_sending(monkeypatch)
     assert sent_args[0] == "conversations.members"
     assert sent_args[1] == '{"channel": "C0B7QEK0MQB"}'
     assert isinstance(sent_args[1], str)
+
+
+def _fake_urlopen_returning(monkeypatch, module, result):
+    class _FakeResp:
+        def read(self):
+            return json.dumps({"ok": True, "result": result}).encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(module.urllib.request, "urlopen", lambda req, timeout=None: _FakeResp())
+
+
+def test_sandbox_module_structured_tool_returns_a_dict_on_success(monkeypatch):
+    """The documented contract: slack_api_call hands back the parsed payload."""
+    module = _exec_sandbox_module(monkeypatch, ["slack_api_call"], {"slack_api_call": "(method, api_parameters)"})
+    _fake_urlopen_returning(monkeypatch, module, "Success: {'ok': True, 'members': ['U1']}")
+    assert module.slack_api_call("conversations.members", {"channel": "C1"}) == {"ok": True, "members": ["U1"]}
+
+
+def test_sandbox_module_structured_tool_error_raises_with_slacks_message(monkeypatch):
+    """A rejected Slack call must not come back as a bare string.
+
+    It used to: the host returns "Slack API error: {...}" for a failed method, the
+    sandbox module only unwrapped strings starting with "Success: ", so code_mode
+    code written against the documented dict contract (`res["members"]`,
+    `res.get("messages")`) died on `AttributeError: 'str' object has no attribute
+    'get'` -- a traceback naming neither the tool nor Slack's actual complaint.
+    """
+    module = _exec_sandbox_module(monkeypatch, ["slack_api_call"], {"slack_api_call": "(method, api_parameters)"})
+    _fake_urlopen_returning(monkeypatch, module, "Slack API error: {'ok': False, 'error': 'thread_not_found'}")
+
+    with pytest.raises(RuntimeError) as excinfo:
+        module.slack_api_call("conversations.replies", {"channel": "C1", "ts": "1.2"})
+
+    message = str(excinfo.value)
+    assert "slack_api_call" in message
+    assert "thread_not_found" in message
 
 
 # ---------------------------------------------------------------------------

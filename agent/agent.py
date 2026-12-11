@@ -543,7 +543,8 @@ def code_mode(ctx: RunContext[AgentDeps], code: str) -> str:
 
     Allowed tools exclude the sandbox tools and `code_mode` itself. The generic Slack API tools
     `slack_api_call` and `slack_api_call_as_bot_tool` return parsed JSON dicts (iterate over
-    them directly). Most other tools return descriptive strings. Each tool call is executed on
+    them directly); if Slack rejects the call they raise RuntimeError carrying Slack's error
+    message. Most other tools return descriptive strings. Each tool call is executed on
     the host with the current thread's credentials and posts/reads the same channel/thread.
 
     Example - find bots among channel members:
