@@ -20,7 +20,14 @@ class _FakeFiles:
     def read(self, path):
         if path not in self.store:
             raise FileNotFoundException(path)
+        if path in self.sizes:
+            raise AssertionError("a big file must not be read whole")
         return self.store[path]
+
+    def get_info(self, path):
+        if path not in self.store:
+            raise FileNotFoundException(path)
+        return SimpleNamespace(size=self.sizes.get(path, len(self.store[path])))
 
     def write(self, path, content):
         self.store[path] = content.decode() if isinstance(content, bytes) else content
@@ -47,6 +54,7 @@ class _FakeCommands:
 class _FakeSandbox:
     def __init__(self, files=None, canned=None):
         self.files = _FakeFiles(files)
+        self.files.sizes = {}
         self.commands = _FakeCommands(canned)
 
 
@@ -70,6 +78,17 @@ def test_get_sandbox_reports_connect_errors():
 # ---------------------------------------------------------------------------
 # Read
 # ---------------------------------------------------------------------------
+
+
+def test_a_big_file_is_read_a_range_at_a_time_inside_the_sandbox(sandbox_env):
+    fake = sandbox_env(files={"/big.log": ""}, canned=[
+        ("sed -n", SimpleNamespace(stdout="5000000\n---coolton-range---\nline 10\nline 11\n", stderr="", exit_code=0)),
+    ])
+    fake.files.sizes["/big.log"] = 3 * 1024 ** 3
+    result = sf.read_sandbox_file("C1", "1.1", "/big.log", offset=10, limit=2)
+    assert "sed -n '10,11p;12q' /big.log" in fake.commands.last_cmd
+    assert "    10\tline 10\n    11\tline 11" in result
+    assert "offset=12" in result
 
 
 def test_read_returns_line_numbered_content(sandbox_env):
