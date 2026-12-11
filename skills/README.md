@@ -21,6 +21,7 @@ kevinton writes new skills into `skills/` after real conversation turns.
 | `macondo-review` | Reviewing a Hack Club Macondo YSWS project from its macondo.hackclub.com link (auto-captured by kevinton). |
 | `ysws-project-review` | An evidence-backed YSWS submission review with an override-hours justification (auto-captured by kevinton). |
 | `static-malware-audit` | A static, never-execute malware and supply-chain audit of an untrusted repo (auto-captured by kevinton). |
+| `emoji-editing` | Making, editing or remixing Slack emoji and small images from the real source (`get_emoji_image_tool`), with background removal, recolouring, GIF frames and Slack's size limits. |
 | `simple-ping-bot` | A minimal Slack bot with a `/ping` command, deployed to Cloudflare (auto-captured by kevinton). |
 
 ## Merged overlaps (history)

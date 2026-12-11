@@ -78,7 +78,7 @@ TOOL_GROUPS: dict[str, tuple[str, frozenset[str]]] = {
     "embeds": ("Does this ask coolton to build an interactive HTML page: a web embed, a mini app or game, a calculator or form, or a whiteboard to draw on?", frozenset({
         "send_html_embed_tool", "send_whiteboard_embed_tool"})),
     "diagrams": ("Does this ask for a diagram of any kind: a flowchart, sequence diagram, mind map, architecture or relationship diagram, or Mermaid?", frozenset({"render_mermaid_tool"})),
-    "custom_emoji": ("Does this involve custom Slack emoji: adding, uploading or making a new one?", frozenset({"upload_emoji_tool"})),
+    "custom_emoji": ("Does this involve custom Slack emoji: adding, uploading, making, editing or remixing one, or an existing emoji's image?", frozenset({"upload_emoji_tool", "get_emoji_image_tool"})),
     "coolton_feedback": ("Is the user reporting a bug or problem with coolton itself, complaining about it, or giving feedback, ideas or suggestions about coolton?", frozenset({"submit_feedback_tool"})),
     "skills": ("Does this involve changing coolton's skills (its reusable playbooks): creating, installing, renaming, editing or deleting one?", frozenset({
         "create_skill", "update_skill", "rename_skill", "delete_skill", "install_skill"})),
