@@ -182,7 +182,8 @@ SANDBOX_MODULE_TEMPLATE = '''"""agent_tools -- call coolton's own tools programm
 Every allowlisted tool is exposed as `agent_tools.<name>(*args, **kwargs)`.
 Most tools return a human-readable string. The generic Slack API tools
 (`slack_api_call`, `slack_api_call_as_bot_tool`) return the parsed JSON payload
-(dict) so you can iterate over results directly.
+(dict) so you can iterate over results directly; if Slack rejects the call they
+raise RuntimeError carrying Slack's error instead.
 
 Check `agent_tools.help()` for available tools and signatures.
 """
@@ -243,11 +244,21 @@ def _make(name, sig):
         if not res.get("ok"):
             raise RuntimeError("%s failed: %s" % (name, res.get("error", "unknown error")))
         result = res.get("result")
-        if name in _STRUCTURED and isinstance(result, str) and result.startswith("Success: "):
-            try:
-                result = ast.literal_eval(result[len("Success: "):])
-            except Exception:
-                pass
+        if name in _STRUCTURED and isinstance(result, str):
+            # These two are documented to hand back the parsed JSON payload, so
+            # call sites index it directly (res["members"], res.get("user")).
+            # When Slack rejects the call the host returns "Slack API error: {...}"
+            # as a plain string instead; returning that unchanged made the caller
+            # die several lines later on `AttributeError: 'str' object has no
+            # attribute 'get'` -- an error naming neither the tool nor what Slack
+            # said. Raise here instead, with both, like every other failure.
+            if result.startswith("Success: "):
+                try:
+                    result = ast.literal_eval(result[len("Success: "):])
+                except Exception:  # not a literal payload after all: return the text
+                    pass
+            else:
+                raise RuntimeError("%s failed: %s" % (name, result))
         return result
     fn.__name__ = name
     fn.__doc__ = "%s%s" % (name, sig or "")
