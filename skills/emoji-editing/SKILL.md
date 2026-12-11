@@ -1,6 +1,6 @@
 ---
 name: emoji-editing
-description: Making, editing or remixing a Slack emoji or small image (recolouring, adding or removing parts, removing a background, combining two emoji, animating, resizing, "make :x: but Y"). Use before touching any emoji image, so the result is built from the real source and comes out the right size and format for Slack.
+description: 'Making, editing or remixing a Slack emoji or small image (recolouring, adding or removing parts, removing a background, combining two emoji, animating, resizing, "make this emoji but Y"). Use before touching any emoji image, so the result is built from the real source and comes out the right size and format for Slack.'
 ---
 
 # Emoji and image editing
