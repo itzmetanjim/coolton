@@ -85,7 +85,7 @@ def test_toolsets_includes_users_registered_mcp_servers(monkeypatch):
 
     # the official Slack MCP server, built-in Context7, then the user's registered server
     assert len(toolsets) == 3
-    assert toolsets[2].wrapped.kwargs["id"] == "user_mcp_mcp_abc"
+    assert toolsets[2].wrapped.wrapped.kwargs["id"] == "user_mcp_mcp_abc"
 
 
 def test_toolsets_skips_user_mcp_when_none_registered(monkeypatch):
@@ -121,7 +121,7 @@ def test_toolsets_one_broken_user_server_does_not_break_others(monkeypatch):
     toolsets = SlackPlatform().toolsets(deps)
     # official Slack MCP toolset + Context7 + the one good user server, bad one dropped
     assert len(toolsets) == 3
-    assert toolsets[2].wrapped.kwargs["id"] == "user_mcp_mcp_good"
+    assert toolsets[2].wrapped.wrapped.kwargs["id"] == "user_mcp_mcp_good"
 
 
 def test_toolsets_no_user_id_skips_user_mcp_lookup(monkeypatch):

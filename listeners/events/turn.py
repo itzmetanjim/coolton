@@ -108,6 +108,26 @@ def cut_off_note(result) -> str:
             "Say \"continue\" for the rest._")
 
 
+def _drop_reply_if_stopped(result, deps):
+    """A !stop that came in after the model's last step, while it wrote its reply, used to
+    be ignored: the reply was posted anyway (seen 2026-11-29). The turn now ends stopped,
+    and the unposted reply is left out of the thread's history, so coolton doesn't later
+    refer to an answer nobody saw."""
+    from agent.agent import _SkipResult
+    from agent.stop_store import stop_requested_for
+
+    if deps.should_skip or not stop_requested_for(deps.channel_id, deps.thread_ts, deps.run_started_at):
+        return result
+    from pydantic_ai.messages import ModelResponse
+
+    messages = list(result.all_messages())
+    if messages and isinstance(messages[-1], ModelResponse):
+        messages.pop()
+    deps.should_skip = True
+    deps.halt_reason = "!stop requested"
+    return _SkipResult(messages)
+
+
 def run_agent_turn(
     *,
     client: WebClient,
@@ -193,7 +213,7 @@ def run_agent_turn(
             # its own background thread so a slow status endpoint never delays
             # this turn.
             from agent.hcai_status import check_and_warn_async
-            check_and_warn_async(client, channel_id, thread_ts)
+            check_and_warn_async(client, channel_id, thread_ts, run_started_at)
 
         deps = AgentDeps(
             client=client,
@@ -210,6 +230,9 @@ def run_agent_turn(
             platform=None if is_slack else WebPlatform(client),
             debug_timer=debug_timer,
             fast=fast,
+            # The turn's start, shared with run_agent: stop requests and the per-turn
+            # HCAI notice (agent.hcai_status) both key on it.
+            run_started_at=run_started_at,
         )
         # Jev decides which deferred tools this turn needs, in the background
         # while the rest of setup runs; run_agent collects it (agent.tool_preload).
@@ -247,6 +270,7 @@ def run_agent_turn(
             if debug_timer:
                 debug_timer.record("phase", "agent run", run_started, time.perf_counter())
         post_started = time.perf_counter()
+        result = _drop_reply_if_stopped(result, deps)
 
         if deps.should_skip:
             if "!stop" in deps.halt_reason:
@@ -350,15 +374,25 @@ def run_agent_turn(
 
     except Exception as e:
         logger.exception(f"Failed to handle message: {e}")
+        from agent import turn_errors
+
+        error_text = turn_errors.user_text(e)
+        turn_errors.report(e, channel_id, thread_ts)
+        if turn_errors.is_step_limit(e) and deps is not None and deps.last_attempt_messages:
+            # Keep what the turn got done (its last safe checkpoint), so "continue" picks up there.
+            try:
+                conversation_store.set_history(channel_id, thread_ts, deps.last_attempt_messages,
+                                               last_seen_ts=message_ts)
+            except Exception:
+                logger.exception("Couldn't save a step-limited turn's progress")
         try:
             if deps is not None:
                 from agent.plan_block import set_plan_error
-                set_plan_error(deps, str(e))
+                set_plan_error(deps, error_text.removeprefix(":warning: "))
         except Exception:
             pass
         if deps is not None and getattr(deps, "debug_timer", None) is not None:
             _post_debug_report(_surface(deps), deps.debug_timer, logger)
-        error_text = f":warning: Something went wrong! ({type(e).__name__}: {_redact(str(e))})"
         if say:
             say(text=error_text, thread_ts=thread_ts)
         elif surface is not None:

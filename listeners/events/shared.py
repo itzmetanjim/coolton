@@ -159,10 +159,8 @@ def steered_into_active_run(client, logger, channel_id: str, thread_ts: str, tex
 def report_failure(say, logger, event: dict, e: Exception) -> None:
     """run_agent_turn reports its own errors in its plan block (turn.py); this covers a
     failure before or around that call, when no plan block was ever sent."""
-    from agent.redact import redact
+    from agent import turn_errors
 
     logger.exception(f"Failed to handle message: {e}")
-    say(
-        text=f":warning: Something went wrong! ({type(e).__name__}: {redact(str(e))})",
-        thread_ts=event.get("thread_ts") or event["ts"],
-    )
+    turn_errors.report(e, event.get("channel", ""), event.get("thread_ts") or event.get("ts", ""))
+    say(text=turn_errors.user_text(e), thread_ts=event.get("thread_ts") or event["ts"])

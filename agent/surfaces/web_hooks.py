@@ -18,11 +18,9 @@ from agent.plan_block import (
     _looks_like_tool_call_leakage,
     _messages_safe_for_resume,
     _safe_str,
-    steering_note,
-    steering_senders,
+    fold_into_result,
 )
 from agent.redact import redact as _redact
-from agent.steering_store import take_steering_messages
 from agent.stop_store import HaltRun, ended_turn_on_purpose, stop_requested_for
 
 logger = logging.getLogger(__name__)
@@ -131,11 +129,7 @@ def build_web_hooks(conversation_id: str):
 
     @hooks.on.after_tool_execute
     async def after_tool(ctx, *, call, tool_def, args, result):
-        deps = ctx.deps
-
-        steering = take_steering_messages(deps.channel_id, deps.thread_ts) if isinstance(result, str) else []
-        if steering:
-            result = f"{result}\n\n" + "\n\n".join(steering_note(s, steering_senders(deps)) for s in steering)
+        result = fold_into_result(ctx, result)
 
         if is_preload_call(call):
             return result

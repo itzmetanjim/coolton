@@ -50,11 +50,14 @@ class SlackSurface:
         self.post_text(text)
 
     def post_error(self, text: str) -> None:
+        """`text` is already what the person should read (agent.turn_errors, a refusal):
+        posted as is, with a warning sign in front."""
+        text = _redact(text)
         try:
             self.client.chat_postMessage(
                 channel=self.channel_id,
                 thread_ts=self.thread_ts or None,
-                text=f":warning: Something went wrong! ({_redact(text)})",
+                text=text if text.startswith(":warning:") else f":warning: {text}",
             )
         except Exception as e:
             logger.warning(f"Failed to post error: {e}")
