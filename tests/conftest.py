@@ -66,6 +66,16 @@ def _no_real_dns(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_hackclub_directory(request, monkeypatch):
+    """get_user_info asks Hackatime and Hack Club Auth about the person
+    (agent.tools.hackclub_directory); tests don't reach them, except that module's own."""
+    if request.module.__name__.endswith("test_hackclub_directory"):
+        return
+    from agent.tools import hackclub_directory
+    monkeypatch.setattr(hackclub_directory, "directory_lines", lambda *a, **k: [])
+
+
+@pytest.fixture(autouse=True)
 def _isolated_created_slack_files(tmp_path, monkeypatch):
     from agent import created_slack_files
     monkeypatch.setattr(created_slack_files, "CREATED_SLACK_FILES_FILE", str(tmp_path / "created_slack_files.json"))

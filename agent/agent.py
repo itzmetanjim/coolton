@@ -1488,16 +1488,24 @@ def fetch_url_tool(ctx: RunContext[AgentDeps], url: str, max_characters: int = 8
 
 
 @agent.tool
-def get_user_tool(ctx: RunContext[AgentDeps], user_id: str) -> str:
-    """Look up a Slack user's profile: display name, real name, pronouns, timezone, title, status, custom fields.
+def get_user_tool(ctx: RunContext[AgentDeps], user_id: str, hackatime_since: str = "",
+                  hackatime_until: str = "", hackatime_project: str = "") -> str:
+    """Look up a Slack user's profile: display name, real name, pronouns, timezone, title, status,
+    custom fields, and from Hack Club's public services their Hackatime account (time coded,
+    streak, top projects and languages, trust level) and identity verification status.
 
-    Use their pronouns! Handy for onboarding or addressing people correctly.
+    Use their pronouns! Use this, not a search, for someone's Hackatime hours or whether
+    they're verified (YSWS eligibility).
 
     Args:
         user_id: Slack user ID (U...).
+        hackatime_since: Only count Hackatime time from this date (YYYY-MM-DD); with it you
+            also get a daily average.
+        hackatime_until: Only count Hackatime time up to this date (YYYY-MM-DD, inclusive).
+        hackatime_project: Only count this Hackatime project.
     """
     from agent.tools.slack_info import get_user_info
-    return get_user_info(user_id)
+    return get_user_info(user_id, hackatime_since, hackatime_until, hackatime_project)
 
 
 @agent.tool
