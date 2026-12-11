@@ -121,18 +121,24 @@ def test_warn_low_balance_does_not_repost_within_the_cooldown(monkeypatch):
     assert client.chat_postMessage.call_count == 1
 
 
-def test_warn_low_balance_reposts_once_the_cooldown_has_elapsed(monkeypatch):
+def test_every_turn_is_warned_while_hcai_is_down(monkeypatch):
+    """A turn without the notice reads as HCAI being back, so each turn gets one."""
     monkeypatch.setattr(hcai_status, "fetch_status", lambda: {"balanceRemaining": -1})
     client = Mock()
-    hcai_status._warn_low_balance(client, "C1", "1.1")
-    hcai_status._last_warned[("C1", "1.1")] = time.time() - hcai_status._REWARN_AFTER_SECONDS - 1
-    hcai_status._warn_low_balance(client, "C1", "1.1")
+    hcai_status._warn_low_balance(client, "C1", "1.1", turn_started_at=100.0)
+    hcai_status._warn_low_balance(client, "C1", "1.1", turn_started_at=200.0)
     assert client.chat_postMessage.call_count == 2
 
 
-def test_warn_low_balance_cooldown_is_per_thread():
-    hcai_status._last_warned[("C1", "1.1")] = time.time()
-    assert hcai_status._should_warn("C1", "2.2") is True
+def test_one_turn_is_warned_once_whichever_check_finds_it(monkeypatch):
+    monkeypatch.setattr(hcai_status, "fetch_status", lambda: {"balanceRemaining": -1})
+    client = Mock()
+    hcai_status._warn_low_balance(client, "C1", "1.1", turn_started_at=100.0)
+    deps = Mock(channel_id="C1", thread_ts="1.1", run_started_at=100.0)
+    monkeypatch.setattr(hcai_status, "_outage_text", lambda reason: hcai_status.WARNING_TEXT)
+    hcai_status.warn_hcai_outage(deps, "insufficient credits")
+    assert client.chat_postMessage.call_count == 1
+    deps.get_surface.return_value.post_text.assert_not_called()
 
 
 def test_warn_low_balance_swallows_post_failure(monkeypatch):
@@ -147,10 +153,10 @@ def test_check_and_warn_async_runs_on_a_background_thread(monkeypatch):
     calls = []
     monkeypatch.setattr(
         hcai_status, "_warn_low_balance",
-        lambda client, channel_id, thread_ts: calls.append((client, channel_id, thread_ts)),
+        lambda client, channel_id, thread_ts, turn_started_at: calls.append((client, channel_id, thread_ts)),
     )
     client = Mock()
-    hcai_status.check_and_warn_async(client, "C1", "1.1")
+    hcai_status.check_and_warn_async(client, "C1", "1.1", 100.0)
     # Give the daemon thread a moment to run.
     for _ in range(50):
         if calls:

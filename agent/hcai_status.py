@@ -16,8 +16,9 @@ a degraded or hallucinating reply doesn't look like coolton itself broke:
   warn at their start while HCAI stays marked dead.
 
 The turn-start check runs on a background thread so a slow/unreachable status
-endpoint never delays the turn it was meant to warn about. Each thread is warned at
-most once per _REWARN_AFTER_SECONDS, whichever notice it is.
+endpoint never delays the turn it was meant to warn about. Every turn started while
+HCAI is down is warned (a quiet turn reads as HCAI being back), but only once, whichever
+notice it is: the turn-start check and a mid-turn outage don't both post.
 """
 
 from __future__ import annotations
@@ -46,12 +47,11 @@ CREDITS_WARNING_TEXT = (
     "and hallucinations._"
 )
 
-# Re-warn the same thread at most this often — without this, every single
-# turn started while the balance stays low would repost the identical notice.
-_REWARN_AFTER_SECONDS = 15 * 60
+# Turns already warned, (channel, thread, turn start): one notice per turn.
+_FORGET_AFTER_SECONDS = 6 * 60 * 60
 
 _lock = threading.Lock()
-_last_warned: dict[tuple[str, str], float] = {}
+_last_warned: dict[tuple[str, str, float], float] = {}
 
 
 def fetch_status() -> dict | None:
@@ -74,13 +74,14 @@ def fetch_status() -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def _should_warn(channel_id: str, thread_ts: str) -> bool:
-    """True at most once per _REWARN_AFTER_SECONDS for a given thread."""
-    key = (channel_id, thread_ts)
+def _should_warn(channel_id: str, thread_ts: str, turn_started_at: float) -> bool:
+    """True once per turn (identified by its thread and start time)."""
+    key = (channel_id, thread_ts, turn_started_at)
     now = time.time()
     with _lock:
-        last = _last_warned.get(key)
-        if last is not None and now - last < _REWARN_AFTER_SECONDS:
+        for old in [k for k, t in _last_warned.items() if now - t > _FORGET_AFTER_SECONDS]:
+            _last_warned.pop(old, None)
+        if key in _last_warned:
             return False
         _last_warned[key] = now
         return True
@@ -109,7 +110,7 @@ def _post(client, channel_id: str, thread_ts: str, text: str) -> None:
         logger.exception("Failed to post HCAI warning to %s/%s", channel_id, thread_ts)
 
 
-def _warn_low_balance(client, channel_id: str, thread_ts: str) -> None:
+def _warn_low_balance(client, channel_id: str, thread_ts: str, turn_started_at: float = 0.0) -> None:
     status = fetch_status()
     balance = status.get("balanceRemaining") if status else None
     if isinstance(balance, (int, float)) and balance < LOW_BALANCE_THRESHOLD:
@@ -118,7 +119,7 @@ def _warn_low_balance(client, channel_id: str, thread_ts: str) -> None:
         text = marked_out_text()
     if not text:
         return
-    if _should_warn(channel_id, thread_ts):
+    if _should_warn(channel_id, thread_ts, turn_started_at):
         _post(client, channel_id, thread_ts, text)
 
 
@@ -128,7 +129,9 @@ def warn_hcai_outage(deps, reason: str) -> None:
     text = _outage_text(reason)
     channel_id = getattr(deps, "channel_id", "") or ""
     thread_ts = getattr(deps, "thread_ts", "") or ""
-    if not text or not channel_id or not _should_warn(channel_id, thread_ts):
+    started = getattr(deps, "run_started_at", 0.0)
+    turn_started_at = float(started) if isinstance(started, (int, float)) else 0.0
+    if not text or not channel_id or not _should_warn(channel_id, thread_ts, turn_started_at):
         return
     try:
         deps.get_surface().post_text(text)
@@ -136,13 +139,13 @@ def warn_hcai_outage(deps, reason: str) -> None:
         logger.exception("Failed to post the HCAI outage warning to %s/%s", channel_id, thread_ts)
 
 
-def check_and_warn_async(client, channel_id: str, thread_ts: str) -> None:
+def check_and_warn_async(client, channel_id: str, thread_ts: str, turn_started_at: float = 0.0) -> None:
     """Fire-and-forget: check HCAI's balance and warn the thread if it's
     critically low. Runs on a daemon thread so a slow/down status endpoint
     never adds latency to the turn that triggered this check."""
     threading.Thread(
         target=_warn_low_balance,
-        args=(client, channel_id, thread_ts),
+        args=(client, channel_id, thread_ts, turn_started_at),
         daemon=True,
         name="hcai-status-check",
     ).start()

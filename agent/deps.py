@@ -2,6 +2,8 @@ from dataclasses import dataclass, field
 
 from slack_sdk import WebClient
 
+from agent.turn_guard import TurnGuard
+
 
 @dataclass
 class AgentDeps:
@@ -114,6 +116,11 @@ class AgentDeps:
     # field is naturally inert (never reassigned) for their own _run_with_provider_chain
     # calls even though they share this same AgentDeps type.
     last_attempt_messages: list | None = None
+    # Personal MCP tools vs. other people's messages, per turn (agent.turn_guard). A
+    # subagent's shallow copy shares it with its turn.
+    turn_guard: TurnGuard = field(default_factory=TurnGuard)
+    # The near-the-step-limit note was already folded in this run (agent.turn_limits).
+    wrap_up_noted: bool = False
 
     def get_surface(self):
         """The current-conversation Surface for this turn — see agent.surface.get_surface."""

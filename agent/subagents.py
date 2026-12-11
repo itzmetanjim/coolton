@@ -170,6 +170,7 @@ def subagent_deps(deps: AgentDeps) -> AgentDeps:
     sub.tool_preload = None
     sub.plan_tasks = {}
     sub.should_skip = False
+    sub.wrap_up_noted = False
     sub.excluded_tools = SUBAGENT_EXCLUDED_TOOLS
     return sub
 

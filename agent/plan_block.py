@@ -38,6 +38,38 @@ def _looks_like_tool_call_leakage(text: str) -> bool:
     return bool(_TOOL_CALL_LEAKAGE_RE.search(text))
 
 
+def fold_into_result(ctx, result):
+    """A string tool result with what the run should see next folded in: messages sent into
+    the thread while it was working (agent.steering_store) and, near the step limit, the
+    wrap-up note (agent.turn_limits). Shared by the Slack and web hooks.
+
+    Per turn (agent.turn_guard): once a personal MCP tool has been used, only the requester's
+    own messages are folded in (other people's wait for a turn of their own); and folding in
+    someone else's message marks the turn, so personal MCP tools refuse from then on."""
+    if not isinstance(result, str):
+        return result  # a structured result can't carry text: the queue waits for the next one
+    from agent.turn_guard import guard_of
+    from agent.turn_limits import wrap_up_note
+
+    deps = ctx.deps
+    guard = guard_of(deps)
+    senders = steering_senders(deps)
+    steering = take_steering_messages(deps.channel_id, deps.thread_ts,
+                                      only_from=senders if guard.used_personal_tools else None)
+    notes = []
+    if steering:
+        for message in steering:
+            sender = message.get("user_id") or ""
+            if sender and senders and sender not in senders and not guard.steered_by_other:
+                guard.steered_by_other = sender
+        notes.append("\n\n".join(steering_note(s, senders) for s in steering))
+        logger.info("STEERING    | %s", _truncate(notes[-1], 500))
+    wrap = wrap_up_note(ctx)
+    if wrap:
+        notes.append(wrap)
+    return f"{result}\n\n" + "\n\n".join(notes) if notes else result
+
+
 def steering_senders(deps) -> set[str]:
     """Whose queued messages a run folds in (agent.steering_store): the person it's
     for, and for an automated turn the person it acts on behalf of."""
@@ -592,11 +624,7 @@ def build_plan_hooks():
         # only clear the queue once it's actually embedded in a string result;
         # a non-string result (e.g. structured MCP output) leaves it queued
         # for the next tool call that can carry it.
-        steering = take_steering_messages(deps.channel_id, deps.thread_ts) if isinstance(result, str) else []
-        if steering:
-            notes = "\n\n".join(steering_note(s, steering_senders(deps)) for s in steering)
-            logger.info("STEERING    | %s", _truncate(notes, 500))
-            result = f"{result}\n\n{notes}"
+        result = fold_into_result(ctx, result)
 
         if not deps.plan_ts:
             return result

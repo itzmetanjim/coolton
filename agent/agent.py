@@ -8,6 +8,7 @@ import threading
 import requests
 from pydantic_ai import RunContext
 from pydantic_ai import Agent, TextOutput, ToolOutput
+from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.messages import (
     BinaryContent, ModelRequest, ModelResponse, SystemPromptPart, TextPart, ToolCallPart, ToolReturn,
     UserPromptPart,
@@ -2507,7 +2508,8 @@ class _SkipResult:
 
 def run_agent(text, deps, message_history=None, images=None, resume_from=None):
     _user_info_cache.clear()
-    deps.run_started_at = time.time()
+    # Kept when the caller set it (listeners.events.turn: the turn began before setup).
+    deps.run_started_at = deps.run_started_at or time.time()
     # Fresh per-turn checkpoint (see AgentDeps.last_attempt_messages) — a real Slack
     # turn already gets a brand-new AgentDeps() so this is already None, but reset
     # explicitly in case some other caller reuses a deps object across calls.
@@ -3201,6 +3203,9 @@ def _run_provider_chain(agent_dynamic, run_kwargs, deps, run_label: str | None =
                 if prov_config.get("api_style") == "anthropic":
                     settings = anthropic_gateway_settings(settings, fast=deps.fast)
                 run_kwargs["model_settings"] = settings
+                # Its own step limit, not pydantic-ai's default of 50 (agent.turn_limits).
+                from agent.turn_limits import usage_limits
+                run_kwargs["usage_limits"] = usage_limits(is_subagent=run_label is not None)
                 result = agent_dynamic.run_sync(**run_kwargs)
                 if timer:
                     timer.record("attempt", attempt_label, attempt_started, time.perf_counter())
@@ -3218,6 +3223,13 @@ def _run_provider_chain(agent_dynamic, run_kwargs, deps, run_label: str | None =
             except HaltRun:
                 if timer:
                     timer.record("attempt", attempt_label, attempt_started, time.perf_counter(), "halted (skip / wait / !stop)")
+                raise
+
+            except UsageLimitExceeded:
+                # The run used every step it's allowed: not the model failing, so another
+                # provider would only start over and hit it again (agent.turn_limits).
+                if timer:
+                    timer.record("attempt", attempt_label, attempt_started, time.perf_counter(), "step limit")
                 raise
 
             except Exception as e:

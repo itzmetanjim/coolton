@@ -2497,3 +2497,31 @@ def test_an_anthropic_style_gateway_gets_claudes_own_api_with_per_message_cachin
     assert settings["anthropic_cache_messages"] and settings["anthropic_cache_instructions"]
     assert settings["timeout"] == 900 and settings["anthropic_effort"] == "high"
     assert "anthropic_effort" not in agent_mod.anthropic_gateway_settings({}, fast=True)
+
+
+def test_the_step_limit_ends_the_run_instead_of_trying_the_next_model(isolated_config, monkeypatch, clean_env):
+    """A run that used every step it's allowed (agent.turn_limits) isn't a model failing:
+    trying the next model would only start the work over and hit the limit again."""
+    from pydantic_ai.exceptions import UsageLimitExceeded
+
+    from agent import fallback_cache
+
+    isolated_config({
+        "providers": [{"id": "p1", "api_url": "https://p1.example/v1", "api_key_env_var_name": "P1_KEY"}],
+        "models": [{"provider": "p1", "model": f"m{i}", "context_window": 100_000} for i in range(2)],
+    })
+    monkeypatch.setenv("P1_KEY", "k")
+    monkeypatch.setattr(fallback_cache, "get_dead_families", lambda: {})
+    calls = []
+
+    class FakeAgent:
+        def run_sync(self, **kwargs):
+            calls.append(kwargs["usage_limits"].request_limit)
+            raise UsageLimitExceeded("The next request would exceed the request_limit of 120")
+
+    from agent.deps import AgentDeps
+
+    deps = AgentDeps(client=Mock(), user_id="U1", channel_id="C1", thread_ts="1.1", message_ts="1.1")
+    with pytest.raises(UsageLimitExceeded):
+        agent_mod._run_provider_chain(FakeAgent(), {"user_prompt": "hi", "deps": deps}, deps)
+    assert len(calls) == 1 and calls[0] > 50

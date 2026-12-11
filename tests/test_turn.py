@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -42,7 +42,7 @@ def mocks(monkeypatch):
         skip_preserve=False,
         halt_reason="",
         model_used="",
-        run_started_at=0.0,
+        run_started_at=kw.get("run_started_at", 0.0),
     )))
 
     import agent.plan_block as pb
@@ -126,7 +126,9 @@ def test_hcai_status_checked_on_a_slack_turn(mocks):
     starts, so a low HCAI balance gets flagged into the thread it's about to
     degrade — see agent.hcai_status."""
     _run_turn(mocks)
-    mocks.hcai_warn.assert_called_once_with(mocks.client, "C1", "1.1")
+    mocks.hcai_warn.assert_called_once()
+    client, channel, thread, turn_started_at = mocks.hcai_warn.call_args.args
+    assert (client, channel, thread) == (mocks.client, "C1", "1.1") and turn_started_at > 0
 
 
 def test_a_web_turn_runs_on_the_web_platform(mocks):
@@ -217,16 +219,14 @@ def test_error_path_reports_and_sets_plan_error(mocks):
     import agent.plan_block as pb
 
     turn.run_agent.side_effect = RuntimeError("boom")
-    _run_turn(mocks)
+    with patch("agent.admin_alerts.notify_admin") as notify:
+        _run_turn(mocks)
 
     pb.set_plan_error.assert_called_once()
-    args, kwargs = pb.set_plan_error.call_args
-    assert "boom" in args[1]
-
-    mocks.say.assert_called_once()
     say_text = mocks.say.call_args.kwargs["text"]
-    assert "Something went wrong" in say_text
-    assert "RuntimeError" in say_text
+    # People get one plain line; the raw error goes to the admin.
+    assert "RuntimeError" in say_text and "boom" not in say_text
+    assert "boom" in notify.call_args.args[0]
     assert mocks.say.call_args.kwargs["thread_ts"] == "1.1"
 
 
@@ -781,3 +781,23 @@ def test_a_reply_cut_off_by_the_output_limit_says_so():
     assert "cut off" in turn.cut_off_note(cut)
     assert turn.cut_off_note(whole) == ""
     assert turn.cut_off_note(SimpleNamespace()) == ""
+
+
+def test_a_stop_while_the_reply_was_being_written_drops_the_reply(mocks, monkeypatch):
+    """!stop sent after the model's last step used to be ignored: the reply was posted anyway."""
+    import agent.plan_block as pb
+    from agent import stop_store
+
+    def fake_run_agent(text, deps, **kwargs):
+        stop_store.request_stop("C1", "1.1")
+        return SimpleNamespace(output="the answer", all_messages=lambda: ["request"])
+
+    turn.run_agent.side_effect = fake_run_agent
+    _run_turn(mocks)
+
+    pb.set_plan_error.assert_called_once()
+    assert "manually stopped" in pb.set_plan_error.call_args.args[1]
+    pb.finalize_plan_message.assert_not_called()
+    mocks.say_stream.assert_not_called()
+    turn.conversation_store.set_history.assert_called_once()
+    assert turn.conversation_store.set_history.call_args.args[2] == ["request"]
