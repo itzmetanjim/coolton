@@ -108,6 +108,14 @@ def cut_off_note(result) -> str:
             "Say \"continue\" for the rest._")
 
 
+def _trace_style(user_id: str) -> str:
+    try:
+        from agent.user_prefs import trace_style
+        return trace_style(user_id)
+    except Exception:
+        return "detailed"
+
+
 def _drop_reply_if_stopped(result, deps):
     """A !stop that came in after the model's last step, while it wrote its reply, used to
     be ignored: the reply was posted anyway (seen 2026-11-29). The turn now ends stopped,
@@ -233,6 +241,7 @@ def run_agent_turn(
             # The turn's start, shared with run_agent: stop requests and the per-turn
             # HCAI notice (agent.hcai_status) both key on it.
             run_started_at=run_started_at,
+            trace_style=_trace_style(on_behalf_of or user_id),
         )
         # Jev decides which deferred tools this turn needs, in the background
         # while the rest of setup runs; run_agent collects it (agent.tool_preload).

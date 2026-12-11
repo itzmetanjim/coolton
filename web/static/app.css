@@ -421,6 +421,25 @@ body.resizing-sidebar { cursor: col-resize; user-select: none; }
 
 .spine { display: flex; flex-direction: column; align-items: flex-start; }
 
+/* The compact trace (Settings > Display): a few named steps, one line per action. */
+.spine-compact { display: none; }
+body.trace-compact .spine { display: none; }
+body.trace-compact .spine-compact { display: flex; flex-direction: column; gap: 2px; }
+body.trace-compact .turn.steps-collapsed .spine-compact { display: none; }
+.compact-step-title {
+  display: flex; align-items: center; gap: 8px; max-width: 100%;
+  padding: 3px 9px 3px 6px; color: var(--bone-2); font-size: 13px;
+}
+.compact-step-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compact-step[data-status="in_progress"] .spine-marker { color: var(--green-live); }
+.compact-step[data-status="complete"] .spine-marker { color: var(--green-mid); }
+.compact-actions {
+  list-style: none; margin: 0 0 4px 12px; padding: 0 0 0 15px;
+  border-left: 1px solid var(--line);
+  color: var(--bone-3); font-family: var(--font-mono); font-size: 11.5px;
+}
+.compact-actions li { padding: 1px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 62ch; }
+
 .spine-line {
   display: flex; align-items: center; gap: 8px;
   max-width: 100%;

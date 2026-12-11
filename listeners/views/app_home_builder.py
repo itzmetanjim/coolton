@@ -12,6 +12,7 @@ def build_app_home_view(
     has_policy_consent: bool = False,
     mcp_servers: list[dict] | None = None,
     is_admin: bool = False,
+    trace_style: str = "detailed",
 ) -> dict:
     blocks = [
         {"type": "section", "text": {"type": "mrkdwn", "text": "*Policy consent*\n" + ("You are opted in to the Coolton policy." if has_policy_consent else "You have not opted in to the Coolton policy yet.")}},
@@ -95,6 +96,22 @@ def build_app_home_view(
         "elements": [
             {"type": "button", "text": {"type": "plain_text", "text": "Edit Instructions", "emoji": True}, "action_id": "instructions_open"},
         ],
+    })
+
+    # How a turn's progress is shown (agent.user_prefs)
+    trace_options = [
+        {"text": {"type": "plain_text", "text": "Detailed: every step with its output"}, "value": "detailed"},
+        {"text": {"type": "plain_text", "text": "Compact: a few steps, one line per action"}, "value": "compact"},
+    ]
+    blocks.append({
+        "type": "section",
+        "text": {"type": "mrkdwn", "text": "*Thinking trace*\nHow coolton shows what it's doing during a turn."},
+        "accessory": {
+            "type": "static_select",
+            "action_id": "trace_style_select",
+            "options": trace_options,
+            "initial_option": next((o for o in trace_options if o["value"] == trace_style), trace_options[0]),
+        },
     })
 
     # TEXT default dropdown

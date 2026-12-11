@@ -2,6 +2,7 @@ import logging
 import re
 import time
 
+from agent import compact_trace
 from agent.deferred_tools import is_preload_call, shown_call
 from agent.mentions import defuse_mass_mentions
 from agent.redact import redact
@@ -495,6 +496,11 @@ def _messages_safe_for_resume(messages: list) -> list:
     return list(messages)
 
 
+def _compact(deps) -> bool:
+    """This turn shows the compact trace (agent.compact_trace, chosen in agent.user_prefs)."""
+    return getattr(deps, "trace_style", "detailed") == "compact"
+
+
 def build_plan_hooks():
     """Return a Hooks capability that tracks every tool call (local + MCP) in the plan.
 
@@ -537,6 +543,9 @@ def build_plan_hooks():
                     )
                 else:
                     logger.info("STATUS      | %s", _truncate(redacted, 500))
+                    if deps.plan_ts and _compact(deps):
+                        compact_trace.narrate(deps, redacted)
+                        update_plan_message(deps)
                     try:
                         deps.client.chat_postMessage(
                             channel=deps.channel_id,
@@ -546,8 +555,8 @@ def build_plan_hooks():
                     except Exception as e:
                         _log_slack_error("Failed to post status update", e)
 
-        if not deps.plan_ts:
-            return response
+        if not deps.plan_ts or _compact(deps):
+            return response  # the compact trace has no reasoning rows
         thinking_text = "\n\n".join(
             part.content
             for part in response.parts
@@ -595,9 +604,13 @@ def build_plan_hooks():
         # Jev's preload search isn't a step the model took, so it isn't shown as one.
         if not deps.plan_ts or is_preload_call(call):
             return args
-        task_id = f"task_{call.tool_call_id}"
         if _DEFAULT_THINKING_ID in deps.plan_tasks:
             del deps.plan_tasks[_DEFAULT_THINKING_ID]
+        if _compact(deps):
+            compact_trace.start_call(deps, call.tool_call_id, display, shown_args)
+            update_plan_message(deps)
+            return args
+        task_id = f"task_{call.tool_call_id}"
         deps.plan_tasks[task_id] = {
             "task_id": task_id,
             "title": display,
@@ -628,6 +641,10 @@ def build_plan_hooks():
 
         if not deps.plan_ts:
             return result
+        if _compact(deps):
+            if compact_trace.end_call(deps, call.tool_call_id):
+                update_plan_message(deps)
+            return result
         task_id = f"task_{call.tool_call_id}"
         task = deps.plan_tasks.get(task_id)
         if task is not None:
@@ -652,7 +669,10 @@ def build_plan_hooks():
                 call.tool_name,
                 _truncate(_redact(str(error), context=f"tool error {call.tool_name}"), 1000),
             )
-        if deps.plan_ts:
+        if deps.plan_ts and _compact(deps):
+            if compact_trace.end_call(deps, call.tool_call_id):
+                update_plan_message(deps)
+        elif deps.plan_ts:
             task_id = f"task_{call.tool_call_id}"
             task = deps.plan_tasks.get(task_id)
             if task is not None:

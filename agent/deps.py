@@ -121,6 +121,10 @@ class AgentDeps:
     turn_guard: TurnGuard = field(default_factory=TurnGuard)
     # The near-the-step-limit note was already folded in this run (agent.turn_limits).
     wrap_up_noted: bool = False
+    # How this turn's progress is shown in Slack: "detailed" or "compact" (agent.user_prefs);
+    # the compact trace's steps so far (agent.compact_trace).
+    trace_style: str = "detailed"
+    compact_trace: object | None = None
 
     def get_surface(self):
         """The current-conversation Surface for this turn — see agent.surface.get_surface."""

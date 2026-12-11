@@ -21,6 +21,7 @@ from .huddle_actions import handle_huddle_join_approve, handle_huddle_join_decli
 from .human_control_actions import handle_human_control_done
 from .card_prompt_actions import handle_card_prompt
 from .skill_review_actions import handle_skill_review_approve, handle_skill_review_reject
+from .prefs_actions import handle_trace_style_select
 
 
 def register(app: App):
@@ -32,6 +33,7 @@ def register(app: App):
     app.action(re.compile(r"^byok_delete_(.+)$"))(byok_delete_pattern)
     app.action("instructions_open")(handle_instructions_open)
     app.action("instructions_clear")(handle_instructions_clear)
+    app.action("trace_style_select")(handle_trace_style_select)
     app.action("fallback_cache_clear")(handle_fallback_cache_clear)
     app.action("test_providers")(handle_test_providers)
     app.action("test_provider_open")(handle_test_provider_open)

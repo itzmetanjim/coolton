@@ -141,3 +141,15 @@ def test_without_consent_the_web_asks_with_slacks_prompt(tmp_path, monkeypatch):
     prompt = next(e for e in events if e["type"] == "policy_prompt")
     assert "opt in to the [Coolton policy]" in prompt["text"] and prompt["url"].startswith("https://")
     assert events[-1]["type"] == "turn_end" and events[-1]["reason"] == "no policy consent"
+
+
+def test_the_thinking_trace_setting_is_saved_per_person():
+    with as_user("U1"):
+        assert settings.get_settings(req())["trace_style"] == "detailed"
+        settings.set_prefs(settings.PrefsBody(trace_style="compact"), req())
+        assert settings.get_settings(req())["trace_style"] == "compact"
+        with pytest.raises(HTTPException) as e:
+            settings.set_prefs(settings.PrefsBody(trace_style="sparkly"), req())
+        assert e.value.status_code == 400
+    with as_user("U2"):
+        assert settings.get_settings(req())["trace_style"] == "detailed"
