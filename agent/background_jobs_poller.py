@@ -61,6 +61,7 @@ def _poll_one(job: dict) -> None:
     if time.time() - job.get("started_at", 0) > _MAX_JOB_AGE_SECONDS:
         logger.warning("Background job %s abandoned after %ds; no longer tracking it", job_id, _MAX_JOB_AGE_SECONDS)
         unregister_job(job_id)
+        _notify_abandoned(job)
         return
 
     from agent.tools.sandbox_background import get_job_status
@@ -110,6 +111,39 @@ def _notify_finished(job: dict, output: str) -> None:
         return
 
     _wake_executor.submit(_wake, channel_id, thread_ts, user_id, job_id, command, output)
+
+
+def _notify_abandoned(job: dict) -> None:
+    """Tell the thread a job outlived _MAX_JOB_AGE_SECONDS: it used to be dropped without a
+    word, so whoever was waiting for it never heard. A plain message, not a new turn."""
+    from agent.active_runs import is_run_active
+    from agent.steering_store import queue_steering_message
+
+    channel_id, thread_ts = job["channel_id"], job["thread_ts"]
+    command = job.get("command", "")
+    shown = command if len(command) <= 120 else command[:117] + "..."
+    hours = _MAX_JOB_AGE_SECONDS // 3600
+    text = (f":hourglass: the background job `{shown}` was still running after {hours} hours, so coolton "
+            "stopped watching it, and its sandbox pauses when nothing else is using it, which freezes the job. "
+            "ask coolton to check on it or start it again if you still need it.")
+    if is_run_active(channel_id, thread_ts):
+        queue_steering_message(channel_id, thread_ts, f"[SYSTEM: background job `{job['job_id']}` (`{shown}`) "
+                               f"ran past {hours} hours and is no longer tracked; it'll freeze when the "
+                               "sandbox pauses.]", user_id="", message_ts="")
+        return
+    try:
+        from web.runner import WEB_CHANNEL_ID
+        if channel_id == WEB_CHANNEL_ID:
+            from web import conversation_log as log
+            log.append_event(thread_ts, {"type": "agent_message", "variant": "final", "text": text})
+            return
+        from agent.rfc_tags import member_error
+        bot_token = os.environ.get("SLACK_BOT_TOKEN")
+        if not bot_token or member_error(channel_id):
+            return
+        WebClient(token=bot_token).chat_postMessage(channel=channel_id, thread_ts=thread_ts or None, text=text)
+    except Exception:
+        logger.exception("Couldn't tell %s/%s about abandoned job %s", channel_id, thread_ts, job.get("job_id"))
 
 
 def _wake(channel_id: str, thread_ts: str, user_id: str, job_id: str, command: str, output: str) -> None:
