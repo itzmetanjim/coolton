@@ -1571,6 +1571,19 @@ def upload_emoji_tool(ctx: RunContext[AgentDeps], name: str, path: str = "", ali
 
 
 @agent.tool
+def get_emoji_image_tool(ctx: RunContext[AgentDeps], name: str) -> str:
+    """Download a custom Slack emoji's own image into this thread's sandbox (aliases are
+    followed), to edit or remix it from the real source instead of redrawing it. Read the
+    emoji-editing skill before editing one.
+
+    Args:
+        name: The emoji's name, without colons.
+    """
+    from agent.tools.slack_emoji import fetch_emoji
+    return fetch_emoji(ctx.deps.client, ctx.deps.channel_id, ctx.deps.thread_ts, name)
+
+
+@agent.tool
 def submit_feedback_tool(ctx: RunContext[AgentDeps], kind: str, body: str) -> str:
     """Record feedback about coolton itself so it reaches the maintainer. Use this when someone
     reports that you're broken or wrong, praises something you did, or asks for a change or new
@@ -2762,7 +2775,7 @@ DEFERRED_TOOLS = frozenset({
     "analyze_csv_tool", "run_sql_on_csv_tool", "run_python_data_analysis_tool", "extract_tar_gz_tool",
     "install_opencode_tool", "run_opencode_tool",
     "send_html_embed_tool", "send_whiteboard_embed_tool", "render_mermaid_tool",
-    "upload_emoji_tool", "submit_feedback_tool",
+    "upload_emoji_tool", "get_emoji_image_tool", "submit_feedback_tool",
     "create_skill", "update_skill", "rename_skill", "delete_skill", "install_skill",
     "set_sandbox_keepalive_tool", "computer_stream_tool", "agent_browser_stream_tool",
     "ask_human_for_challenge_tool",
