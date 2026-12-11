@@ -8,6 +8,7 @@ uvicorn
 python-multipart
 python-dotenv==1.2.2
 requests
+pypdf
 e2b-code-interpreter
 e2b>=2.15
 cryptography
