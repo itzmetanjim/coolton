@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pydantic_ai.messages import ModelRequest, ModelResponse, UserPromptPart, TextPart
 
 from agent import rfc_tags
+from thread_context.message_text import full_text
 
 logger = logging.getLogger(__name__)
 
@@ -74,12 +75,12 @@ def _attachments_note(msg: dict) -> str:
 
 
 def _has_content(msg: dict) -> bool:
-    return bool((msg.get("text") or "").strip() or msg.get("files"))
+    return bool(full_text(msg) or msg.get("files"))
 
 
 def _to_model_message(client, msg: dict, name_cache: dict, coolton_bot_id: str):
     """One Slack thread message as model history (None if it can't be built)."""
-    text = (msg.get("text") or "") + _attachments_note(msg)
+    text = full_text(msg) + _attachments_note(msg)
     try:
         is_bot_message = bool(msg.get("bot_id")) or msg.get("subtype") == "bot_message"
         if is_bot_message and coolton_bot_id and msg.get("user") == coolton_bot_id:

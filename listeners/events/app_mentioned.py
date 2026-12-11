@@ -112,7 +112,8 @@ def handle_app_mentioned(
             return
 
 
-        if steered_into_active_run(client, logger, channel_id, thread_ts, text, user_id, event["ts"]):
+        from thread_context.message_text import extra_text as _extra_text
+        if steered_into_active_run(client, logger, channel_id, thread_ts, text + _extra_text(event), user_id, event["ts"]):
             return
         if held_by_private_hooks(client, event, channel_id, thread_ts):
             return
@@ -165,6 +166,7 @@ def handle_app_mentioned(
                     history = [*history, *unseen]
 
         from agent.tools.vision import download_attached_images
+        from thread_context.message_text import extra_text
         images = download_attached_images(client, event.get("files"))
 
         run_agent_turn(
@@ -177,7 +179,8 @@ def handle_app_mentioned(
             message_ts=event["ts"],
             user_id=user_id,
             user_token=context.user_token,
-            text=text,
+            # Forwards, bot cards and link previews, after what they typed (thread_context.message_text).
+            text=text + extra_text(event),
             history=history,
             images=images,
         )
