@@ -79,17 +79,31 @@ EXA_CONTENTS_URL = "https://api.exa.ai/contents"
 
 
 def fetch_url(url: str, max_characters: int = 8000) -> str:
-    """Fetch the readable text content of a specific URL using Exa.
+    """Fetch the readable text content of a specific URL: through Exa (crawling it live if
+    Exa hasn't), and if Exa can't, directly (agent.tools.url_fetch, public addresses only).
 
     Args:
         url: The full URL to fetch (e.g. https://example.com/article).
         max_characters: Max characters of text to return (default 8000).
     """
+    if not url:
+        return "Error: url is required"
+    result = _fetch_with_exa(url, max_characters)
+    if result.startswith("# "):
+        return result
+    from agent.tools.url_fetch import fetch_directly
+
+    direct = fetch_directly(url, max_characters)
+    if direct.startswith("Error") and not result.startswith("Error: EXA_API_KEY"):
+        return f"{direct}\n(Exa couldn't get it either: {result})"
+    return direct
+
+
+def _fetch_with_exa(url: str, max_characters: int) -> str:
+    """The page through Exa, as "# title..." text, or why not."""
     api_key = os.environ.get(EXA_API_KEY_ENV)
     if not api_key:
         return "Error: EXA_API_KEY is not configured in the server's .env file."
-    if not url:
-        return "Error: url is required"
 
     try:
         response = requests.post(
@@ -98,6 +112,8 @@ def fetch_url(url: str, max_characters: int = 8000) -> str:
                 "urls": [url],
                 "text": {"includeHtml": False, "maxCharacters": max_characters},
                 "summary": False,
+                # Crawl it now when Exa doesn't have it yet (a new issue, PR or post).
+                "livecrawl": "fallback",
             },
             headers={
                 "x-api-key": api_key,
