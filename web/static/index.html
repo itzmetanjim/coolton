@@ -17,6 +17,7 @@
     <g id="i-stop"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></g>
     <g id="i-trash"><path d="M4 7h16"/><path d="M9.5 7V5.2a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V7"/><path d="M6.5 7v12a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V7"/></g>
     <g id="i-plus"><path d="M12 5v14"/><path d="M5 12h14"/></g>
+    <g id="i-search"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></g>
     <g id="i-download"><path d="M12 4v12"/><path d="M6.5 10.5 12 16l5.5-5.5"/><path d="M4.5 19.5h15"/></g>
     <g id="i-gear"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></g>
     <g id="i-x"><path d="M6 6l12 12"/><path d="M18 6 6 18"/></g>
@@ -46,6 +47,11 @@
       <svg class="icon" viewBox="0 0 24 24"><use href="#i-plus"/></svg>
       <span>New session</span>
     </button>
+
+    <label class="session-search">
+      <svg class="icon" viewBox="0 0 24 24"><use href="#i-search"/></svg>
+      <input id="sessionSearch" type="search" placeholder="Search sessions" aria-label="Search sessions" autocomplete="off" spellcheck="false">
+    </label>
 
     <nav id="conversationList" class="session-list" aria-label="Sessions"></nav>
     <div id="userFooter" class="user-footer"></div>

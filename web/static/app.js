@@ -254,7 +254,52 @@
     setTraceStyle(me.trace_style);
   }
 
+  // Session search: the server looks through titles, your messages and coolton's
+  // replies (web/conversation_log.py search_conversations). An empty box is the full list.
+  const sessionSearchEl = $('sessionSearch');
+  let searchTimer = null;
+  let searchSeq = 0;
+
+  function searchQuery() { return (sessionSearchEl.value || '').trim(); }
+
+  async function runSessionSearch() {
+    const q = searchQuery();
+    const mine = ++searchSeq;
+    if (!q) { await loadConversations(); return; }
+    let rows = [];
+    try { rows = await apiJson(`/api/conversations/search?q=${encodeURIComponent(q)}`); } catch (e) { rows = []; }
+    if (mine !== searchSeq) return; // a newer search is on its way
+    convoListEl.innerHTML = '';
+    if (!rows.length) {
+      const empty = document.createElement('p');
+      empty.className = 'session-empty';
+      empty.textContent = 'No sessions match.';
+      convoListEl.appendChild(empty);
+      return;
+    }
+    for (const row of rows) {
+      const item = buildSessionItem(row);
+      if (row.snippet) {
+        const snip = document.createElement('span');
+        snip.className = 'session-item-snippet';
+        snip.textContent = row.snippet;
+        item.querySelector('.session-open').appendChild(snip);
+      }
+      convoListEl.appendChild(item);
+    }
+  }
+
+  sessionSearchEl.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(runSessionSearch, 250);
+  });
+  sessionSearchEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && sessionSearchEl.value) { sessionSearchEl.value = ''; runSessionSearch(); }
+  });
+
   async function loadConversations(selectId, selectOpts) {
+    if (searchQuery() && !selectId) { await runSessionSearch(); return; }
+    if (selectId && searchQuery()) sessionSearchEl.value = ''; // opening one shows the full list again
     const rows = await apiJson('/api/conversations');
     convoListEl.innerHTML = '';
 
@@ -1346,6 +1391,7 @@
 
     if (ev.variant === 'final') {
       const div = document.createElement('div');
+      div.className = 'reply-text';
       div.innerHTML = renderMarkdown(ev.text || '');
       linkifyExternal(div);
       content.appendChild(div);
@@ -1489,6 +1535,11 @@
     isStopping = false;
     renderCompactTrace(turn);
     if (opts && opts.replay) return;
+    const replies = turn.querySelectorAll('.turn-content > .reply-text');
+    const reply = replies[replies.length - 1];
+    notifyTurnDone(currentConversationId, statusTitleEl.textContent,
+      failed ? (ev.state === 'stopped' ? 'Stopped.' : (ev.reason || 'Something went wrong.'))
+        : (reply ? reply.textContent : 'coolton finished.'));
     isWorking = false;
     updateComposerState();
     updateStatusBar('idle');
@@ -1508,6 +1559,10 @@
     apiJson('/api/conversations').then((rows) => {
       for (const row of rows) {
         const title = (row.title || '').trim();
+        const item = convoListEl.querySelector(`.session-item[data-id="${CSS.escape(row.id)}"]`);
+        if (row.id !== currentConversationId && item && item.classList.contains('working') && !row.working) {
+          notifyTurnDone(row.id, title || UNTITLED, 'coolton finished in this session.');
+        }
         setSidebarTitle(row.id, title);
         markSidebarWorking(row.id, !!row.working);
         if (row.id === currentConversationId && statusTitleEl.isConnected) {
@@ -1722,7 +1777,30 @@
     pendingTurnEl = null;
   }
 
+  // A turn that finishes while this tab is in the background says so with a browser
+  // notification. Permission is asked once, on the first message sent (a click, which
+  // browsers require), and the browser remembers the answer.
+  function askNotificationPermission() {
+    if (!('Notification' in window) || Notification.permission !== 'default') return;
+    try { Notification.requestPermission().catch(() => {}); } catch (e) { /* older API */ }
+  }
+
+  function notifyTurnDone(conversationId, title, body) {
+    if (!document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
+    try {
+      const note = new Notification(title || 'coolton', {
+        body: oneLine(body || 'coolton finished.', 160), icon: '/static/coolton.png', tag: `turn-${conversationId}`,
+      });
+      note.onclick = () => {
+        window.focus();
+        if (conversationId && conversationId !== currentConversationId) selectConversation(conversationId);
+        note.close();
+      };
+    } catch (e) { /* some browsers only allow notifications from a service worker */ }
+  }
+
   async function sendText(text, attachments) {
+    askNotificationPermission();
     const pending = addPendingSend(text, attachments);
     if (!currentConversationId) {
       try { await createConversation(); } catch (err) { console.error('Failed to create a session', err); }

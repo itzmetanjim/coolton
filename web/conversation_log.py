@@ -119,6 +119,35 @@ def list_conversations(owner_id: str) -> list[dict]:
     return rows
 
 
+def search_conversations(owner_id: str, query: str, limit: int = 30) -> list[dict]:
+    """`owner_id`'s conversations whose title, their messages or coolton's replies contain
+    every word of `query` (case-insensitive), newest first, each with a short snippet
+    around the first match."""
+    words = [w for w in query.lower().split() if w][:8]
+    if not words:
+        return []
+    found = []
+    for row in list_conversations(owner_id):
+        texts = [row.get("title") or ""] + [
+            ev.get("text") or "" for ev in read_events(row["id"])
+            if ev.get("type") in ("user_message", "agent_message") and ev.get("variant", "final") == "final"
+        ]
+        haystack = "\n".join(texts).lower()
+        if not all(w in haystack for w in words):
+            continue
+        snippet = ""
+        for text in texts[1:]:
+            at = text.lower().find(words[0])
+            if at >= 0:
+                start = max(0, at - 40)
+                snippet = ("…" if start else "") + " ".join(text[start:at + 80].split()) + "…"
+                break
+        found.append({**row, "snippet": snippet})
+        if len(found) >= limit:
+            break
+    return found
+
+
 def get_conversation_meta(conversation_id: str) -> dict | None:
     with _index_lock:
         data = _load_index()
