@@ -90,6 +90,20 @@ echo "--- python data libs ---"
 sudo pip3 install -q --break-system-packages numpy pandas duckdb 2>&1 | tail -2 || echo "PYLIBS_INSTALL_FAILED"
 python3 -c "import pandas, numpy, duckdb; print('pandas', pandas.__version__, '| duckdb', duckdb.__version__)" 2>&1 || true
 
+# --- media and documents: emoji and image edits (ImageMagick, gifsicle, background
+#     removal with rembg), video and audio (ffmpeg, yt-dlp), PDF text and pages (poppler) ---
+echo "--- media tools ---"
+sudo apt-get install -y --no-install-recommends imagemagick ffmpeg gifsicle poppler-utils webp \
+    2>&1 | tail -3 || echo "MEDIA_APT_FAILED"
+sudo pip3 install -q --break-system-packages yt-dlp pillow "rembg[cpu]" 2>&1 | tail -2 || echo "MEDIA_PIP_FAILED"
+# rembg fetches its model on first use; fetch it now so a background removal works offline and fast.
+python3 -c "from rembg import new_session; new_session('u2net')" 2>&1 | tail -1 || echo "REMBG_MODEL_FAILED"
+magick -version 2>&1 | head -1 || convert -version 2>&1 | head -1 || echo "IMAGEMAGICK_INSTALL_FAILED"
+ffmpeg -version 2>&1 | head -1 || echo "FFMPEG_INSTALL_FAILED"
+yt-dlp --version 2>&1 || echo "YTDLP_INSTALL_FAILED"
+gifsicle --version 2>&1 | head -1 || echo "GIFSICLE_INSTALL_FAILED"
+pdftotext -v 2>&1 | head -1 || echo "POPPLER_INSTALL_FAILED"
+
 # --- XFCE desktop (computer use): Xvfb, xfce4, input/screenshot tools, VNC + noVNC,
 #     fonts (otherwise screenshots render tofu boxes), and a few GUI apps. Started lazily
 #     at runtime by agent/desktop_helpers.py — not at sandbox boot. ---
@@ -119,7 +133,7 @@ git remote set-url origin __COOLTON_REPO__ 2>/dev/null || true
 python3 -m venv .venv 2>/dev/null || true
 if [ -f requirements.txt ] && [ -x ./.venv/bin/pip ]; then ./.venv/bin/pip install -q -r requirements.txt 2>/dev/null || true; fi
 
-echo "provision done: $(git --version) | $(gh --version 2>/dev/null | head -1) | node $(node --version 2>&1) | npm $(npm --version 2>&1) | bun $(bun --version 2>&1) | python3 $(python3 --version 2>&1) | uv $(uv --version 2>&1)"
+echo "provision done: $(git --version) | $(gh --version 2>/dev/null | head -1) | node $(node --version 2>&1) | npm $(npm --version 2>&1) | bun $(bun --version 2>&1) | python3 $(python3 --version 2>&1) | uv $(uv --version 2>&1) | yt-dlp $(yt-dlp --version 2>&1)"
 true
 """.replace("__COOLTON_REPO__", COOLTON_REPO)
 
