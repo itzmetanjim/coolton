@@ -1400,7 +1400,7 @@ def schedule_reminder_tool(ctx: RunContext[AgentDeps], text: str, delay_seconds:
 
 
 @agent.tool
-def create_scheduled_task_tool(ctx: RunContext[AgentDeps], prompt: str, cron: str, timezone: str = "UTC") -> str:
+def create_scheduled_task_tool(ctx: RunContext[AgentDeps], prompt: str, cron: str, timezone: str = "") -> str:
     """Create a recurring scheduled task that posts `prompt` to this thread/channel on a cron schedule.
 
     The task fires in the exact Slack thread (or channel) where it was created. Only its
@@ -1411,12 +1411,18 @@ def create_scheduled_task_tool(ctx: RunContext[AgentDeps], prompt: str, cron: st
     Args:
         prompt: The instruction/message text to post each time the task fires.
         cron: Standard 5-field cron expression (e.g. '0 9 * * *' = daily 9:00).
-        timezone: IANA timezone name (default 'UTC', e.g. 'Asia/Dhaka').
+        timezone: IANA timezone name (e.g. 'Asia/Dhaka'). Leave it empty for the
+            requester's own timezone from their Slack profile (UTC if they have none).
     """
     from agent.scheduler import create_scheduled_task
-    return create_scheduled_task(
+    from agent.user_timezone import timezone_of
+
+    if not timezone.strip():
+        timezone = timezone_of(ctx.deps.on_behalf_of or ctx.deps.user_id, ctx.deps.client) or "UTC"
+    result = create_scheduled_task(
         ctx.deps.user_id, ctx.deps.channel_id, ctx.deps.thread_ts, prompt, cron, timezone
     )
+    return result if result.startswith("Error") else f"{result} (times are in {timezone})"
 
 
 @agent.tool
@@ -2352,16 +2358,27 @@ OUTPUT_TYPE = [TextOutput(plain_text_reply), ToolOutput(text_only_response, name
 
 @agent.tool
 def get_datetime(ctx: RunContext[AgentDeps]) -> str:
-    """Get the current date and time in UTC.
+    """Get the current date and time, in UTC and in the requester's own timezone (from
+    their Slack profile).
 
     Use whenever the answer depends on today's date or the current time ("what's the
     date", "how long until X", "is this recent", checking a timestamp or deadline),
-    never assume it from your training data.
+    never assume it from your training data. Talk to people in their own time.
     """
     import datetime
+    from zoneinfo import ZoneInfo
+
+    from agent.user_timezone import timezone_of
 
     now = datetime.datetime.now(datetime.timezone.utc)
-    return f"{now.strftime('%A, %Y-%m-%d %H:%M:%S')} UTC (ISO 8601: {now.isoformat(timespec='seconds')})"
+    text = f"{now.strftime('%A, %Y-%m-%d %H:%M:%S')} UTC (ISO 8601: {now.isoformat(timespec='seconds')})"
+    requester = getattr(ctx.deps, "on_behalf_of", "") or ctx.deps.user_id
+    tz = timezone_of(requester, getattr(ctx.deps, "client", None))
+    if tz:
+        local = now.astimezone(ZoneInfo(tz))
+        text += (f"\nFor the requester (<@{requester}>, {tz}): {local.strftime('%A, %Y-%m-%d %H:%M')} "
+                 f"(UTC{local.strftime('%z')[:3]}:{local.strftime('%z')[3:]})")
+    return text
 
 
 @agent.tool
