@@ -288,3 +288,54 @@ def test_jev_is_never_a_chat_model(isolated_config, monkeypatch):
     assert "jev" not in provider_config.get_all_tags()
     [jev] = provider_config.build_jev_provider_order()
     assert jev["name"] == "p1_jev" and jev["url"] == "https://p1.example/v1/jev/systemone"
+
+
+def _llm_configured(monkeypatch, picks=None, delay=0.0, error=None):
+    monkeypatch.setattr(provider_config, "build_jev_provider_order", lambda: [])
+    monkeypatch.setattr(provider_config, "build_provider_order",
+                        lambda user_id=None, tag=None: [("groq_23", {"model": "groq:openai/gpt-oss-20b"})]
+                        if tag == "preload" else [])
+    calls = []
+
+    def fake_decide(name, config, state):
+        calls.append(state)
+        if delay:
+            time.sleep(delay)
+        if error:
+            raise error
+        return set(picks or ())
+
+    monkeypatch.setattr(tp, "_decide_with_llm", fake_decide)
+    return calls
+
+
+def test_without_jev_a_small_chat_model_decides(monkeypatch):
+    """Jev's credits ran out (HTTP 402 on every call); preloading carries on without it."""
+    calls = _llm_configured(monkeypatch, picks={"diagrams"})
+    assert tp.collect_preloads(tp.start_preload("draw me a flowchart")) == {"diagrams"}
+    assert calls[0]["message"] == "draw me a flowchart"
+
+
+def test_a_failing_preload_model_is_marked_down_for_preloading_only(monkeypatch):
+    _llm_configured(monkeypatch, error=RuntimeError("HTTP 503"))
+    assert tp.collect_preloads(tp.start_preload("hi")) == set()
+    dead = fallback_cache.get_dead_providers()
+    assert "preload:groq_23" in dead and "groq_23" not in dead
+
+
+def test_the_small_model_only_answers_keys_it_was_asked(monkeypatch):
+    """Its answer is checked against the real keys, so a made-up group loads nothing."""
+    from types import SimpleNamespace
+
+    class FakeAgent:
+        def __init__(self, *a, **k):
+            pass
+
+        def run_sync(self, prompt, model_settings=None):
+            assert "<message>\nsend a mail\n</message>" in prompt
+            return SimpleNamespace(output=SimpleNamespace(yes=["email", "made_up", "abuse_spam"]))
+
+    monkeypatch.setattr("pydantic_ai.Agent", FakeAgent)
+    monkeypatch.setattr(provider_config, "build_model", lambda model, key: object())
+    picked = tp._decide_with_llm("groq_23", {"model": "groq:x"}, {"message": "send a mail"})
+    assert picked == {"email", "abuse_spam"}
