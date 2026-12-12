@@ -95,7 +95,7 @@ python3 -c "import pandas, numpy, duckdb; print('pandas', pandas.__version__, '|
 echo "--- media tools ---"
 sudo apt-get install -y --no-install-recommends imagemagick ffmpeg gifsicle poppler-utils webp \
     2>&1 | tail -3 || echo "MEDIA_APT_FAILED"
-sudo pip3 install -q --break-system-packages yt-dlp pillow "rembg[cpu]" 2>&1 | tail -2 || echo "MEDIA_PIP_FAILED"
+sudo pip3 install -q --break-system-packages yt-dlp pillow "rembg[cpu,cli]" 2>&1 | tail -2 || echo "MEDIA_PIP_FAILED"
 # rembg fetches its model on first use; fetch it now so a background removal works offline and fast.
 python3 -c "from rembg import new_session; new_session('u2net')" 2>&1 | tail -1 || echo "REMBG_MODEL_FAILED"
 magick -version 2>&1 | head -1 || convert -version 2>&1 | head -1 || echo "IMAGEMAGICK_INSTALL_FAILED"

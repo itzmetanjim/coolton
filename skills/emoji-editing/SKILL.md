@@ -32,7 +32,7 @@ Then look at it with `see_image_from_sandbox` so you know what you're changing.
 
 ## 3. Edit (ImageMagick, Pillow, rembg, gifsicle and ffmpeg are installed)
 
-- **Background removal:** `rembg i in.png out.png` (a photo or a logo on a solid colour).
+- **Background removal** (a photo or a logo on a solid colour): `python3 -c 'from rembg import remove, new_session; from PIL import Image; remove(Image.open("in.png"), session=new_session("u2net")).save("out.png")'`. Always name the `u2net` model: it's already in the sandbox, and rembg's default downloads a 1 GB model that runs the sandbox out of memory.
   For a flat background, `magick in.png -fuzz 8% -transparent white out.png` is cleaner.
 - **Recolour:** `magick in.png -modulate 100,100,<hue> out.png` shifts hue (100 = none);
   `-fill '#ff3366' -colorize 60%` tints. Keep the alpha channel (`-channel RGB`).

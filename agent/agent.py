@@ -367,7 +367,7 @@ def run_linux_command(ctx: RunContext[AgentDeps], command: str, timeout: int = 3
     """Execute a bash/shell command inside a private cloud Linux sandbox (E2B).
 
     The sandbox PERSISTS across messages in your thread. It's Debian with git, gh, node,
-    bun, python3 (pandas, numpy, duckdb, pillow, rembg), uv, ImageMagick (`magick`), ffmpeg,
+    bun, python3 (pandas, numpy, duckdb, pillow, rembg: always `remove(img, session=new_session("u2net"))`, the model that's preinstalled), uv, ImageMagick (`magick`), ffmpeg,
     yt-dlp, gifsicle, poppler (`pdftotext`, `pdftoppm`) and webp already installed.
 
     Nothing is killed for taking long. If the command is still running after `timeout`
