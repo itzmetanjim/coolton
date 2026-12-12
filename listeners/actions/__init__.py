@@ -22,6 +22,9 @@ from .human_control_actions import handle_human_control_done
 from .card_prompt_actions import handle_card_prompt
 from .skill_review_actions import handle_skill_review_approve, handle_skill_review_reject
 from .prefs_actions import handle_trace_style_select
+from .schedule_actions import (
+    handle_reminder_cancel, handle_sched_task_delete, handle_sched_task_pause, handle_sched_task_resume,
+)
 
 
 def register(app: App):
@@ -34,6 +37,10 @@ def register(app: App):
     app.action("instructions_open")(handle_instructions_open)
     app.action("instructions_clear")(handle_instructions_clear)
     app.action("trace_style_select")(handle_trace_style_select)
+    app.action("reminder_cancel")(handle_reminder_cancel)
+    app.action("sched_task_pause")(handle_sched_task_pause)
+    app.action("sched_task_resume")(handle_sched_task_resume)
+    app.action("sched_task_delete")(handle_sched_task_delete)
     app.action("fallback_cache_clear")(handle_fallback_cache_clear)
     app.action("test_providers")(handle_test_providers)
     app.action("test_provider_open")(handle_test_provider_open)

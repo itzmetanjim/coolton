@@ -153,3 +153,31 @@ def test_the_thinking_trace_setting_is_saved_per_person():
         assert e.value.status_code == 400
     with as_user("U2"):
         assert settings.get_settings(req())["trace_style"] == "detailed"
+
+
+def test_reminders_and_scheduled_tasks_are_managed_from_settings(monkeypatch):
+    from agent import scheduler
+
+    monkeypatch.setattr(scheduler, "_scheduler", None)
+    scheduler.schedule_reminder("U1", "C1", "stretch", 600)
+    scheduler.create_scheduled_task("U1", "C1", "", "post the standup", "0 9 * * 1-5", "UTC")
+    with as_user("U1"):
+        data = settings.get_settings(req())
+        reminder_id = data["reminders"][0]["id"]
+        task_id = data["scheduled_tasks"][0]["id"]
+        settings.scheduled_task_route(task_id, "pause", req())
+        assert settings.get_settings(req())["scheduled_tasks"][0]["paused"] is True
+        with pytest.raises(HTTPException) as e:
+            settings.scheduled_task_route(task_id, "explode", req())
+        assert e.value.status_code == 404
+    with as_user("U2"):  # someone else can't touch them
+        for call in (lambda: settings.cancel_reminder_route(reminder_id, req()),
+                     lambda: settings.delete_scheduled_task_route(task_id, req())):
+            with pytest.raises(HTTPException) as e:
+                call()
+            assert e.value.status_code == 400
+    with as_user("U1"):
+        settings.cancel_reminder_route(reminder_id, req())
+        settings.delete_scheduled_task_route(task_id, req())
+        data = settings.get_settings(req())
+        assert data["reminders"] == [] and data["scheduled_tasks"] == []

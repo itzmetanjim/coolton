@@ -14,6 +14,7 @@ def build_app_home_view(
     is_admin: bool = False,
     trace_style: str = "detailed",
     usage_text: str = "",
+    scheduled_tasks: list[dict] | None = None,
 ) -> dict:
     blocks = [
         {"type": "section", "text": {"type": "mrkdwn", "text": "*Policy consent*\n" + ("You are opted in to the Coolton policy." if has_policy_consent else "You have not opted in to the Coolton policy yet.")}},
@@ -160,25 +161,42 @@ def build_app_home_view(
 
     blocks.append({"type": "divider"})
 
-    # REMINDERS section
-    reminders = reminders or []
-    pending_reminders = [r for r in reminders if not r.get("sent", False)]
-    
-    if not pending_reminders:
-        reminders_text = "No pending reminders."
-    else:
-        reminders_text = f"*{len(pending_reminders)} pending reminder{'s' if len(pending_reminders) != 1 else ''}:*\n"
-        for r in pending_reminders[:5]:
-            due = datetime.fromtimestamp(r["due_at"]).strftime("%b %d %H:%M")
-            text_preview = r["text"][:80] + ("..." if len(r["text"]) > 80 else "")
-            reminders_text += f"• `#{r['id']}` — {text_preview} (due {due})\n"
-        if len(pending_reminders) > 5:
-            reminders_text += f"  _...and {len(pending_reminders) - 5} more_"
-
-    blocks.append({
-        "type": "section",
-        "text": {"type": "mrkdwn", "text": f"*⏰ Reminders*\n{reminders_text}"},
-    })
+    # REMINDERS and SCHEDULED TASKS, each with its own buttons (listeners.actions.schedule_actions)
+    pending_reminders = [r for r in (reminders or []) if not r.get("sent", False) and not r.get("failed")]
+    blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": "*⏰ Reminders*" + (
+        "" if pending_reminders else "\nNo pending reminders. Ask coolton to set one.")}})
+    for r in pending_reminders[:10]:
+        due = f"<!date^{int(r['due_at'])}^{{date_short_pretty}} {{time}}|{datetime.fromtimestamp(r['due_at']).strftime('%b %d %H:%M')} UTC>"
+        preview = r["text"][:150] + ("..." if len(r["text"]) > 150 else "")
+        blocks.append({
+            "type": "section", "text": {"type": "mrkdwn", "text": f"{preview}\n_due {due}_"},
+            "accessory": {"type": "button", "action_id": "reminder_cancel", "value": r["id"],
+                          "text": {"type": "plain_text", "text": "Cancel"}},
+        })
+    if len(pending_reminders) > 10:
+        blocks.append({"type": "context", "elements": [{"type": "mrkdwn",
+                       "text": f"...and {len(pending_reminders) - 10} more. Ask coolton to list them."}]})
+    tasks = scheduled_tasks or []
+    blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": "*🔁 Scheduled tasks*" + (
+        "" if tasks else "\nNo scheduled tasks. Ask coolton to do something on a schedule.")}})
+    if len(tasks) > 10:
+        blocks.append({"type": "context", "elements": [{"type": "mrkdwn",
+                       "text": f"Showing 10 of {len(tasks)}. Ask coolton to list the rest."}]})
+    for t in tasks[:10]:
+        preview = t["prompt"][:150] + ("..." if len(t["prompt"]) > 150 else "")
+        state = "paused" if t["paused"] else (
+            f"next <!date^{int(t['next_run_at'])}^{{date_short_pretty}} {{time}}|soon>" if t.get("next_run_at") else "active")
+        blocks.append({"type": "section", "text": {"type": "mrkdwn",
+                       "text": f"{preview}\n_`{t['cron']}` ({t['timezone']}) in <#{t['channel_id']}> · {state}_"}})
+        blocks.append({"type": "actions", "elements": [
+            {"type": "button", "action_id": "sched_task_resume" if t["paused"] else "sched_task_pause", "value": t["id"],
+             "text": {"type": "plain_text", "text": "Resume" if t["paused"] else "Pause"}},
+            {"type": "button", "action_id": "sched_task_delete", "value": t["id"], "style": "danger",
+             "text": {"type": "plain_text", "text": "Delete"},
+             "confirm": {"title": {"type": "plain_text", "text": "Delete this task?"},
+                         "text": {"type": "mrkdwn", "text": "It stops running. This can't be undone."},
+                         "confirm": {"type": "plain_text", "text": "Delete"}, "deny": {"type": "plain_text", "text": "Cancel"}}},
+        ]})
 
     # Fallback cache section
     blocks.append({"type": "divider"})

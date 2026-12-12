@@ -55,18 +55,13 @@ def get_settings(request: Request):
     from agent.byok_store import get_image_endpoint_id, get_text_endpoint_id, get_user_endpoints
     from agent.mcp_server_store import get_user_servers
     from agent.policy_consent import POLICY_URL, has_consent
-    from agent.scheduler import _load_reminders
+    from agent.scheduler import user_reminders, user_tasks
     from agent.version import COMMIT_SHORT_HASH, COMMIT_URL
     from agent.user_prefs import trace_style
     from agent.usage_budget import summary as usage_summary
     from listeners.actions.instructions_actions import get_user_instructions
 
-    reminders = [
-        {"id": r["id"], "text": r["text"], "due_at": r["due_at"]}
-        for r in _load_reminders().get("reminders", [])
-        if r.get("user_id") == user_id and not r.get("sent", False)
-    ]
-    reminders.sort(key=lambda r: r["due_at"])
+    reminders = user_reminders(user_id)
     admin = is_admin(user_id)
     providers = []
     if admin:
@@ -82,6 +77,7 @@ def get_settings(request: Request):
         "instructions": get_user_instructions(user_id),
         "instructions_max": MAX_INSTRUCTIONS,
         "reminders": reminders,
+        "scheduled_tasks": user_tasks(user_id),
         "slack_mcp": _slack_mcp_status(),
         "mcp_servers": [{k: s.get(k) for k in ("id", "name", "url", "transport")} for s in get_user_servers(user_id)],
         "is_admin": admin,
@@ -280,6 +276,37 @@ def delete_mcp_server(server_id: str, request: Request):
 
 
 # --- fallback cache and provider tests -------------------------------------------------------
+
+@router.delete("/reminders/{reminder_id}")
+def cancel_reminder_route(reminder_id: str, request: Request):
+    from agent.scheduler import cancel_reminder
+
+    return _schedule_result(cancel_reminder(_user(request), reminder_id))
+
+
+@router.post("/scheduled-tasks/{task_id}/{action}")
+def scheduled_task_route(task_id: str, action: str, request: Request):
+    from agent import scheduler
+
+    do = {"pause": scheduler.pause_scheduled_task, "resume": scheduler.resume_scheduled_task}.get(action)
+    if do is None:
+        raise HTTPException(404, "Unknown action")
+    return _schedule_result(do(_user(request), task_id))
+
+
+@router.delete("/scheduled-tasks/{task_id}")
+def delete_scheduled_task_route(task_id: str, request: Request):
+    from agent.scheduler import delete_scheduled_task
+
+    return _schedule_result(delete_scheduled_task(_user(request), task_id))
+
+
+def _schedule_result(result: str) -> dict:
+    """agent.scheduler's management functions answer in words, an "Error: ..." on failure."""
+    if result.startswith("Error"):
+        raise HTTPException(400, result.removeprefix("Error: "))
+    return {"ok": True, "message": result}
+
 
 @router.post("/fallback-cache/clear")
 def clear_fallback_cache(request: Request):

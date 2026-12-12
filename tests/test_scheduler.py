@@ -652,3 +652,23 @@ def test_start_scheduler_syncs_wait_jobs(monkeypatch, tmp_files):
     scheduler.start_scheduler(app=Mock())
 
     assert synced == [True]
+
+
+def test_people_see_and_cancel_only_their_own_reminders(tmp_files):
+    mine = scheduler.schedule_reminder("U1", "C1", "stretch", 600)
+    scheduler.schedule_reminder("U2", "C1", "theirs", 60)
+    mine_id = next(r["id"] for r in scheduler.user_reminders("U1"))
+    assert [r["text"] for r in scheduler.user_reminders("U1")] == ["stretch"]
+    assert scheduler.cancel_reminder("U2", mine_id).startswith("Error")
+    assert scheduler.cancel_reminder("U1", mine_id).startswith("Cancelled")
+    assert scheduler.user_reminders("U1") == []
+    assert [r["text"] for r in scheduler.user_reminders("U2")] == ["theirs"]
+    assert mine  # schedule_reminder answered
+
+
+def test_user_tasks_lists_only_their_own(tmp_files):
+    scheduler.create_scheduled_task("U1", "C1", "", "post the standup", "0 9 * * 1-5", "UTC")
+    scheduler.create_scheduled_task("U2", "C1", "", "theirs", "0 9 * * *", "UTC")
+    tasks = scheduler.user_tasks("U1")
+    assert [t["prompt"] for t in tasks] == ["post the standup"]
+    assert tasks[0]["paused"] is False and tasks[0]["cron"] == "0 9 * * 1-5"

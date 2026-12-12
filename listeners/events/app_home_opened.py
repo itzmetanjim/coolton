@@ -8,7 +8,7 @@ from slack_sdk import WebClient
 from listeners.views.app_home_builder import build_app_home_view
 from agent.byok_store import get_user_endpoints, get_text_endpoint_id, get_image_endpoint_id
 from listeners.actions.instructions_actions import get_user_instructions
-from agent.scheduler import _load_reminders
+from agent.scheduler import _load_reminders, user_tasks
 from agent.admin_alerts import is_admin
 from agent.user_prefs import trace_style
 from agent.policy_consent import has_consent, user_is_in_policy_channel, record_consent
@@ -60,6 +60,7 @@ def handle_app_home_opened(client: WebClient, context: BoltContext, event: dict,
             is_admin=is_admin(user_id),
             trace_style=trace_style(user_id),
             usage_text=_usage_text(user_id),
+            scheduled_tasks=user_tasks(user_id),
         )
         client.views_publish(user_id=user_id, view=view)
     except Exception as e:
