@@ -76,6 +76,16 @@ def _no_real_hackclub_directory(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _relevance_gate_answers(request, monkeypatch):
+    """Messages in followed threads are checked by a small model (agent.relevance_gate);
+    elsewhere in the tests they're always for coolton."""
+    if request.module.__name__.endswith("test_relevance_gate"):
+        return
+    from agent import relevance_gate
+    monkeypatch.setattr(relevance_gate, "should_answer", lambda *a, **k: True)
+
+
+@pytest.fixture(autouse=True)
 def _isolated_usage_budget(tmp_path, monkeypatch):
     """Turns count tokens and sandbox time per person (agent.usage_budget)."""
     from agent import usage_budget
