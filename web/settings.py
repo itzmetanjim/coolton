@@ -56,6 +56,7 @@ def get_settings(request: Request):
     from agent.mcp_server_store import get_user_servers
     from agent.policy_consent import POLICY_URL, has_consent
     from agent.scheduler import user_reminders, user_tasks
+    from agent.triggers import user_triggers
     from agent.version import COMMIT_SHORT_HASH, COMMIT_URL
     from agent.user_prefs import trace_style
     from agent.usage_budget import summary as usage_summary
@@ -78,6 +79,7 @@ def get_settings(request: Request):
         "instructions_max": MAX_INSTRUCTIONS,
         "reminders": reminders,
         "scheduled_tasks": user_tasks(user_id),
+        "triggers": user_triggers(user_id),
         "slack_mcp": _slack_mcp_status(),
         "mcp_servers": [{k: s.get(k) for k in ("id", "name", "url", "transport")} for s in get_user_servers(user_id)],
         "is_admin": admin,
@@ -282,6 +284,13 @@ def cancel_reminder_route(reminder_id: str, request: Request):
     from agent.scheduler import cancel_reminder
 
     return _schedule_result(cancel_reminder(_user(request), reminder_id))
+
+
+@router.delete("/triggers/{trigger_id}")
+def cancel_trigger_route(trigger_id: str, request: Request):
+    from agent.triggers import cancel
+
+    return _schedule_result(cancel(_user(request), trigger_id))
 
 
 @router.post("/scheduled-tasks/{task_id}/{action}")

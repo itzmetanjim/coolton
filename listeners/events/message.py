@@ -56,6 +56,11 @@ def handle_message(
 ):
     """Handle messages sent to the agent via DM or in threads the bot is part of."""
 
+    # A reply to a message someone set a trigger on can fire it (agent.triggers): checked
+    # for every message, before anything decides coolton won't answer this one.
+    from agent import triggers
+    triggers.on_message(client, event)
+
     # A channel's topic or description changed: its RFC 2i tags may have too.
     if event.get("subtype") in _TOPIC_SUBTYPES:
         channel = event.get("channel") or context.channel_id or ""

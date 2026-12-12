@@ -33,7 +33,7 @@
     { id: 'instructions', label: 'Instructions', group: 1, keywords: 'custom instructions prompt personal' },
     { id: 'display', label: 'Display', group: 1, keywords: 'thinking trace steps compact detailed progress usage budget tokens limit sandbox minutes' },
     { id: 'connections', label: 'Connections', group: 2, keywords: 'mcp server slack integration notion linear' },
-    { id: 'reminders', label: 'Reminders', group: 2, keywords: 'reminder schedule due scheduled task cron recurring pause' },
+    { id: 'reminders', label: 'Reminders', group: 2, keywords: 'reminder schedule due scheduled task cron recurring pause trigger reaction reply' },
     { id: 'system', label: 'System', group: 3, keywords: 'fallback cache provider test version commit' },
   ];
 
@@ -421,8 +421,19 @@
           actionButton(t.paused ? 'Resume' : 'Pause', 'btn-small', () => callWithDetail(`/scheduled-tasks/${id}/${t.paused ? 'resume' : 'pause'}`, 'POST')),
           actionButton('Delete', 'btn-small btn-danger', () => callWithDetail(`/scheduled-tasks/${id}`, 'DELETE'), 'Delete this scheduled task? It stops running, and this can\'t be undone.'))));
     }
+    const triggerList = h('div', { class: 'set-list' });
+    const triggers = data.triggers || [];
+    if (!triggers.length) triggerList.append(h('p', { class: 'set-empty', text: 'No triggers. Ask coolton to do something when a message gets some replies or reactions.' }));
+    for (const t of triggers) {
+      triggerList.append(h('div', { class: 'set-item' },
+        h('div', { class: 'set-item-main' },
+          h('div', { class: 'set-item-title', text: t.prompt }),
+          h('div', { class: 'set-item-sub' }, 'when ', h('a', { href: t.link, target: '_blank', rel: 'noopener noreferrer', text: 'this message' }), ` reaches ${t.description}`)),
+        actionButton('Cancel', 'btn-small', () => callWithDetail(`/triggers/${encodeURIComponent(t.id)}`, 'DELETE'))));
+    }
     return [section('Reminders', 'One-off messages coolton sends you.', list),
-      section('Scheduled tasks', 'Prompts coolton runs on a schedule, in the channel they were made in.', tasks)];
+      section('Scheduled tasks', 'Prompts coolton runs on a schedule, in the channel they were made in.', tasks),
+      section('Triggers', 'Prompts coolton runs once when a message gets enough replies or reactions.', triggerList)];
   }
 
   function renderSystem() {
