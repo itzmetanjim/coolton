@@ -2642,6 +2642,8 @@ def run_agent(text, deps, message_history=None, images=None, resume_from=None):
     capabilities.append(tool_groups.skills.build_skills_capability())
     from agent.image_cap import cap_images
     capabilities.append(ProcessHistory(cap_images))
+    from agent.history_trim import trim_to_window
+    capabilities.append(ProcessHistory(trim_to_window))
     capabilities.append(_checkpoint_hooks(deps))
     if getattr(deps, "debug_timer", None) is not None:
         from agent.debug_timing import build_timing_hooks
