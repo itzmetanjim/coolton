@@ -31,10 +31,11 @@ from agent import provider_config
 from agent.redact import redact as _redact, strip_secret_keys as _strip_secret_keys
 from e2b import Sandbox
 from e2b.exceptions import FileNotFoundException
-from agent.sandbox_store import get_thread_sandbox_id
 from agent.sandbox_helpers import (
     attachment_filename, get_or_create_sandbox, pause_if_running, run_command, sandbox_use, _proxy_env,
 )
+# Re-exported for agent/kevinton.py, which imports it from here.
+from agent.sandbox_store import get_thread_sandbox_id  # noqa: F401
 from agent import sandbox_keepalive
 from agent.github_proxy_client import PUBLIC_PROXY_HOST
 from agent.keyed_locks import KeyedLocks
@@ -719,12 +720,14 @@ def get_slack_file_tool(ctx: RunContext[AgentDeps], file: str, filename: str = "
     if not user_token:
         return "Error: SLACK_USER_TOKEN not configured"
 
-    sandbox = None
-    if get_thread_sandbox_id(ctx.deps.channel_id, ctx.deps.thread_ts):
-        try:
-            sandbox, _ = get_or_create_sandbox(ctx.deps.channel_id, ctx.deps.thread_ts)
-        except Exception as e:
-            return f"Error connecting to sandbox: {e}"
+    # Always start/get the sandbox. Gating this on get_thread_sandbox_id (a sandbox
+    # already existing for the thread) meant the FIRST file request in a thread
+    # silently fell back to base64 inline content, which is truncated and unusable
+    # in tool output -- so the tool promised a sandbox path and returned nothing.
+    try:
+        sandbox, _ = get_or_create_sandbox(ctx.deps.channel_id, ctx.deps.thread_ts)
+    except Exception as e:
+        return f"Error connecting to sandbox: {e}"
     return download_file_by_id(
         file, user_token, sandbox, filename=filename,
         current_channel_id=ctx.deps.channel_id, requester_id=ctx.deps.user_id,
