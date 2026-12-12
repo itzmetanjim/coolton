@@ -87,9 +87,12 @@ def _relevance_gate_answers(request, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _isolated_usage_budget(tmp_path, monkeypatch):
-    """Turns count tokens and sandbox time per person (agent.usage_budget)."""
-    from agent import usage_budget
+    """Turns count tokens and sandbox time per person (agent.usage_budget), and every
+    message is checked against triggers (agent.triggers)."""
+    from agent import triggers, usage_budget
     monkeypatch.setattr(usage_budget, "BUDGET_FILE", str(tmp_path / "usage_budget.json"))
+    monkeypatch.setattr(triggers, "TRIGGERS_FILE", str(tmp_path / "triggers.json"))
+    monkeypatch.setattr(triggers, "_watched", None)
     usage_budget._sandbox_payer.clear()
     usage_budget._running_since.clear()
 

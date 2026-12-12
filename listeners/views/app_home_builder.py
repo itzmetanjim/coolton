@@ -15,6 +15,7 @@ def build_app_home_view(
     trace_style: str = "detailed",
     usage_text: str = "",
     scheduled_tasks: list[dict] | None = None,
+    triggers: list[dict] | None = None,
 ) -> dict:
     blocks = [
         {"type": "section", "text": {"type": "mrkdwn", "text": "*Policy consent*\n" + ("You are opted in to the Coolton policy." if has_policy_consent else "You have not opted in to the Coolton policy yet.")}},
@@ -179,6 +180,13 @@ def build_app_home_view(
     tasks = scheduled_tasks or []
     blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": "*🔁 Scheduled tasks*" + (
         "" if tasks else "\nNo scheduled tasks. Ask coolton to do something on a schedule.")}})
+    for t in (triggers or [])[:10]:
+        blocks.append({
+            "type": "section",
+            "text": {"type": "mrkdwn", "text": f"⚡ {t['prompt'][:150]}\n_when <{t['link']}|this message> reaches {t['description']}_"},
+            "accessory": {"type": "button", "action_id": "trigger_cancel", "value": t["id"],
+                          "text": {"type": "plain_text", "text": "Cancel"}},
+        })
     if len(tasks) > 10:
         blocks.append({"type": "context", "elements": [{"type": "mrkdwn",
                        "text": f"Showing 10 of {len(tasks)}. Ask coolton to list the rest."}]})

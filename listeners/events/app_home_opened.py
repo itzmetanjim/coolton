@@ -61,6 +61,7 @@ def handle_app_home_opened(client: WebClient, context: BoltContext, event: dict,
             trace_style=trace_style(user_id),
             usage_text=_usage_text(user_id),
             scheduled_tasks=user_tasks(user_id),
+            triggers=_triggers(user_id),
         )
         client.views_publish(user_id=user_id, view=view)
     except Exception as e:
@@ -75,3 +76,13 @@ def _usage_text(user_id: str) -> str:
     except Exception:
         logger.exception("Couldn't read %s's usage for App Home", user_id)
         return ""
+
+
+def _triggers(user_id: str) -> list[dict]:
+    try:
+        from agent.triggers import user_triggers
+
+        return user_triggers(user_id)
+    except Exception:
+        logger.exception("Couldn't read %s's triggers for App Home", user_id)
+        return []

@@ -1476,6 +1476,56 @@ def delete_scheduled_task_tool(ctx: RunContext[AgentDeps], task_id: str) -> str:
 
 
 @agent.tool
+def create_trigger_tool(ctx: RunContext[AgentDeps], message_link: str, kind: str, count: int, prompt: str,
+                        emoji: str = "") -> str:
+    """Run a prompt once a Slack message gets a number of replies or reactions ("when this
+    gets 10 :+1:, open the PR", "once 5 people reply, summarize the thread"). It fires once,
+    running the prompt in THIS thread as a new turn credited to the requester, and expires
+    after 30 days if it never fires.
+
+    Args:
+        message_link: The watched message's Slack link (https://...slack.com/archives/C.../p...).
+            For the requester's own message or one in this thread, build it from its ts.
+        kind: "replies" (thread replies to that message) or "reactions".
+        count: How many replies or reactions it takes (it fires when the message reaches this).
+        prompt: What coolton should do when it fires, self-contained (it's run later, maybe
+            days from now).
+        emoji: For reactions, only count this emoji (a name like "+1" or "white_check_mark");
+            empty counts every reaction.
+    """
+    from agent.triggers import create
+    from agent.usage_budget import person_of
+
+    return create(person_of(ctx.deps), ctx.deps.channel_id, ctx.deps.thread_ts, message_link, kind, count,
+                  prompt, emoji)
+
+
+@agent.tool
+def list_triggers_tool(ctx: RunContext[AgentDeps]) -> str:
+    """List the requester's triggers that haven't fired yet (from create_trigger_tool)."""
+    from agent.triggers import user_triggers
+    from agent.usage_budget import person_of
+
+    triggers = user_triggers(person_of(ctx.deps))
+    if not triggers:
+        return "No triggers set."
+    return "\n".join(f"- `{t['id']}`: {t['description']} on {t['link']} → {t['prompt'][:150]}" for t in triggers)
+
+
+@agent.tool
+def cancel_trigger_tool(ctx: RunContext[AgentDeps], trigger_id: str) -> str:
+    """Cancel one of the requester's triggers.
+
+    Args:
+        trigger_id: The id from create_trigger_tool or list_triggers_tool.
+    """
+    from agent.triggers import cancel
+    from agent.usage_budget import person_of
+
+    return cancel(person_of(ctx.deps), trigger_id)
+
+
+@agent.tool
 def fetch_url_tool(ctx: RunContext[AgentDeps], url: str, max_characters: int = 8000) -> str:
     """Fetch the readable text content of a specific URL (like web_search but for a known link).
 
@@ -2805,6 +2855,7 @@ DEFERRED_TOOLS = frozenset({
     "update_slack_bot_manifest_tool", "wrangler_bot_deploy_tool",
     "create_scheduled_task_tool", "list_scheduled_tasks_tool", "pause_scheduled_task_tool",
     "resume_scheduled_task_tool", "delete_scheduled_task_tool",
+    "create_trigger_tool", "list_triggers_tool", "cancel_trigger_tool",
     "create_code_channel_tool", "code_channel_create_view_tool", "code_channel_list_views_tool",
     "code_channel_read_view_tool", "code_channel_remove_view_tool", "code_channel_read_canvas_tool",
     "code_channel_context_bar_tool", "code_channel_status_tool", "code_channel_pr_status_tool",
