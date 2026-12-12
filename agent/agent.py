@@ -509,6 +509,7 @@ CODE_MODE_EXCLUDED_TOOLS = {
     "add_emoji_reaction",
     "delegate_to_subagent",
     "delegate_to_subagents",
+    "start_background_subagent",
     "create_code_channel_tool",
     # Need a live agent run; code mode already calls hidden tools directly by name.
     "search_tools",
@@ -2527,6 +2528,26 @@ def delegate_to_subagents(ctx: RunContext[AgentDeps], tasks: str) -> str:
     if error:
         return error
     return delegate_many(parsed, ctx.deps)
+
+
+@agent.tool
+def start_background_subagent(ctx: RunContext[AgentDeps], target: str, task: str) -> str:
+    """Start a subagent that works in the BACKGROUND and keep going (or end your turn)
+    without waiting for it. Use it for long work the person doesn't need to wait on: a deep
+    research question, a long build or refactor in the sandbox. Its result comes back to
+    you on its own: as a system note in the turn you're running then, or by waking you in
+    a new turn in this thread. Targets are the same as delegate_to_subagent's. It lives in
+    memory only, so a restart of coolton loses it; don't use it for anything that must not
+    be lost. For results you need before answering, use delegate_to_subagent(s).
+
+    Args:
+        target: One of "general", "research", "explore", "summarizer".
+        task: A fully self-contained instruction (the subagent can't see this
+            conversation): every id, link, file path and detail it needs, and what to return.
+    """
+    from agent.background_subagents import start
+
+    return start(target, task, ctx.deps)
 
 
 _register(

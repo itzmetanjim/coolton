@@ -116,7 +116,7 @@ SUBAGENT_PROMPTS = {
 
 # What no subagent gets: delegating again, and what only the turn itself does.
 SUBAGENT_EXCLUDED_TOOLS = frozenset({
-    "delegate_to_subagent", "delegate_to_subagents",
+    "delegate_to_subagent", "delegate_to_subagents", "start_background_subagent",
     "add_emoji_reaction", "send_message",
     "skip", "wait_tool", "leave_thread_tool", "join_thread_tool",
     "report_abuse_tool", "join_huddle_tool", "leave_huddle_tool",

@@ -443,6 +443,7 @@ TOOL_DISPLAY_NAMES = {
     "agentmail_send_email": "Sending AgentMail email",
     "delegate_to_subagent": "Running a subagent",
     "delegate_to_subagents": "Running subagents in parallel",
+    "start_background_subagent": "Starting a background subagent",
 }
 
 _task_counter = 0
