@@ -98,6 +98,8 @@ TOOL_GROUPS: dict[str, tuple[str, frozenset[str]]] = {
     "slack_extras": ("Does this involve scheduling a Slack message for later, drafting a message without sending it, opening a DM or group DM, uploading a file into Slack, looking up a custom emoji by name, or listing which channels coolton or someone is in?", frozenset()),
     "polls": ("Does this involve a poll or vote: making one, or reading or closing one's results?", frozenset({
         "create_poll_tool", "poll_results_tool", "close_poll_tool"})),
+    "ysws": ("Is this about Hack Club programs (YSWS, You Ship We Ship) or their shops: which are open, their deadlines or rules, what you can get for your hours, or prices of prizes and grants?", frozenset({
+        "ysws_lookup_tool"})),
     "library_docs": ("Is this about using a programming library, framework, SDK, CLI or API: how to call it, its docs or versions, or code that uses it?", frozenset()),
 }
 LIBRARY_DOCS_GROUP = "library_docs"

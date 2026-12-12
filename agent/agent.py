@@ -1578,6 +1578,25 @@ def cancel_trigger_tool(ctx: RunContext[AgentDeps], trigger_id: str) -> str:
 
 
 @agent.tool
+def ysws_lookup_tool(ctx: RunContext[AgentDeps], query: str = "", program: str = "") -> str:
+    """Live Hack Club YSWS data: which programs are running or coming up (dates, channel,
+    site, what to build) and what their shops sell and for how much (Phantom, Taiyaki,
+    TTY, Forge, and a sample of Torque's). Use it for "what can I get with 20 hours",
+    "which program gives a laptop grant", "is X still open" instead of answering from
+    memory: programs and prices change often. With neither argument it lists every
+    current program and which shops it covers.
+
+    Args:
+        query: Words to match in program and item names and descriptions ("laptop grant",
+            "3d printer", "hardware"). Try other words if nothing matches.
+        program: One program's name, to list its details and its whole shop.
+    """
+    from agent.tools.ysws import lookup
+
+    return lookup(query, program)
+
+
+@agent.tool
 def fetch_url_tool(ctx: RunContext[AgentDeps], url: str, max_characters: int = 8000) -> str:
     """Fetch the readable text content of a specific URL (like web_search but for a known link).
 
@@ -2909,6 +2928,7 @@ DEFERRED_TOOLS = frozenset({
     "resume_scheduled_task_tool", "delete_scheduled_task_tool",
     "create_trigger_tool", "list_triggers_tool", "cancel_trigger_tool",
     "create_poll_tool", "poll_results_tool", "close_poll_tool",
+    "ysws_lookup_tool",
     "create_code_channel_tool", "code_channel_create_view_tool", "code_channel_list_views_tool",
     "code_channel_read_view_tool", "code_channel_remove_view_tool", "code_channel_read_canvas_tool",
     "code_channel_context_bar_tool", "code_channel_status_tool", "code_channel_pr_status_tool",
