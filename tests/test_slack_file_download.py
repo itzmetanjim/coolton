@@ -228,3 +228,44 @@ def test_allows_the_requesters_own_upload(monkeypatch):
         "F12345678", user_token="xoxp-token", current_channel_id="C_HERE", requester_id="U_ASKER",
     )
     assert result.startswith("Downloaded secret.txt")
+
+
+# ---------------------------------------------------------------------------
+# get_slack_file_tool wrapper
+# ---------------------------------------------------------------------------
+
+
+def test_get_slack_file_tool_starts_a_sandbox_when_the_thread_has_none(monkeypatch):
+    """Regression: the wrapper only saved to a sandbox if one already existed for
+    the thread (get_thread_sandbox_id), so the first file request in every thread
+    silently fell back to truncated base64 inline content instead of a sandbox path."""
+    import importlib
+    from types import SimpleNamespace
+
+    from pydantic_ai import RunContext
+
+    agent_mod = importlib.import_module("agent.agent")
+    monkeypatch.setenv("E2B_API_KEY", "test-key")
+    monkeypatch.setenv("SLACK_USER_TOKEN", "xoxp-token")
+
+    started = []
+
+    def fake_get_or_create(channel_id, thread_ts):
+        started.append((channel_id, thread_ts))
+        return object(), {}
+
+    monkeypatch.setattr(agent_mod, "get_or_create_sandbox", fake_get_or_create)
+    seen = {}
+
+    def fake_download(file_id, user_token, sandbox, filename="", **kwargs):
+        seen["sandbox"] = sandbox
+        return "Downloaded x.png"
+
+    monkeypatch.setattr("agent.tools.slack_file_download.download_file_by_id", fake_download)
+
+    deps = SimpleNamespace(user_id="U1", channel_id="C1", thread_ts="1.1", user_token="xoxp-token")
+    ctx = RunContext(model=None, usage=None, prompt="", deps=deps)
+
+    assert agent_mod.get_slack_file_tool(ctx, file="F0BQMKLK5MJ") == "Downloaded x.png"
+    assert started == [("C1", "1.1")]
+    assert seen["sandbox"] is not None
