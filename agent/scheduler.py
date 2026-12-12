@@ -385,6 +385,38 @@ def list_scheduled_tasks(user_id: str, view_all: bool = False) -> str:
     return "\n".join(lines)
 
 
+def user_tasks(user_id: str) -> list[dict]:
+    """`user_id`'s scheduled tasks, for App Home and web settings."""
+    with scheduled_tasks_lock:
+        tasks = [t for t in _load_tasks()["tasks"] if t.get("user_id") == user_id]
+    return [{"id": t["id"], "prompt": t["prompt"], "cron": t["cron"], "timezone": t.get("timezone", "UTC"),
+             "paused": bool(t.get("paused")), "next_run_at": t.get("next_run_at"),
+             "channel_id": t.get("channel_id", "")}
+            for t in sorted(tasks, key=lambda x: x.get("created_at", 0))]
+
+
+def user_reminders(user_id: str) -> list[dict]:
+    """`user_id`'s pending reminders, soonest first."""
+    with reminders_lock:
+        reminders = _load_reminders().get("reminders", [])
+    pending = [{"id": r["id"], "text": r["text"], "due_at": r["due_at"]} for r in reminders
+               if r.get("user_id") == user_id and not r.get("sent") and not r.get("failed")]
+    return sorted(pending, key=lambda r: r["due_at"])
+
+
+def cancel_reminder(user_id: str, reminder_id: str) -> str:
+    """Delete one of `user_id`'s pending reminders."""
+    with reminders_lock:
+        data = _load_reminders()
+        mine = [r for r in data["reminders"] if r.get("id") == reminder_id and r.get("user_id") == user_id
+                and not r.get("sent")]
+        if not mine:
+            return f"Error: you have no pending reminder #{reminder_id}."
+        data["reminders"] = [r for r in data["reminders"] if r not in mine]
+        _save_reminders(data)
+    return f"Cancelled reminder #{reminder_id}."
+
+
 def _get_owned_task(user_id: str, task_id: str) -> tuple[dict | None, str]:
     """Fetch a task by id, enforcing that the caller owns it (or is admin)."""
     with scheduled_tasks_lock:

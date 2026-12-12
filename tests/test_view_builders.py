@@ -114,6 +114,11 @@ def test_reminders_section_no_pending():
     assert "No pending reminders" in text
 
 
+def _button_values(view, action_id):
+    return [b["accessory"]["value"] for b in view["blocks"]
+            if b.get("accessory", {}).get("action_id") == action_id]
+
+
 def test_reminders_section_lists_pending():
     reminders = [
         {"id": "r1", "text": "buy milk and eggs and bread", "due_at": 1700000000, "sent": False},
@@ -121,21 +126,20 @@ def test_reminders_section_lists_pending():
     ]
     view = build_app_home_view(reminders=reminders)
     text = " ".join(_section_texts(view))
-    assert "1 pending reminder" in text
-    assert "`#r1`" in text
     assert "buy milk and eggs and bread" in text
     assert "already sent" not in text
+    assert "r1" in _button_values(view, "reminder_cancel") and "r2" not in _button_values(view, "reminder_cancel")
 
 
 def test_reminders_section_limits_preview():
     reminders = [
         {"id": f"r{i}", "text": f"task {i}", "due_at": 1700000000, "sent": False}
-        for i in range(7)
+        for i in range(13)
     ]
     view = build_app_home_view(reminders=reminders)
-    text = " ".join(_section_texts(view))
-    assert "7 pending reminders" in text
-    assert "...and 2 more" in text
+    assert len(_button_values(view, "reminder_cancel")) == 10
+    context = " ".join(e.get("text", "") for b in view["blocks"] if b["type"] == "context" for e in b["elements"])
+    assert "...and 3 more" in context
 
 
 def test_fallback_cache_actions_present():

@@ -33,7 +33,7 @@
     { id: 'instructions', label: 'Instructions', group: 1, keywords: 'custom instructions prompt personal' },
     { id: 'display', label: 'Display', group: 1, keywords: 'thinking trace steps compact detailed progress usage budget tokens limit sandbox minutes' },
     { id: 'connections', label: 'Connections', group: 2, keywords: 'mcp server slack integration notion linear' },
-    { id: 'reminders', label: 'Reminders', group: 2, keywords: 'reminder schedule due' },
+    { id: 'reminders', label: 'Reminders', group: 2, keywords: 'reminder schedule due scheduled task cron recurring pause' },
     { id: 'system', label: 'System', group: 3, keywords: 'fallback cache provider test version commit' },
   ];
 
@@ -382,19 +382,47 @@
     ];
   }
 
+  function when(ts) {
+    return new Date(ts * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+
+  // A button that runs `request`, then reloads the settings and redraws.
+  function actionButton(label, cls, request, confirmText) {
+    const btn = h('button', { type: 'button', class: `btn ${cls}`, text: label });
+    btn.addEventListener('click', async () => {
+      if (confirmText && !window.confirm(confirmText)) return;
+      btn.disabled = true;
+      try { await request(); await reload(); render(); } catch (err) { btn.disabled = false; window.alert(err.message || "Couldn't do that"); }
+    });
+    return btn;
+  }
+
   function renderReminders() {
     const list = h('div', { class: 'set-list' });
-    if (!data.reminders.length) list.append(h('p', { class: 'set-empty', text: 'No pending reminders.' }));
+    if (!data.reminders.length) list.append(h('p', { class: 'set-empty', text: 'No pending reminders. Ask coolton to set one.' }));
     for (const r of data.reminders) {
-      const due = new Date(r.due_at * 1000).toLocaleString(undefined, {
-        month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
-      });
       list.append(h('div', { class: 'set-item' },
         h('div', { class: 'set-item-main' },
           h('div', { class: 'set-item-title', text: r.text }),
-          h('div', { class: 'set-item-sub', text: `#${r.id} · due ${due}` }))));
+          h('div', { class: 'set-item-sub', text: `due ${when(r.due_at)}` })),
+        actionButton('Cancel', 'btn-small', () => callWithDetail(`/reminders/${encodeURIComponent(r.id)}`, 'DELETE'))));
     }
-    return [section('Reminders', 'Ask coolton to set, change or cancel one.', list)];
+    const tasks = h('div', { class: 'set-list' });
+    const scheduled = data.scheduled_tasks || [];
+    if (!scheduled.length) tasks.append(h('p', { class: 'set-empty', text: 'No scheduled tasks. Ask coolton to do something on a schedule.' }));
+    for (const t of scheduled) {
+      const id = encodeURIComponent(t.id);
+      const state = t.paused ? 'paused' : (t.next_run_at ? `next ${when(t.next_run_at)}` : 'active');
+      tasks.append(h('div', { class: 'set-item' },
+        h('div', { class: 'set-item-main' },
+          h('div', { class: 'set-item-title', text: t.prompt }),
+          h('div', { class: 'set-item-sub', text: `${t.cron} (${t.timezone}) · ${state}` })),
+        h('div', { class: 'set-inline' },
+          actionButton(t.paused ? 'Resume' : 'Pause', 'btn-small', () => callWithDetail(`/scheduled-tasks/${id}/${t.paused ? 'resume' : 'pause'}`, 'POST')),
+          actionButton('Delete', 'btn-small btn-danger', () => callWithDetail(`/scheduled-tasks/${id}`, 'DELETE'), 'Delete this scheduled task? It stops running, and this can\'t be undone.'))));
+    }
+    return [section('Reminders', 'One-off messages coolton sends you.', list),
+      section('Scheduled tasks', 'Prompts coolton runs on a schedule, in the channel they were made in.', tasks)];
   }
 
   function renderSystem() {
