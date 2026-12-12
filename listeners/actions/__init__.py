@@ -22,6 +22,7 @@ from .human_control_actions import handle_human_control_done
 from .card_prompt_actions import handle_card_prompt
 from .skill_review_actions import handle_skill_review_approve, handle_skill_review_reject
 from .prefs_actions import handle_trace_style_select
+from .poll_actions import handle_poll_close, handle_poll_vote
 from .schedule_actions import (
     handle_reminder_cancel, handle_sched_task_delete, handle_sched_task_pause, handle_sched_task_resume,
     handle_trigger_cancel,
@@ -43,6 +44,8 @@ def register(app: App):
     app.action("sched_task_resume")(handle_sched_task_resume)
     app.action("sched_task_delete")(handle_sched_task_delete)
     app.action("trigger_cancel")(handle_trigger_cancel)
+    app.action(re.compile(r"^poll_vote_\d+$"))(handle_poll_vote)
+    app.action("poll_close")(handle_poll_close)
     app.action("fallback_cache_clear")(handle_fallback_cache_clear)
     app.action("test_providers")(handle_test_providers)
     app.action("test_provider_open")(handle_test_provider_open)

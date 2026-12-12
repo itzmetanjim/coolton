@@ -93,6 +93,8 @@ def _isolated_usage_budget(tmp_path, monkeypatch):
     monkeypatch.setattr(usage_budget, "BUDGET_FILE", str(tmp_path / "usage_budget.json"))
     monkeypatch.setattr(triggers, "TRIGGERS_FILE", str(tmp_path / "triggers.json"))
     monkeypatch.setattr(triggers, "_watched", None)
+    from agent import polls
+    monkeypatch.setattr(polls, "POLLS_FILE", str(tmp_path / "polls.json"))
     usage_budget._sandbox_payer.clear()
     usage_budget._running_since.clear()
 
