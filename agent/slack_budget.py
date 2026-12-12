@@ -21,7 +21,7 @@ SLACK_TOOLS = frozenset({
     "download_attachments_to_sandbox", "upload_file_from_sandbox", "post_message_tool",
     "chat_postMessage", "slack_api_call", "slack_api_call_as_bot_tool", "add_emoji_reaction",
     "remove_reaction_tool", "invite_coolton_user_to_channel", "leave_channel_tool", "upload_emoji_tool",
-    "get_emoji_image_tool",
+    "get_emoji_image_tool", "create_poll_tool", "close_poll_tool",
 })
 
 OVER_BUDGET_ERROR = (

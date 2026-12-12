@@ -1501,6 +1501,58 @@ def create_trigger_tool(ctx: RunContext[AgentDeps], message_link: str, kind: str
 
 
 @agent.tool
+def create_poll_tool(ctx: RunContext[AgentDeps], question: str, options: list[str], multiple_choice: bool = False,
+                     anonymous: bool = False) -> str:
+    """Post a poll in this thread: the question, one Vote button per option, and tallies
+    that update live as people vote. Clicking your own vote again takes it back. Its
+    maker can close it. Slack only.
+
+    Args:
+        question: The question (up to 300 characters).
+        options: 2 to 10 answers, each up to 75 characters.
+        multiple_choice: Let people pick several options instead of one.
+        anonymous: Hide who voted for what (only counts are shown).
+    """
+    from agent.surfaces.web import WebSurface
+    from agent.polls import create
+    from agent.usage_budget import person_of
+
+    if isinstance(_surface(ctx.deps), WebSurface):
+        return "Error: polls are for Slack; this web chat has only the person you're talking to."
+    return create(ctx.deps.client, ctx.deps.channel_id, ctx.deps.thread_ts, person_of(ctx.deps), question,
+                  options, multiple=multiple_choice, anonymous=anonymous)
+
+
+@agent.tool
+def poll_results_tool(ctx: RunContext[AgentDeps], poll_id: str) -> str:
+    """A poll's current results: votes per option, and who voted (unless it's anonymous).
+
+    Args:
+        poll_id: The id create_poll_tool returned.
+    """
+    from agent.polls import results_text
+
+    return results_text(poll_id)
+
+
+@agent.tool
+def close_poll_tool(ctx: RunContext[AgentDeps], poll_id: str) -> str:
+    """Close a poll the requester made, so nobody can vote any more, and freeze its tallies.
+
+    Args:
+        poll_id: The id create_poll_tool returned.
+    """
+    from agent.polls import close, refresh_message, results_text
+    from agent.usage_budget import person_of
+
+    poll, error = close(poll_id, person_of(ctx.deps))
+    if error:
+        return error
+    refresh_message(ctx.deps.client, poll)
+    return "Closed. " + results_text(poll_id)
+
+
+@agent.tool
 def list_triggers_tool(ctx: RunContext[AgentDeps]) -> str:
     """List the requester's triggers that haven't fired yet (from create_trigger_tool)."""
     from agent.triggers import user_triggers
@@ -2856,6 +2908,7 @@ DEFERRED_TOOLS = frozenset({
     "create_scheduled_task_tool", "list_scheduled_tasks_tool", "pause_scheduled_task_tool",
     "resume_scheduled_task_tool", "delete_scheduled_task_tool",
     "create_trigger_tool", "list_triggers_tool", "cancel_trigger_tool",
+    "create_poll_tool", "poll_results_tool", "close_poll_tool",
     "create_code_channel_tool", "code_channel_create_view_tool", "code_channel_list_views_tool",
     "code_channel_read_view_tool", "code_channel_remove_view_tool", "code_channel_read_canvas_tool",
     "code_channel_context_bar_tool", "code_channel_status_tool", "code_channel_pr_status_tool",
