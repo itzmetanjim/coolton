@@ -1027,3 +1027,24 @@ def test_a_deployments_private_hooks_listeners_come_before_the_catch_all(monkeyp
     app.action.side_effect = lambda matcher: order.append("action") or (lambda fn: fn)
     register_listeners(app)
     assert order[0] == "hooks"
+
+
+@pytest.mark.parametrize("for_coolton", [True, False])
+def test_message_in_a_followed_thread_runs_a_turn_only_if_it_is_for_coolton(ctx, monkeypatch, for_coolton):
+    """agent.relevance_gate: people talking among themselves in a thread coolton
+    follows don't start turns; a DM is never checked."""
+    from unittest.mock import patch
+
+    checked = []
+    monkeypatch.setattr("agent.relevance_gate.should_answer", lambda *a, **k: checked.append(a[1:3]) or for_coolton)
+    monkeypatch.setattr("listeners.events.message.is_thread_engaged", lambda *a: True)
+    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+         patch("listeners.events.shared.is_run_active", return_value=False), \
+         patch("agent.active_runs.is_run_active", return_value=False), \
+         patch("agent.tools.vision.download_attached_images", return_value=[]):
+        _msg(ctx, thread_ts="100.000", channel_type="channel")
+        assert run_turn.called is for_coolton
+        assert checked == [("C123", "100.000")]
+        run_turn.reset_mock()
+        _msg(ctx, channel="D1", channel_type="im")
+        assert run_turn.called and len(checked) == 1

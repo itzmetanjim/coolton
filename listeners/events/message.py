@@ -203,6 +203,18 @@ def handle_message(
 
     pass_to_private_hooks(event)
 
+    # In a channel thread coolton follows, a small model first checks the message is
+    # meant for it, not people talking among themselves (agent.relevance_gate). While a
+    # turn is running, every message still reaches it as steering.
+    if not is_dm and not at_channel_level:
+        from agent.active_runs import is_run_active
+        from agent.relevance_gate import should_answer
+
+        if not is_run_active(channel_id, thread_ts) and not should_answer(
+            client, channel_id, thread_ts, event["ts"], user_id, text, bot_id,
+        ):
+            return
+
     # The opt-in prompt only fires for messages the bot is actually meant to
     # answer (DMs and engaged threads), so coolton never barges into a channel
     # or thread it wasn't part of just to ask for consent.
