@@ -176,7 +176,7 @@ def results_text(poll_id: str) -> str:
         return f"Error: no poll `{poll_id}` (polls are kept {KEEP_DAYS} days)."
     voters = tallies(poll)
     lines = [f"Poll `{poll_id}`: {poll['question']} ({'closed' if poll.get('closed') else 'open'}, "
-             f"{len(poll['votes'])} people voted)"]
+             f"{len(poll['votes'])} {'person' if len(poll['votes']) == 1 else 'people'} voted)"]
     for option, who in sorted(zip(poll["options"], voters), key=lambda x: -len(x[1])):
         names = "" if poll.get("anonymous") or not who else ": " + ", ".join(f"<@{u}>" for u in who)
         lines.append(f"- {option}: {len(who)}{names}")
