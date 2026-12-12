@@ -1,0 +1,110 @@
+"""agent.usage_budget: per-person daily token and sandbox budgets."""
+
+from types import SimpleNamespace
+
+import pytest
+from pydantic_ai.usage import RunUsage
+
+from agent import admin_alerts, usage_budget as ub
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    monkeypatch.setattr(ub, "BUDGET_FILE", str(tmp_path / "usage_budget.json"))
+    monkeypatch.setattr(admin_alerts, "ADMIN_USER_IDS", ("UADMIN",))
+    monkeypatch.setenv("COOLTON_DAILY_TOKEN_BUDGET", "1000")
+    monkeypatch.setenv("COOLTON_DAILY_SANDBOX_MINUTES", "10")
+    monkeypatch.setattr("agent.byok_store.get_text_endpoint_id", lambda uid: None)
+    ub._sandbox_payer.clear()
+    ub._running_since.clear()
+
+
+def deps(user="U1", on_behalf_of=""):
+    return SimpleNamespace(user_id=user, on_behalf_of=on_behalf_of, channel_id="C1", thread_ts="1.1")
+
+
+def test_cache_reads_count_a_tenth():
+    usage = RunUsage(input_tokens=1000, cache_read_tokens=800, output_tokens=50)
+    assert ub.weighted_tokens(usage) == 200 + 80 + 50
+
+
+def test_a_turn_over_the_token_budget_is_refused_until_tomorrow():
+    ub.record_tokens(deps(), RunUsage(input_tokens=600, output_tokens=0), "hcai")
+    ub.check_turn(deps())  # 600 of 1000: fine
+    ub.record_tokens(deps(), RunUsage(input_tokens=500), "hcai")
+    with pytest.raises(ub.OverBudget, match="1,000 tokens"):
+        ub.check_turn(deps())
+    ub.check_turn(deps("U2"))  # someone else is unaffected
+
+
+def test_own_models_admins_and_automated_runs_are_not_limited(monkeypatch):
+    ub.record_tokens(deps(), RunUsage(input_tokens=5000), "byok")
+    ub.check_turn(deps())  # BYOK tokens weren't counted
+
+    ub.record_tokens(deps("UADMIN"), RunUsage(input_tokens=5000), "hcai")
+    ub.check_turn(deps("UADMIN"))
+    ub.check_turn(deps("AUTOMATED"))
+
+    ub.record_tokens(deps(), RunUsage(input_tokens=5000), "hcai")
+    monkeypatch.setattr("agent.byok_store.get_text_endpoint_id", lambda uid: "ep1")
+    ub.check_turn(deps())  # over, but their own model answers first
+
+
+def test_a_scheduled_task_uses_the_budget_of_the_person_it_runs_for():
+    ub.record_tokens(deps("AUTOMATED", on_behalf_of="U7"), RunUsage(input_tokens=2000), "hcai")
+    with pytest.raises(ub.OverBudget):
+        ub.check_turn(deps("U7"))
+
+
+def test_yesterdays_usage_is_forgotten(monkeypatch):
+    ub.record_tokens(deps(), RunUsage(input_tokens=5000), "hcai")
+    monkeypatch.setattr(ub, "_today", lambda: "2099-01-01")
+    ub.check_turn(deps())
+    assert ub.summary("U1")["tokens"] == 0
+
+
+def test_sandbox_time_is_charged_to_the_payer_and_then_refused(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(ub.time, "monotonic", lambda: clock[0])
+    ub.set_sandbox_payer("C1", "1.1", "U1")
+    ub.sandbox_started("C1", "1.1")
+    clock[0] += 9 * 60
+    ub.sandbox_started("C1", "1.1")  # already running: keeps the first start
+    ub.sandbox_stopped("C1", "1.1")
+    assert ub.summary("U1")["sandbox_minutes"] == 9.0
+    assert ub.sandbox_refusal("U1") == ""
+    ub.sandbox_started("C1", "1.1")
+    clock[0] += 2 * 60
+    ub.sandbox_stopped("C1", "1.1")
+    assert "10 minutes" in ub.sandbox_refusal("U1")
+
+
+def test_starting_a_sandbox_is_refused_when_the_payer_is_out_but_a_running_one_continues(monkeypatch):
+    from agent import sandbox_helpers
+
+    made = []
+    monkeypatch.setattr(sandbox_helpers, "_get_or_create_sandbox", lambda c, t: made.append(1) or ("sb", {}))
+    ub.record_sandbox("U1", 11 * 60)
+    ub.set_sandbox_payer("C1", "1.1", "U1")
+    with pytest.raises(RuntimeError, match="sandbox time"):
+        sandbox_helpers.get_or_create_sandbox("C1", "1.1")
+    assert made == []
+
+    sandbox_helpers._running.add(("C1", "1.1"))
+    try:
+        assert sandbox_helpers.get_or_create_sandbox("C1", "1.1") == ("sb", {})
+    finally:
+        sandbox_helpers._running.discard(("C1", "1.1"))
+
+
+def test_the_summary_text_shows_use_against_the_budget():
+    ub.record_tokens(deps(), RunUsage(input_tokens=250), "hcai")
+    text = ub.summary_text("U1")
+    assert "250 of 1,000" in text and "0 of 10" in text
+    assert "no daily limit" in ub.summary_text("UADMIN")
+
+
+def test_the_turn_error_text_passes_the_budget_message_through():
+    from agent import turn_errors
+
+    assert turn_errors.user_text(ub.OverBudget("you've used today's budget")) == ":hourglass: you've used today's budget"

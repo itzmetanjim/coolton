@@ -1,4 +1,4 @@
-"""`!help`, `!connections` and `!rfc`: chat commands answered ephemerally, like `!stop`,
+"""`!help`, `!connections`, `!rfc` and `!usage`: chat commands answered ephemerally, like `!stop`,
 without starting a turn."""
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-COMMANDS = ("!help", "!connections", "!rfc")
+COMMANDS = ("!help", "!connections", "!rfc", "!usage")
 
 
 def parse_command(text: str, bot_id: str = "") -> str | None:
@@ -28,6 +28,7 @@ def help_text() -> str:
         "• `!help`: this list",
         "• `!stop`: stop everything i'm running in this thread",
         "• `!connections`: your MCP servers and model endpoints, with their status",
+        "• `!usage`: how much of today's model and sandbox budget you've used",
         "• `!rfc`: the RFC 2i agent rule tags i found in this channel's topic and description, "
         "and what they stop me doing",
         "",
@@ -97,6 +98,10 @@ def respond(client, command: str, channel_id: str, user_id: str, thread_ts: str 
         from agent.rfc_tags import report
 
         text = report(channel_id)
+    elif command == "!usage":
+        from agent.usage_budget import summary_text
+
+        text = summary_text(user_id)
     else:
         text = help_text() if command == "!help" else connections_text(user_id)
     try:

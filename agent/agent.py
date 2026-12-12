@@ -2557,6 +2557,10 @@ def run_agent(text, deps, message_history=None, images=None, resume_from=None):
     # turn already gets a brand-new AgentDeps() so this is already None, but reset
     # explicitly in case some other caller reuses a deps object across calls.
     deps.last_attempt_messages = None
+    # A person over today's budget gets told so instead of a turn (agent.usage_budget).
+    from agent import usage_budget
+    usage_budget.check_turn(deps)
+    usage_budget.set_sandbox_payer(deps.channel_id, deps.thread_ts, usage_budget.person_of(deps))
     message_history = _without_written_out_calls(message_history)
     resume_from = _without_written_out_calls(resume_from)
 
@@ -3249,7 +3253,18 @@ def _run_provider_chain(agent_dynamic, run_kwargs, deps, run_label: str | None =
                 # Its own step limit, not pydantic-ai's default of 50 (agent.turn_limits).
                 from agent.turn_limits import usage_limits
                 run_kwargs["usage_limits"] = usage_limits(is_subagent=run_label is not None)
-                result = agent_dynamic.run_sync(**run_kwargs)
+                # Counted against the person's daily budget whether or not the attempt
+                # succeeds: a failed one costs the same (agent.usage_budget).
+                from pydantic_ai.usage import RunUsage
+                from agent import usage_budget
+                attempt_usage = run_kwargs["usage"] = RunUsage()
+                try:
+                    result = agent_dynamic.run_sync(**run_kwargs)
+                finally:
+                    try:
+                        usage_budget.record_tokens(deps, attempt_usage, provider_name)
+                    except Exception:
+                        logger.exception("Couldn't record token usage")
                 if timer:
                     timer.record("attempt", attempt_label, attempt_started, time.perf_counter())
                 if provider_name != "byok":

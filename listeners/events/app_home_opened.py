@@ -59,7 +59,18 @@ def handle_app_home_opened(client: WebClient, context: BoltContext, event: dict,
             mcp_servers=mcp_servers,
             is_admin=is_admin(user_id),
             trace_style=trace_style(user_id),
+            usage_text=_usage_text(user_id),
         )
         client.views_publish(user_id=user_id, view=view)
     except Exception as e:
         logger.exception(f"Failed to publish App Home: {e}")
+
+
+def _usage_text(user_id: str) -> str:
+    try:
+        from agent.usage_budget import summary_text
+
+        return summary_text(user_id).replace("*your coolton usage today*", "*Usage today*")
+    except Exception:
+        logger.exception("Couldn't read %s's usage for App Home", user_id)
+        return ""

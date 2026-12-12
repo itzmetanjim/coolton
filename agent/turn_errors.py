@@ -31,6 +31,10 @@ def is_step_limit(error: BaseException) -> bool:
 def user_text(error: BaseException) -> str:
     """One plain line for the person whose turn failed."""
     message = str(error)
+    from agent.usage_budget import OverBudget
+
+    if isinstance(error, OverBudget):
+        return f":hourglass: {message}"
     if is_step_limit(error):
         return (":warning: this took more steps than coolton takes in one turn, so it stopped here. "
                 "say \"continue\" and it picks up where it got to.")
@@ -54,8 +58,10 @@ def report(error: BaseException, channel_id: str = "", thread_ts: str = "") -> N
 
     detail = redact(str(error), context="turn error")
     kind = "all_failed" if ALL_FAILED in str(error) else type(error).__name__
-    if is_step_limit(error):
-        return  # not a fault: the person is told and can continue
+    from agent.usage_budget import OverBudget
+
+    if is_step_limit(error) or isinstance(error, OverBudget):
+        return  # not a fault: the person is told what to do
     try:
         from agent.admin_alerts import notify_admin
 
