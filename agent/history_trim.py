@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from dataclasses import replace
 
+from pydantic_ai import RunContext
 from pydantic_ai.messages import ModelRequest, ToolReturnPart
 
 logger = logging.getLogger(__name__)
@@ -36,7 +37,8 @@ def _content_text(content) -> str | None:
     return content if isinstance(content, str) else None
 
 
-def trim_to_window(ctx, messages: list) -> list:
+def trim_to_window(ctx: RunContext, messages: list) -> list:
+    # Annotated: pydantic-ai passes the run context only to a processor that declares it.
     deps = ctx.deps
     window = getattr(deps, "model_context_window", 0) or 0
     if not window or len(messages) <= KEEP_RECENT_MESSAGES:
