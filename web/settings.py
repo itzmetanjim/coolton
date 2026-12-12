@@ -58,6 +58,7 @@ def get_settings(request: Request):
     from agent.scheduler import _load_reminders
     from agent.version import COMMIT_SHORT_HASH, COMMIT_URL
     from agent.user_prefs import trace_style
+    from agent.usage_budget import summary as usage_summary
     from listeners.actions.instructions_actions import get_user_instructions
 
     reminders = [
@@ -85,6 +86,7 @@ def get_settings(request: Request):
         "mcp_servers": [{k: s.get(k) for k in ("id", "name", "url", "transport")} for s in get_user_servers(user_id)],
         "is_admin": admin,
         "trace_style": trace_style(user_id),
+        "usage": usage_summary(user_id),
         "providers": providers,
         "commit": {"hash": COMMIT_SHORT_HASH, "url": COMMIT_URL},
     }

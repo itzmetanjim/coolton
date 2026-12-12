@@ -13,6 +13,7 @@ def build_app_home_view(
     mcp_servers: list[dict] | None = None,
     is_admin: bool = False,
     trace_style: str = "detailed",
+    usage_text: str = "",
 ) -> dict:
     blocks = [
         {"type": "section", "text": {"type": "mrkdwn", "text": "*Policy consent*\n" + ("You are opted in to the Coolton policy." if has_policy_consent else "You have not opted in to the Coolton policy yet.")}},
@@ -97,6 +98,9 @@ def build_app_home_view(
             {"type": "button", "text": {"type": "plain_text", "text": "Edit Instructions", "emoji": True}, "action_id": "instructions_open"},
         ],
     })
+
+    if usage_text:  # today's use against the daily budgets (agent.usage_budget)
+        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": usage_text}})
 
     # How a turn's progress is shown (agent.user_prefs)
     trace_options = [

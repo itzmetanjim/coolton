@@ -2525,3 +2525,32 @@ def test_the_step_limit_ends_the_run_instead_of_trying_the_next_model(isolated_c
     with pytest.raises(UsageLimitExceeded):
         agent_mod._run_provider_chain(FakeAgent(), {"user_prompt": "hi", "deps": deps}, deps)
     assert len(calls) == 1 and calls[0] > 50
+
+
+def test_every_model_attempt_is_counted_against_the_persons_budget(isolated_config, monkeypatch, clean_env):
+    """A failed attempt costs as much as a successful one, so both are counted
+    (agent.usage_budget); the next attempt starts its own count."""
+    from agent import fallback_cache, usage_budget
+    from agent.deps import AgentDeps
+
+    isolated_config({
+        "providers": [{"id": "p1", "api_url": "https://p1.example/v1", "api_key_env_var_name": "P1_KEY"}],
+        "models": [{"provider": "p1", "model": f"m{i}", "context_window": 100_000} for i in range(2)],
+    })
+    monkeypatch.setenv("P1_KEY", "k")
+    monkeypatch.setattr(fallback_cache, "get_dead_families", lambda: {})
+    recorded = []
+    monkeypatch.setattr(usage_budget, "record_tokens", lambda deps, usage, provider: recorded.append(usage.input_tokens))
+    attempts = []
+
+    class FakeAgent:
+        def run_sync(self, **kwargs):
+            kwargs["usage"].input_tokens += 100 * (len(attempts) + 1)
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise RuntimeError("boom")
+            return Mock()
+
+    deps = AgentDeps(client=Mock(), user_id="U1", channel_id="C1", thread_ts="1.1", message_ts="1.1")
+    agent_mod._run_provider_chain(FakeAgent(), {"user_prompt": "hi", "deps": deps}, deps)
+    assert recorded == [100, 200]

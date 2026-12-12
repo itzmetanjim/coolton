@@ -238,6 +238,9 @@ def _pause_quietly(sandbox, channel_id: str, thread_ts: str) -> None:
     else:
         with _running_lock:
             _running.discard((channel_id, thread_ts))
+        from agent import usage_budget
+
+        usage_budget.sandbox_stopped(channel_id, thread_ts)
 
 
 def pause_if_running(channel_id: str, thread_ts: str) -> bool:
@@ -304,10 +307,21 @@ def get_or_create_sandbox(channel_id: str, thread_ts: str):
     provisioned sandbox is created instead. One call at a time per thread, so two
     parallel calls never create two sandboxes.
     """
+    from agent import usage_budget
+
+    with _running_lock:
+        already_running = (channel_id, thread_ts) in _running
+    if not already_running:
+        # A person whose sandbox time for today is used up can't start it again
+        # (agent.usage_budget); one already running keeps going.
+        refusal = usage_budget.sandbox_refusal(usage_budget.sandbox_payer(channel_id, thread_ts))
+        if refusal:
+            raise RuntimeError(refusal)
     with _thread_lock(channel_id, thread_ts):
         sandbox, proxy_info = _get_or_create_sandbox(channel_id, thread_ts)
     with _running_lock:
         _running.add((channel_id, thread_ts))
+    usage_budget.sandbox_started(channel_id, thread_ts)
     return sandbox, proxy_info
 
 

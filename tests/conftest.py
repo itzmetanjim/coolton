@@ -76,6 +76,15 @@ def _no_real_hackclub_directory(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_usage_budget(tmp_path, monkeypatch):
+    """Turns count tokens and sandbox time per person (agent.usage_budget)."""
+    from agent import usage_budget
+    monkeypatch.setattr(usage_budget, "BUDGET_FILE", str(tmp_path / "usage_budget.json"))
+    usage_budget._sandbox_payer.clear()
+    usage_budget._running_since.clear()
+
+
+@pytest.fixture(autouse=True)
 def _isolated_created_slack_files(tmp_path, monkeypatch):
     from agent import created_slack_files
     monkeypatch.setattr(created_slack_files, "CREATED_SLACK_FILES_FILE", str(tmp_path / "created_slack_files.json"))

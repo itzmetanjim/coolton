@@ -31,7 +31,7 @@
     { id: 'account', label: 'Account', group: 0, keywords: 'profile policy consent opt in out channel' },
     { id: 'models', label: 'Models', group: 1, keywords: 'byok endpoint api key openai default text image model' },
     { id: 'instructions', label: 'Instructions', group: 1, keywords: 'custom instructions prompt personal' },
-    { id: 'display', label: 'Display', group: 1, keywords: 'thinking trace steps compact detailed progress' },
+    { id: 'display', label: 'Display', group: 1, keywords: 'thinking trace steps compact detailed progress usage budget tokens limit sandbox minutes' },
     { id: 'connections', label: 'Connections', group: 2, keywords: 'mcp server slack integration notion linear' },
     { id: 'reminders', label: 'Reminders', group: 2, keywords: 'reminder schedule due' },
     { id: 'system', label: 'System', group: 3, keywords: 'fallback cache provider test version commit' },
@@ -304,7 +304,13 @@
         message(status, 'Saved', 'ok');
       } catch (err) { message(status, "Couldn't save", 'err'); }
     });
-    return [section('Thinking trace', null,
+    const u = data.usage;
+    const usage = u ? section('Usage today', null,
+      line('Model tokens', u.limited ? `Resets at midnight UTC, in ${u.resets_in}. Turns on your own model don't count.` : 'You have no daily limit.',
+        h('span', { text: u.token_budget ? `${u.tokens.toLocaleString()} of ${u.token_budget.toLocaleString()}` : u.tokens.toLocaleString() })),
+      line('Sandbox minutes', 'Time a sandbox ran for your turns.',
+        h('span', { text: u.sandbox_budget_minutes ? `${u.sandbox_minutes} of ${u.sandbox_budget_minutes}` : String(u.sandbox_minutes) }))) : null;
+    return [usage, section('Thinking trace', null,
       line('How turns show their work',
         'Detailed lists every step with what went in and came out. Compact groups them into a few named steps, one line per action. Applies here (past turns too) and in Slack from your next turn.',
         h('div', { class: 'set-inline' }, sel, status)))];
@@ -474,7 +480,7 @@
   function render() {
     renderTabs();
     const title = SECTIONS.find((s) => s.id === current).label;
-    panel.replaceChildren(h('h2', { class: 'settings-panel-title', text: title }), ...RENDERERS[current]());
+    panel.replaceChildren(h('h2', { class: 'settings-panel-title', text: title }), ...RENDERERS[current]().filter(Boolean));
   }
 
   searchInput.addEventListener('input', renderTabs);

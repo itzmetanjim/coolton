@@ -125,3 +125,5 @@ skill_proposals/
 inflight_runs.json
 .gh_proxy_admin_token
 .gh_proxy_tokens.json
+usage_budget.json
+user_prefs.json

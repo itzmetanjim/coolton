@@ -1,0 +1,206 @@
+"""Per-person daily budgets: model tokens and sandbox time.
+
+coolton is free to use, paid for by one person, so nobody gets to burn through it all.
+Each person (the requester, or whoever a scheduled task runs for) gets, per UTC day:
+
+- a token budget (COOLTON_DAILY_TOKEN_BUDGET, default 3,000,000). Tokens are counted as
+  roughly what they cost: input read from the prompt cache counts a tenth, everything
+  else in full. Turns on a person's own model (BYOK) don't count.
+- a sandbox budget in minutes (COOLTON_DAILY_SANDBOX_MINUTES, default 180): the time a
+  sandbox runs between being resumed and paused, charged to the turn's requester.
+
+0 turns a budget off. Admins (COOLTON_ADMIN_USER_IDS) and runs with no person behind
+them have none. A turn that starts over its token budget is refused (OverBudget, its
+message is shown as is); a sandbox can't be started once the sandbox budget is used.
+A turn already running finishes, so one turn can go a little over.
+
+Recorded from agent.agent._run_provider_chain (every model attempt, failed ones too,
+since they cost the same) and agent.sandbox_helpers (each pause). Shown by `!usage`,
+in App Home and in web settings (summary()).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+
+from agent.json_file import load_json, save_json
+
+BUDGET_FILE = "usage_budget.json"
+DEFAULT_TOKEN_BUDGET = 3_000_000
+DEFAULT_SANDBOX_MINUTES = 180
+CACHE_READ_WEIGHT = 0.1
+
+_lock = threading.Lock()
+_USER_RE = re.compile(r"^[UW][A-Z0-9]+$")
+
+
+class OverBudget(Exception):
+    """A turn refused because its person's daily budget is used up; str() is for them."""
+
+
+def _limit(env: str, default: int) -> int:
+    try:
+        return max(0, int(os.environ.get(env, default)))
+    except ValueError:
+        return default
+
+
+def token_budget() -> int:
+    return _limit("COOLTON_DAILY_TOKEN_BUDGET", DEFAULT_TOKEN_BUDGET)
+
+
+def sandbox_budget_seconds() -> int:
+    return _limit("COOLTON_DAILY_SANDBOX_MINUTES", DEFAULT_SANDBOX_MINUTES) * 60
+
+
+def person_of(deps) -> str:
+    """Whose budget a run uses: the person a scheduled task runs for, else the requester."""
+    return getattr(deps, "on_behalf_of", "") or getattr(deps, "user_id", "") or ""
+
+
+def is_limited(user_id: str) -> bool:
+    from agent.admin_alerts import is_admin
+
+    return bool(user_id and _USER_RE.match(user_id)) and not is_admin(user_id)
+
+
+def _today() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _entry(data: dict, user_id: str) -> dict:
+    entry = data.get(user_id)
+    if not isinstance(entry, dict) or entry.get("day") != _today():
+        entry = {"day": _today(), "tokens": 0, "sandbox_seconds": 0.0}
+    return entry
+
+
+def weighted_tokens(usage) -> int:
+    """A RunUsage's tokens, weighted by roughly what they cost."""
+    cache_read = getattr(usage, "cache_read_tokens", 0) or 0
+    fresh_input = max(0, (getattr(usage, "input_tokens", 0) or 0) - cache_read)
+    return int(fresh_input + cache_read * CACHE_READ_WEIGHT + (getattr(usage, "output_tokens", 0) or 0))
+
+
+def _add(user_id: str, tokens: int = 0, sandbox_seconds: float = 0.0) -> None:
+    if not user_id or (tokens <= 0 and sandbox_seconds <= 0):
+        return
+    with _lock:
+        data = load_json(BUDGET_FILE)
+        entry = _entry(data, user_id)
+        entry["tokens"] += tokens
+        entry["sandbox_seconds"] = round(entry["sandbox_seconds"] + sandbox_seconds, 1)
+        data[user_id] = entry
+        today = _today()
+        data = {uid: e for uid, e in data.items() if isinstance(e, dict) and e.get("day") == today}
+        save_json(BUDGET_FILE, data)
+
+
+def record_tokens(deps, usage, provider_name: str) -> None:
+    if provider_name == "byok" or usage is None:
+        return
+    _add(person_of(deps), tokens=weighted_tokens(usage))
+
+
+def record_sandbox(user_id: str, seconds: float) -> None:
+    _add(user_id, sandbox_seconds=seconds)
+
+
+def used(user_id: str) -> dict:
+    with _lock:
+        return dict(_entry(load_json(BUDGET_FILE), user_id))
+
+
+def _resets_in() -> str:
+    now = datetime.now(timezone.utc)
+    midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    minutes = int((midnight - now).total_seconds() // 60)
+    return f"{minutes // 60}h {minutes % 60}m"
+
+
+def check_turn(deps) -> None:
+    """Raise OverBudget if this run's person has used today's token budget."""
+    user_id = person_of(deps)
+    budget = token_budget()
+    if not budget or not is_limited(user_id):
+        return
+    if used(user_id)["tokens"] >= budget:
+        from agent.byok_store import get_text_endpoint_id
+
+        if get_text_endpoint_id(user_id):
+            return  # their own model answers first, and isn't counted
+        raise OverBudget(
+            f"you've used today's coolton budget ({budget:,} tokens). it resets at midnight UTC, "
+            f"in {_resets_in()}. you can keep going now with your own model: add one under "
+            "\"Your models\" in coolton's Home tab or web settings."
+        )
+
+
+def sandbox_refusal(user_id: str) -> str:
+    """Why `user_id` can't start a sandbox now, or "" if they can."""
+    budget = sandbox_budget_seconds()
+    if not budget or not is_limited(user_id):
+        return ""
+    if used(user_id)["sandbox_seconds"] >= budget:
+        return (f"today's sandbox time for this person ({budget // 60} minutes) is used up; it resets "
+                f"at midnight UTC, in {_resets_in()}. Tell them, and do the task without the sandbox if you can.")
+    return ""
+
+
+def summary(user_id: str) -> dict:
+    """Today's use against the budgets, for !usage, App Home and web settings."""
+    entry = used(user_id)
+    limited = is_limited(user_id)
+    return {
+        "limited": limited,
+        "tokens": entry["tokens"],
+        "token_budget": token_budget() if limited else 0,
+        "sandbox_minutes": round(entry["sandbox_seconds"] / 60, 1),
+        "sandbox_budget_minutes": sandbox_budget_seconds() // 60 if limited else 0,
+        "resets_in": _resets_in(),
+    }
+
+
+def summary_text(user_id: str) -> str:
+    s = summary(user_id)
+    tokens = f"{s['tokens']:,}" + (f" of {s['token_budget']:,}" if s["token_budget"] else "")
+    sandbox = f"{s['sandbox_minutes']:g}" + (f" of {s['sandbox_budget_minutes']}" if s["sandbox_budget_minutes"] else "")
+    lines = ["*your coolton usage today*", f"• model tokens: {tokens}", f"• sandbox minutes: {sandbox}"]
+    if s["limited"]:
+        lines.append(f"resets at midnight UTC, in {s['resets_in']}. turns on your own model (BYOK) don't count.")
+    else:
+        lines.append("you have no daily limit.")
+    return "\n".join(lines)
+
+
+# Sandbox time: which person each running thread sandbox is charged to, and since when.
+_sandbox_payer: dict[tuple[str, str], str] = {}
+_running_since: dict[tuple[str, str], float] = {}
+
+
+def set_sandbox_payer(channel_id: str, thread_ts: str, user_id: str) -> None:
+    with _lock:
+        _sandbox_payer[(channel_id, thread_ts)] = user_id
+
+
+def sandbox_payer(channel_id: str, thread_ts: str) -> str:
+    with _lock:
+        return _sandbox_payer.get((channel_id, thread_ts), "")
+
+
+def sandbox_started(channel_id: str, thread_ts: str) -> None:
+    with _lock:
+        _running_since.setdefault((channel_id, thread_ts), time.monotonic())
+
+
+def sandbox_stopped(channel_id: str, thread_ts: str) -> None:
+    key = (channel_id, thread_ts)
+    with _lock:
+        started = _running_since.pop(key, None)
+        payer = _sandbox_payer.get(key, "")
+    if started is not None and payer:
+        record_sandbox(payer, time.monotonic() - started)
