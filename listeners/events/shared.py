@@ -77,10 +77,26 @@ def register_private_hooks(app) -> None:
         logger.exception("private_hooks.register failed")
 
 
+def _is_app_post(event: dict, user_id: str) -> bool:
+    """Posted by a bot, or by an app with a user token (an app_id but no bot_id). An admin
+    other than cooltonUser posting through an app (an MCP client testing coolton) counts
+    as themselves; cooltonUser's own posts never do."""
+    import os
+
+    from agent.admin_alerts import is_admin
+
+    if event.get("bot_id"):
+        return True
+    if not event.get("app_id"):
+        return False
+    user = event.get("user") or user_id
+    return not is_admin(user) or user == os.environ.get("COOLTON_USER_ID", "")
+
+
 def is_ignored(context, event: dict) -> bool:
     """Messages nothing in them can make coolton answer: in the ignored channel; from a bot
     or from an app posting with a user token (an app_id but no bot_id; cooltonUser's own
-    posts too); Slack's "Context from" opener in a code channel coolton made, which quotes
+    posts too), unless an admin other than cooltonUser posted it; Slack's "Context from" opener in a code channel coolton made, which quotes
     the request the handoff turn already covers (agent.code_channel_store); Slack's post
     about a mention in a canvas (a document_mention, which coolton used to answer as if
     someone had asked her something); or from a banned user.
@@ -91,7 +107,7 @@ def is_ignored(context, event: dict) -> bool:
 
     return (
         context.channel_id == IGNORED_CHANNEL_ID
-        or bool(event.get("bot_id") or event.get("app_id"))
+        or _is_app_post(event, context.user_id)
         or is_expected_origin_context(event.get("text", ""))
         or event.get("subtype") == "document_mention" or "document_mention" in event
         or is_banned(context.user_id)

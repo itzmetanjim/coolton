@@ -81,6 +81,24 @@ def test_message_skips_bot_and_app_messages(ctx, sender):
         run_turn.assert_not_called()
 
 
+@pytest.mark.parametrize("admins, coolton_user, answered", [
+    (("U1",), "UCOOLTONUSER", True),  # an admin testing coolton through an MCP client
+    ((), "UCOOLTONUSER", False),  # anyone else posting through an app
+    (("U1",), "U1", False),  # cooltonUser's own posts, even if it's listed as an admin
+])
+def test_an_admins_app_posted_message_is_answered(ctx, monkeypatch, admins, coolton_user, answered):
+    from unittest.mock import patch
+
+    monkeypatch.setattr("agent.admin_alerts.ADMIN_USER_IDS", admins)
+    monkeypatch.setenv("COOLTON_USER_ID", coolton_user)
+    with patch("listeners.events.message.run_agent_turn") as run_turn:
+        _msg(ctx, channel_type="im", app_id="A123", user="U1")
+    assert run_turn.called is answered
+    with patch("listeners.events.message.run_agent_turn") as run_turn:
+        _msg(ctx, channel_type="im", app_id="A123", bot_id="B1", user="U1")  # a bot post never counts
+    run_turn.assert_not_called()
+
+
 def test_message_skips_hardcoded_channel(ctx, monkeypatch):
     ctx.context.channel_id = "C06QV2T1P4G"
     from unittest.mock import patch
