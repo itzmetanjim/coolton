@@ -15,6 +15,7 @@ restart or a missed event doesn't lose count.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import threading
 import time
@@ -32,8 +33,10 @@ KINDS = ("replies", "reactions")
 
 _lock = threading.Lock()
 # (channel_id, message_ts) of every watched message, so the check on each channel message
-# doesn't read the file; None until first needed, rebuilt on every save.
+# doesn't read the file, and the file's mtime it was built from: rebuilt when the file
+# changes (a save here, or another process such as an admin script writing it).
 _watched: set[tuple[str, str]] | None = None
+_watched_mtime: float | None = None
 _LINK_RE = re.compile(r"/archives/([CGD][A-Z0-9]+)/p(\d{10})(\d{6})")
 
 
@@ -56,17 +59,27 @@ def _load() -> list[dict]:
     return [t for t in triggers or [] if isinstance(t, dict) and t.get("expires_at", 0) > now]
 
 
+def _mtime() -> float | None:
+    try:
+        return os.stat(TRIGGERS_FILE).st_mtime
+    except OSError:
+        return None
+
+
 def _save(triggers: list[dict]) -> None:
-    global _watched
+    global _watched, _watched_mtime
     save_json(TRIGGERS_FILE, {"triggers": triggers})
     _watched = {(t["channel_id"], t["message_ts"]) for t in triggers}
+    _watched_mtime = _mtime()
 
 
 def _is_watched(channel_id: str, message_ts: str) -> bool:
-    global _watched
+    global _watched, _watched_mtime
     with _lock:
-        if _watched is None:
+        mtime = _mtime()
+        if _watched is None or mtime != _watched_mtime:
             _watched = {(t["channel_id"], t["message_ts"]) for t in _load()}
+            _watched_mtime = mtime
         return (channel_id, message_ts) in _watched
 
 

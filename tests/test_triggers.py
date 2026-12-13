@@ -14,6 +14,7 @@ LINK = "https://hackclub.enterprise.slack.com/archives/C0WATCH/p1700000000123456
 def store(tmp_path, monkeypatch):
     monkeypatch.setattr(triggers, "TRIGGERS_FILE", str(tmp_path / "triggers.json"))
     monkeypatch.setattr(triggers, "_watched", None)
+    monkeypatch.setattr(triggers, "_watched_mtime", None)
     monkeypatch.setattr("agent.slack_access.channel_read_error", lambda *a, **k: None)
     monkeypatch.setattr("agent.ban_store.is_banned", lambda uid: False)
     fired = []
@@ -101,3 +102,22 @@ def test_firing_runs_the_prompt_in_the_thread_it_was_set_up_in(monkeypatch):
     channel, thread, user, owner, prompt = dispatched[0]
     assert (channel, thread, user, owner) == ("C0HOME", "9.9", "AUTOMATED", "U1")
     assert "open the PR" in prompt and "3 :+1: reactions" in prompt
+
+
+def test_a_trigger_written_by_another_process_is_seen(store, monkeypatch):
+    client = Mock()
+    triggers.on_reaction(client, {"reaction": "+1", "item": {"type": "message", "channel": "C0WATCH", "ts": "1700000000.123456"}})
+    client.reactions_get.assert_not_called()  # nothing watched yet; the index is built
+    from agent.json_file import save_json
+    import os
+    import time
+    save_json(triggers.TRIGGERS_FILE, {"triggers": [{
+        "id": "ext", "user_id": "U1", "channel_id": "C0WATCH", "message_ts": "1700000000.123456", "kind": "reactions",
+        "emoji": "", "count": 1, "prompt": "p", "origin_channel": "C0HOME", "origin_thread": "9.9", "link": LINK,
+        "created_at": time.time(), "expires_at": time.time() + 60}]})
+    later = time.time() + 5
+    os.utime(triggers.TRIGGERS_FILE, (later, later))  # a different mtime even on coarse filesystems
+    client.reactions_get.return_value = {"message": {"reactions": [{"name": "eyes", "count": 1}]}}
+    triggers.on_reaction(client, {"reaction": "eyes", "item": {"type": "message", "channel": "C0WATCH", "ts": "1700000000.123456"}})
+    assert [t["id"] for t in store] == ["ext"]
+
