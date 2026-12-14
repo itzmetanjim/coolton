@@ -1066,3 +1066,18 @@ def test_message_in_a_followed_thread_runs_a_turn_only_if_it_is_for_coolton(ctx,
         run_turn.reset_mock()
         _msg(ctx, channel="D1", channel_type="im")
         assert run_turn.called and len(checked) == 1
+
+
+@pytest.mark.parametrize("admins, held", [(("U1",), False), ((), True)])
+def test_dont_flag_marker_skips_private_hooks_only_for_admins(monkeypatch, admins, held):
+    from unittest.mock import Mock
+
+    from listeners.events import shared
+
+    hooks = Mock()
+    hooks.hold_turn.return_value = True
+    monkeypatch.setattr(shared, "_load_private_hooks", lambda: hooks)
+    monkeypatch.setattr("agent.admin_alerts.ADMIN_USER_IDS", admins)
+    event = {"user": "U1", "text": "hi coolton [!dontflagthis]"}
+    assert shared.held_by_private_hooks(Mock(), event, "C1", "1.1") is held
+    assert shared.strip_dont_flag(event["text"]) == "hi coolton"

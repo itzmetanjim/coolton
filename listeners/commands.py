@@ -37,6 +37,7 @@ def help_text() -> str:
         "• `[!DEBUG]`: after the reply, get a breakdown of where the time went",
         "• `[!FAST]`: answer quickly instead of researching carefully",
         "• `[!FLAGTHIS]`: try coolton's \"are you a person\" check on yourself",
+        "• `[!DONTFLAGTHIS]` (admins only): skip that check for this message, for testing coolton",
         "• start a message with `##`, `;;` or `aside ##` and i'll ignore it",
         "",
         "custom instructions, your own models (BYOK) and MCP servers are in my *Home* tab.",
