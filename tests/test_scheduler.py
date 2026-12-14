@@ -709,7 +709,7 @@ def _dms(client):
 
 def test_three_failed_runs_in_a_row_pause_the_task_and_dm_its_owner_once(one_task):
     task_id, outcomes, client, fake_scheduler = one_task
-    error = "error::warning: coolton couldn't reach any of its AI models (none of them answered). try again in a few minutes."
+    error = "error::warning: something went wrong on coolton's side (KeyError), so this turn stopped."
 
     _run(client, task_id, error, outcomes)
     _run(client, task_id, error, outcomes)
@@ -720,12 +720,12 @@ def test_three_failed_runs_in_a_row_pause_the_task_and_dm_its_owner_once(one_tas
     _run(client, task_id, error, outcomes)
     task = scheduler._load_tasks()["tasks"][0]
     assert task["paused"] is True and task["consecutive_failures"] == 3
-    assert task["last_error"].startswith("coolton couldn't reach any of its AI models")  # emoji dropped
+    assert task["last_error"].startswith("something went wrong on coolton's side")  # emoji dropped
     fake_scheduler.remove_job.assert_called_with(f"scheduled_task:{task_id}")
     dms = _dms(client)
     assert len(dms) == 1
     assert "3 failed runs in a row" in dms[0]["text"] and "check the deploy" in dms[0]["text"]
-    assert "couldn't reach any of its AI models" in dms[0]["text"]
+    assert "something went wrong on coolton's side (KeyError)" in dms[0]["text"]
 
     # A fourth failure (a Run now on the paused task) doesn't DM again.
     _run(client, task_id, error, outcomes)
@@ -879,3 +879,66 @@ def test_run_now_runs_a_paused_task_and_leaves_it_paused(run_now, monkeypatch):
     scheduler._fire_task(task_id, force=True)  # Run now's path
     assert len(calls) == 1 and "Scheduled task" in calls[0]["text"]
     assert scheduler._load_tasks()["tasks"][0]["paused"] is True
+
+
+def test_an_outage_neither_counts_nor_resets_the_streak(one_task):
+    """No AI model answered: every task fails at once, through no fault of its own.
+    Counting it would pause everyone's tasks (and DM every owner) in one outage."""
+    task_id, outcomes, client, _ = one_task
+    for outcome in ("error:x", "error:x", "unavailable", "unavailable", "unavailable"):
+        _run(client, task_id, outcome, outcomes)
+    task = scheduler._load_tasks()["tasks"][0]
+    assert task["paused"] is False and task["consecutive_failures"] == 2 and _dms(client) == []
+    assert task["last_outcome"] == "unavailable"
+
+
+def test_the_pause_dm_quotes_the_whole_prompt_and_pings_no_one(one_task):
+    task_id, outcomes, client, _ = one_task
+    data = scheduler._load_tasks()
+    data["tasks"][0]["prompt"] = "check the deploy\n<!channel> if it's down"
+    scheduler._save_tasks(data)
+    for _ in range(3):
+        _run(client, task_id, "error:x", outcomes)
+    [dm] = _dms(client)
+    assert "> check the deploy @channel if it's down\n" in dm["text"]
+    assert "<!channel>" not in dm["text"]
+
+
+def test_a_run_saves_its_thread_when_it_starts(tmp_files, monkeypatch):
+    """So Run now sees a run still going in a thread the banner just started (and
+    App Home links it), not only once the turn has ended."""
+    from agent import active_runs
+
+    monkeypatch.setattr(scheduler, "_scheduler", None)
+    scheduler.create_scheduled_task(OWNER, "C1", "", "daily", "0 9 * * *")
+    task_id = scheduler._load_tasks()["tasks"][0]["id"]
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+    _fake_web_client(monkeypatch, post_result={"ok": True, "ts": "555.1"})
+    monkeypatch.setattr(scheduler._task_executor, "submit", lambda fn, *a, **k: None)
+
+    scheduler._fire_task(task_id)
+
+    [t] = scheduler.user_tasks(OWNER)
+    assert t["last_run_link"] == "https://slack.com/archives/C1/p5551"
+    data = scheduler._load_tasks()
+    data["tasks"][0]["last_run_at"] = scheduler.time.time() - 10 * 60  # past the cooldown
+    scheduler._save_tasks(data)
+    started = scheduler.time.time()
+    active_runs.mark_run_started("C1", "555.1", started)
+    try:
+        assert scheduler.run_scheduled_task_now(OWNER, task_id) == "Error: that task is running right now."
+    finally:
+        active_runs.mark_run_finished("C1", "555.1", started)
+
+
+def test_run_now_says_why_a_task_wont_run(run_now, monkeypatch):
+    from agent import rfc_tags
+
+    task_id, submitted = run_now
+    monkeypatch.setattr("agent.ban_store.is_banned", lambda uid: uid == OWNER)
+    assert "banned" in scheduler.run_scheduled_task_now(OWNER, task_id)
+
+    monkeypatch.setattr("agent.ban_store.is_banned", lambda uid: False)
+    rfc_tags.TEST_CHANNELS["C1"] = {"topic": {"value": "!--no-agents-as-members--!"}, "purpose": {"value": ""}}
+    assert "no-agents-as-members" in scheduler.run_scheduled_task_now(OWNER, task_id)
+    assert submitted == []

@@ -160,8 +160,9 @@ def run_agent_turn(
     Exceptions are reported to the thread (mirroring the old per-handler
     error handling) and never propagate. Returns how the turn ended, for callers
     that care (agent.scheduler counts a scheduled task's failures): "ok", "skipped",
-    "refused" (banned, or a bad directive), "over_budget" (the person's daily budget
-    ran out, not a fault) or "error:<what the thread was told>".
+    "refused" (banned), "over_budget" (the person's daily budget ran out, not a fault),
+    "unavailable" (no AI model answered: an outage, not the request's fault) or
+    "error:<what the thread was told>" (a bad directive, or the turn failed).
 
     Slack callers pass `say_stream`/`say` (Bolt's own response helpers) and leave
     `surface` unset — a SlackSurface is built lazily from `client`/`channel_id`/
@@ -217,7 +218,7 @@ def run_agent_turn(
                 say(text=tag_error, thread_ts=thread_ts)
             elif surface is not None:
                 surface.post_error(tag_error)
-            return "refused"
+            return f"error:{tag_error}"
 
         if is_slack:
             # Warn the thread if HCAI (coolton's primary provider) is about to
@@ -412,7 +413,9 @@ def run_agent_turn(
         elif surface is not None:
             surface.post_error(error_text)
         from agent.usage_budget import OverBudget
-        return "over_budget" if isinstance(e, OverBudget) else f"error:{error_text}"
+        if isinstance(e, OverBudget):
+            return "over_budget"
+        return "unavailable" if turn_errors.ALL_FAILED in str(e) else f"error:{error_text}"
     finally:
         # Whatever happened, this thread is no longer "actively running" —
         # any message.py/app_mentioned.py check from here on should start a
