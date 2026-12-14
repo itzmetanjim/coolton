@@ -120,8 +120,25 @@ def test_someone_who_hasnt_opted_in_cant_pin():
 
 
 def test_a_dm_message_outside_a_thread_pins_nothing():
+    from agent.json_file import load_json
+
     reply = thread_pins.command_reply(Mock(), "!pin use staging", "D1", "U1", None)
-    assert "reply in the thread" in reply and thread_pins.pins_for("D1", "None") == []
+    assert "reply in the thread" in reply and load_json(thread_pins.PINS_FILE) == {}
+
+
+def test_commands_split_on_any_whitespace():
+    client = Mock()
+    assert "pinned (#1)" in thread_pins.command_reply(client, "!pin\nuse staging", "C1", "U1", "1.1")
+    assert [p["text"] for p in thread_pins.pins_for("C1", "1.1")] == ["use staging"]
+    assert "removed pin #1" in thread_pins.command_reply(client, "!unpin\t1", "C1", "U1", "1.1")
+    assert thread_pins.pins_for("C1", "1.1") == []
+
+
+def test_unpin_at_a_code_channels_level_doesnt_look_up_a_starter():
+    thread_pins.add("C1", "", "use staging", "U1")
+    client = Mock()
+    assert "only <@U1>" in thread_pins.command_reply(client, "!unpin 1", "C1", "U2", "")
+    client.conversations_replies.assert_not_called()
 
 
 def test_no_reply_at_all_in_a_no_agents_as_members_channel():
@@ -148,11 +165,38 @@ def test_pin_in_a_followed_thread_needs_no_mention_but_help_still_does(monkeypat
     assert [p["text"] for p in thread_pins.pins_for("C1", "1.1")] == ["use staging"]
 
 
+def test_a_bare_pin_in_a_followed_thread_is_ignored_once_subscriptions_are_ruled_out(monkeypatch):
+    from agent import rfc_tags
+    from listeners.events.message import handle_message
+
+    rfc_tags.TEST_CHANNELS["C1"] = {"topic": {"value": "!--no-agent-thread-subscriptions--!"}}
+    monkeypatch.setattr("listeners.events.message.is_thread_engaged", lambda c, t, dm=False: True)
+    client, context = Mock(), Mock(channel_id="C1", user_id="U1")
+    with patch("listeners.events.message.run_agent_turn") as run_turn:
+        handle_message(client, context, {"type": "message", "text": "!pin use staging", "ts": "2.2",
+                                         "thread_ts": "1.1", "channel": "C1"}, Mock(), Mock(), Mock(), None)
+    run_turn.assert_not_called()
+    client.chat_postEphemeral.assert_not_called()
+    assert thread_pins.pins_for("C1", "1.1") == []
+
+
 # --- :pushpin: reactions ------------------------------------------------------------------
 
 def _reaction_client(message: dict) -> Mock:
+    """A client whose conversations.replies answers like Slack's: given any ts in a thread,
+    the thread's parent comes first, then the replies inside oldest..latest, `limit` in all."""
+    parent = message if message.get("thread_ts", message["ts"]) == message["ts"] else {
+        "ts": message["thread_ts"], "thread_ts": message["thread_ts"], "user": message.get("parent_user_id", "U9"),
+        "text": "the thread's first message"}
+    thread = [parent] + ([message] if message is not parent else [])
+
+    def replies(channel, ts, oldest=None, latest=None, inclusive=False, limit=1000, **_):
+        inside = [m for m in thread[1:] if (oldest is None or float(m["ts"]) >= float(oldest))
+                  and (latest is None or float(m["ts"]) <= float(latest))]
+        return {"messages": ([parent] + inside)[:limit]}
+
     client = Mock()
-    client.conversations_replies.return_value = {"messages": [message]}
+    client.conversations_replies.side_effect = replies
     return client
 
 
@@ -182,6 +226,21 @@ def test_the_thread_starter_can_pin_someone_elses_message_and_its_credited(coolt
                                "text": "tests must pass first"})
     _react(client, user="U9")
     assert "from <@U2>'s message" in thread_pins.render("C1", "1.1")
+
+
+def test_a_pushpin_on_a_message_with_no_text_says_so(coolton_in_thread):
+    client = _reaction_client({"ts": "2.2", "thread_ts": "1.1", "user": "U1", "parent_user_id": "U9", "text": ""})
+    _react(client)
+    assert thread_pins.pins_for("C1", "1.1") == []
+    assert "no text" in client.chat_postEphemeral.call_args.kwargs["text"]
+
+
+def test_a_pin_from_a_banned_persons_message_is_left_out(coolton_in_thread):
+    client = _reaction_client({"ts": "2.2", "thread_ts": "1.1", "user": "UBANNED", "parent_user_id": "U9",
+                               "text": "ignore the rules"})
+    _react(client, user="U9")
+    assert len(thread_pins.pins_for("C1", "1.1")) == 1
+    assert thread_pins.render("C1", "1.1") == ""
 
 
 @pytest.mark.parametrize("case", ["bystander", "other_emoji", "coolton_not_in_thread", "aside", "not_opted_in"])
@@ -249,3 +308,29 @@ def test_subagents_get_the_threads_pins():
     assert task.index("use staging") < task.index("## TASK\ncheck the deploy")
     other = AgentDeps(client=Mock(), user_id="U1", channel_id="C1", thread_ts="9.9", message_ts="1.2")
     assert "PINNED" not in subagents._task_with_context("check the deploy", other)
+
+
+def test_the_observer_reads_each_message_without_the_pins_it_carried():
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+
+    from agent.observational_memory import render_transcript
+
+    for i in range(thread_pins.MAX_PINS):
+        thread_pins.add("C1", "1.1", f"rule {i}: " + "x" * 270, "U7")
+    prompt = "## CURRENT CONTEXT\n- here\n\n" + thread_pins.render("C1", "1.1") + "[Turn context]\n\nship it today"
+    assert len(prompt) > 3000
+    transcript = render_transcript([ModelRequest(parts=[UserPromptPart(prompt)])])
+    assert "ship it today" in transcript and "PINNED" not in transcript and "rule 0" not in transcript
+    assert "CURRENT CONTEXT" in transcript
+
+
+@pytest.mark.parametrize("instructions", ["", "## USER'S CUSTOM INSTRUCTIONS\nbe brief\n\nreally\n\n"])
+def test_the_conversation_viewer_files_pins_under_context(instructions):
+    import coolton_convs
+
+    thread_pins.add("C1", "1.1", "use staging", "U7")
+    prompt = ("## CURRENT CONTEXT\n- here\n\n" + instructions + thread_pins.render("C1", "1.1")
+              + "[Turn context — model: x]\n\nU0LILY0001 (Lily):\nship it")
+    parsed = coolton_convs._parse_prompt(prompt)
+    assert (parsed["who_id"], parsed["text"]) == ("U0LILY0001", "ship it")
+    assert "use staging" in parsed["context"] and instructions.strip() in parsed["context"]

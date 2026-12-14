@@ -195,9 +195,16 @@ def _parse_prompt(text: str) -> dict:
     body = text.lstrip("\n")
     while True:
         if body.startswith("## USER'S CUSTOM INSTRUCTIONS"):
-            # Custom instructions can hold blank lines; they end where the turn context starts.
-            end = body.find("\n\n[Turn context")
+            # Custom instructions can hold blank lines; they end where the thread's pins or
+            # the turn context start.
+            ends = [i for i in (body.find("\n\n## PINNED BY PEOPLE"), body.find("\n\n[Turn context")) if i >= 0]
+            end = min(ends) if ends else -1
             block, body = (body[:end], body[end + 2:]) if end >= 0 else body.partition("\n\n")[::2]
+            context.append(block)
+            continue
+        if body.startswith("## PINNED BY PEOPLE"):
+            # The thread's pins: one line each, no blank lines inside.
+            block, _, body = body.partition("\n\n")
             context.append(block)
             continue
         if body.startswith("## CURRENT CONTEXT"):
