@@ -138,12 +138,15 @@ def handle_message(
         return
 
     # !help / !connections: same addressing rule as !stop (a DM or a code
-    # channel's channel level; mentions go through handle_app_mentioned).
+    # channel's channel level; mentions go through handle_app_mentioned); the pin
+    # commands also in a thread coolton follows.
     # Answered ephemerally without starting a turn.
     command = parse_command(text, bot_id)
     if command:
-        if is_dm or at_channel_level:
-            respond(client, command, channel_id, user_id, None if is_dm else thread_ts)
+        # Pins are for the thread coolton follows, so they need no mention there either.
+        pin_here = command.startswith(("!pin", "!unpin")) and is_thread_engaged(channel_id, thread_ts, is_dm)
+        if is_dm or at_channel_level or pin_here:
+            respond(client, command, channel_id, user_id, event.get("thread_ts") if is_dm else thread_ts)
         return
 
     # !ban / !unban: only handled in a DM, same reasoning as !stop above — a
