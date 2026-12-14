@@ -65,7 +65,7 @@ def mocks(monkeypatch):
 
 
 def _run_turn(mocks, text="hello"):
-    turn.run_agent_turn(
+    return turn.run_agent_turn(
         client=mocks.client,
         say_stream=mocks.say_stream,
         say=mocks.say,
@@ -801,3 +801,27 @@ def test_a_stop_while_the_reply_was_being_written_drops_the_reply(mocks, monkeyp
     mocks.say_stream.assert_not_called()
     turn.conversation_store.set_history.assert_called_once()
     assert turn.conversation_store.set_history.call_args.args[2] == ["request"]
+
+
+def test_a_turn_says_how_it_ended(mocks):
+    """agent.scheduler counts a scheduled task's failures from this."""
+    assert _run_turn(mocks) == "ok"
+
+    def skip(text, deps, **kw):
+        deps.should_skip = True
+        return SimpleNamespace(output="", all_messages=lambda: [])
+
+    turn.run_agent.side_effect = skip
+    assert _run_turn(mocks) == "skipped"
+
+    turn.run_agent.side_effect = RuntimeError("boom")
+    with patch("agent.admin_alerts.notify_admin"):
+        outcome = _run_turn(mocks)
+    assert outcome.startswith("error:") and outcome.removeprefix("error:") == mocks.say.call_args.kwargs["text"]
+
+
+def test_a_turn_refused_for_budget_is_not_an_error(mocks):
+    from agent.usage_budget import OverBudget
+
+    turn.run_agent.side_effect = OverBudget("you've used today's coolton budget")
+    assert _run_turn(mocks) == "over_budget"

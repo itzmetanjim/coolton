@@ -396,13 +396,14 @@ def test_fire_task_runs_a_real_turn_threaded_off_the_banner(tmp_files, monkeypat
     _fake_web_client(monkeypatch, post_result={"ok": True, "ts": "555.1"})
 
     submitted = []
-    monkeypatch.setattr(scheduler._task_executor, "submit", lambda fn, *a: submitted.append((fn, a)))
+    monkeypatch.setattr(scheduler._task_executor, "submit", lambda fn, *a, **k: submitted.append((fn, a, k)))
 
     scheduler._fire_task(task_id)
 
     assert len(submitted) == 1
-    fn, args = submitted[0]
+    fn, args, kwargs = submitted[0]
     assert fn is scheduler._run_scheduled_turn
+    assert kwargs == {"task_id": task_id}  # so the run's outcome is saved on its task
     client, channel_id, thread_ts, message_ts, user_id, prompt = args
     assert channel_id == "C1"
     # No origin thread_ts was given, so the banner's own ts starts the thread.
@@ -420,7 +421,7 @@ def test_fire_task_uses_the_origin_thread_ts_when_the_task_has_one(tmp_files, mo
     _fake_web_client(monkeypatch, post_result={"ok": True, "ts": "555.1"})
 
     submitted = []
-    monkeypatch.setattr(scheduler._task_executor, "submit", lambda fn, *a: submitted.append((fn, a)))
+    monkeypatch.setattr(scheduler._task_executor, "submit", lambda fn, *a, **k: submitted.append((fn, a)))
 
     scheduler._fire_task(task_id)
 
@@ -672,3 +673,209 @@ def test_user_tasks_lists_only_their_own(tmp_files):
     tasks = scheduler.user_tasks("U1")
     assert [t["prompt"] for t in tasks] == ["post the standup"]
     assert tasks[0]["paused"] is False and tasks[0]["cron"] == "0 9 * * 1-5"
+
+
+# ---------------------------------------------------------------------------
+# Run controls: outcomes, the failure streak that pauses a task, Run now
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def one_task(tmp_files, monkeypatch):
+    """A task with its cron job registered on a fake APScheduler, and a turn whose
+    outcome each test picks (run_agent_turn is stubbed: no model, no Slack)."""
+    fake_scheduler = Mock()
+    fake_scheduler.get_jobs.return_value = []
+    monkeypatch.setattr(scheduler, "_scheduler", fake_scheduler)
+    scheduler.create_scheduled_task(OWNER, "C1", "1.1", "check the deploy", "0 9 * * *")
+    task_id = scheduler._load_tasks()["tasks"][0]["id"]
+    outcomes = []
+    import listeners.events.turn as turn
+    import thread_context
+    monkeypatch.setattr(turn, "run_agent_turn", lambda **kw: outcomes.pop(0))
+    monkeypatch.setattr(thread_context.conversation_store, "get_history", lambda *a: [])
+    client = Mock()
+    return task_id, outcomes, client, fake_scheduler
+
+
+def _run(client, task_id, outcome, outcomes):
+    outcomes.append(outcome)
+    scheduler._run_scheduled_turn(client, "C1", "1.1", "2.2", OWNER, "check the deploy", task_id=task_id)
+
+
+def _dms(client):
+    return [c.kwargs for c in client.chat_postMessage.call_args_list if c.kwargs.get("channel") == OWNER]
+
+
+def test_three_failed_runs_in_a_row_pause_the_task_and_dm_its_owner_once(one_task):
+    task_id, outcomes, client, fake_scheduler = one_task
+    error = "error::warning: coolton couldn't reach any of its AI models (none of them answered). try again in a few minutes."
+
+    _run(client, task_id, error, outcomes)
+    _run(client, task_id, error, outcomes)
+    task = scheduler._load_tasks()["tasks"][0]
+    assert task["consecutive_failures"] == 2 and task["paused"] is False and _dms(client) == []
+
+    fake_scheduler.remove_job.reset_mock()
+    _run(client, task_id, error, outcomes)
+    task = scheduler._load_tasks()["tasks"][0]
+    assert task["paused"] is True and task["consecutive_failures"] == 3
+    assert task["last_error"].startswith("coolton couldn't reach any of its AI models")  # emoji dropped
+    fake_scheduler.remove_job.assert_called_with(f"scheduled_task:{task_id}")
+    dms = _dms(client)
+    assert len(dms) == 1
+    assert "3 failed runs in a row" in dms[0]["text"] and "check the deploy" in dms[0]["text"]
+    assert "couldn't reach any of its AI models" in dms[0]["text"]
+
+    # A fourth failure (a Run now on the paused task) doesn't DM again.
+    _run(client, task_id, error, outcomes)
+    assert len(_dms(client)) == 1
+
+
+def test_a_good_run_in_between_resets_the_streak(one_task):
+    task_id, outcomes, client, _ = one_task
+    for outcome in ("error:x", "error:x", "ok", "error:x", "error:x"):
+        _run(client, task_id, outcome, outcomes)
+    task = scheduler._load_tasks()["tasks"][0]
+    assert task["paused"] is False and task["consecutive_failures"] == 2 and _dms(client) == []
+
+    # A run that skipped (nothing to say) went fine too.
+    _run(client, task_id, "skipped", outcomes)
+    task = scheduler._load_tasks()["tasks"][0]
+    assert task["consecutive_failures"] == 0 and "last_error" not in task
+
+
+def test_running_out_of_budget_is_not_the_tasks_failure(one_task):
+    """The owner's daily budget ran out: that says nothing about the task, so it
+    neither counts toward the pause nor wipes the streak."""
+    task_id, outcomes, client, _ = one_task
+    for outcome in ("error:x", "error:x", "over_budget", "over_budget", "over_budget"):
+        _run(client, task_id, outcome, outcomes)
+    task = scheduler._load_tasks()["tasks"][0]
+    assert task["paused"] is False and task["consecutive_failures"] == 2
+    assert task["last_outcome"] == "over_budget"
+
+    _run(client, task_id, "error:x", outcomes)
+    assert scheduler._load_tasks()["tasks"][0]["paused"] is True
+
+
+def test_a_turn_that_raises_counts_as_a_failure(one_task, monkeypatch):
+    task_id, _, client, _ = one_task
+    import listeners.events.turn as turn
+
+    def boom(**kw):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(turn, "run_agent_turn", boom)
+    scheduler._run_scheduled_turn(client, "C1", "1.1", "2.2", OWNER, "x", task_id=task_id)
+    task = scheduler._load_tasks()["tasks"][0]
+    assert task["consecutive_failures"] == 1 and task["last_error"] == "RuntimeError"
+
+
+def test_a_failed_banner_post_counts_as_a_failure(tmp_files, monkeypatch):
+    from slack_sdk.errors import SlackApiError
+
+    monkeypatch.setattr(scheduler, "_scheduler", None)
+    scheduler.create_scheduled_task(OWNER, "C1", "1.1", "daily", "0 9 * * *")
+    task_id = scheduler._load_tasks()["tasks"][0]["id"]
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+    _fake_web_client(monkeypatch, post_error=SlackApiError("not_in_channel", {"ok": False, "error": "not_in_channel"}))
+
+    scheduler._fire_task(task_id)
+
+    task = scheduler._load_tasks()["tasks"][0]
+    assert task["consecutive_failures"] == 1 and "not_in_channel" in task["last_error"]
+
+
+def test_resuming_a_task_clears_its_failure_streak(one_task):
+    task_id, outcomes, client, _ = one_task
+    for _ in range(3):
+        _run(client, task_id, "error:x", outcomes)
+    assert scheduler._load_tasks()["tasks"][0]["paused"] is True
+
+    scheduler.resume_scheduled_task(OWNER, task_id)
+
+    task = scheduler._load_tasks()["tasks"][0]
+    assert task["paused"] is False and task["consecutive_failures"] == 0
+
+
+def test_user_tasks_shows_the_last_run_its_link_and_the_streak(one_task):
+    task_id, outcomes, client, _ = one_task
+    _run(client, task_id, "error:the thing broke", outcomes)
+    [t] = scheduler.user_tasks(OWNER)
+    assert t["consecutive_failures"] == 1 and t["last_error"] == "the thing broke"
+    assert t["last_outcome"] == "error"
+    assert t["last_run_link"] == "https://slack.com/archives/C1/p22?thread_ts=1.1&cid=C1"
+
+
+def test_run_link_points_at_a_thread_root_directly():
+    assert scheduler._run_link("C1", "1700000000.000100", "1700000000.000100") == \
+        "https://slack.com/archives/C1/p1700000000000100"
+    assert scheduler._run_link("C1", "", "") == ""
+
+
+@pytest.fixture
+def run_now(tmp_files, monkeypatch):
+    monkeypatch.setattr(scheduler, "_scheduler", None)
+    scheduler.create_scheduled_task(OWNER, "C1", "1.1", "daily", "0 9 * * *")
+    task_id = scheduler._load_tasks()["tasks"][0]["id"]
+    submitted = []
+    monkeypatch.setattr(scheduler._task_executor, "submit", lambda fn, *a, **k: submitted.append((fn, a, k)))
+    return task_id, submitted
+
+
+def test_run_now_is_only_for_the_tasks_owner(run_now):
+    task_id, submitted = run_now
+    assert scheduler.run_scheduled_task_now(OTHER, task_id).startswith("Error: You can only manage")
+    assert submitted == []
+
+
+def test_run_now_fires_the_task_once(run_now):
+    task_id, submitted = run_now
+    assert scheduler.run_scheduled_task_now(OWNER, task_id) == f"Running scheduled task {task_id} now."
+    assert submitted == [(scheduler._fire_task, (task_id,), {"force": True})]
+
+    # A second click straight after is refused, before the run has even posted.
+    assert "less than 5 minutes ago" in scheduler.run_scheduled_task_now(OWNER, task_id)
+    assert len(submitted) == 1
+
+
+def test_run_now_is_refused_within_five_minutes_of_the_last_run(run_now, monkeypatch):
+    task_id, submitted = run_now
+    data = scheduler._load_tasks()
+    data["tasks"][0]["last_run_at"] = scheduler.time.time() - 60
+    scheduler._save_tasks(data)
+
+    assert scheduler.run_scheduled_task_now(OWNER, task_id).startswith("Error: that task ran less than 5 minutes ago")
+
+    data["tasks"][0]["last_run_at"] = scheduler.time.time() - 6 * 60
+    scheduler._save_tasks(data)
+    assert scheduler.run_scheduled_task_now(OWNER, task_id).startswith("Running")
+    assert len(submitted) == 1
+
+
+def test_run_now_is_refused_while_the_task_is_running(run_now):
+    from agent import active_runs
+
+    task_id, submitted = run_now
+    started = scheduler.time.time()
+    active_runs.mark_run_started("C1", "1.1", started)
+    try:
+        assert scheduler.run_scheduled_task_now(OWNER, task_id) == "Error: that task is running right now."
+    finally:
+        active_runs.mark_run_finished("C1", "1.1", started)
+    assert submitted == []
+
+
+def test_run_now_runs_a_paused_task_and_leaves_it_paused(run_now, monkeypatch):
+    task_id, _ = run_now
+    scheduler.pause_scheduled_task(OWNER, task_id)
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+    calls = _fake_web_client(monkeypatch)
+
+    scheduler._fire_task(task_id)  # the cron path skips a paused task
+    assert calls == []
+
+    scheduler._fire_task(task_id, force=True)  # Run now's path
+    assert len(calls) == 1 and "Scheduled task" in calls[0]["text"]
+    assert scheduler._load_tasks()["tasks"][0]["paused"] is True

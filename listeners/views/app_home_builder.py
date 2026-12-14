@@ -195,8 +195,11 @@ def build_app_home_view(
         state = "paused" if t["paused"] else (
             f"next <!date^{int(t['next_run_at'])}^{{date_short_pretty}} {{time}}|soon>" if t.get("next_run_at") else "active")
         blocks.append({"type": "section", "text": {"type": "mrkdwn",
-                       "text": f"{preview}\n_`{t['cron']}` ({t['timezone']}) in <#{t['channel_id']}> · {state}_"}})
+                       "text": f"{preview}\n_`{t['cron']}` ({t['timezone']}) in <#{t['channel_id']}> · {state}_"
+                               + _task_run_line(t)}})
         blocks.append({"type": "actions", "elements": [
+            {"type": "button", "action_id": "sched_task_run_now", "value": t["id"],
+             "text": {"type": "plain_text", "text": "Run now"}},
             {"type": "button", "action_id": "sched_task_resume" if t["paused"] else "sched_task_pause", "value": t["id"],
              "text": {"type": "plain_text", "text": "Resume" if t["paused"] else "Pause"}},
             {"type": "button", "action_id": "sched_task_delete", "value": t["id"], "style": "danger",
@@ -284,3 +287,15 @@ def build_app_home_view(
     })
 
     return {"type": "home", "blocks": blocks}
+
+def _task_run_line(t: dict) -> str:
+    """A scheduled task's last run (linked to its thread) and its failure streak, if any."""
+    line = ""
+    if t.get("last_run_at"):
+        when = f"<!date^{int(t['last_run_at'])}^{{date_short_pretty}} {{time}}|recently>"
+        line = f"\nlast run {when}" + (f" · <{t['last_run_link']}|see it>" if t.get("last_run_link") else "")
+    failures = t.get("consecutive_failures") or 0
+    if failures:
+        error = (t.get("last_error") or "unknown error").replace("\n", " ")
+        line += f"\n:warning: {failures} failed in a row: {error}"
+    return line

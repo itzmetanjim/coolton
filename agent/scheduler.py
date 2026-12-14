@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import logging
 import uuid
 import time
@@ -221,7 +222,7 @@ def _sync_cron_jobs():
 _task_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="scheduled-task")
 
 
-def _fire_task(task_id: str):
+def _fire_task(task_id: str, force: bool = False):
     """When cron fires: post a banner announcing the task, then run its prompt
     as a real agent turn threaded off that banner (or the task's own origin
     thread, if it had one).
@@ -231,11 +232,13 @@ def _fire_task(task_id: str):
     a bot_id, so nothing ever consumed it and the prompt silently never ran,
     despite create_scheduled_task_tool advertising a working recurring-task
     feature end to end.
+
+    `force` (Run now, run_scheduled_task_now) runs a paused task too, leaving it paused.
     """
     with scheduled_tasks_lock:
         data = _load_tasks()
         task = next((t for t in data["tasks"] if t["id"] == task_id), None)
-        if not task or task.get("paused"):
+        if not task or (task.get("paused") and not force):
             return
 
     from agent.ban_store import is_banned
@@ -267,6 +270,7 @@ def _fire_task(task_id: str):
         )
     except Exception as e:
         logger.error("Scheduled task %s post failed: %s", task_id, e)
+        _record_task_outcome(client, task_id, f"error:coolton couldn't post the task's banner ({_slack_error(e)})")
         return
 
     thread_ts = task["thread_ts"] or response["ts"]
@@ -289,11 +293,12 @@ def _fire_task(task_id: str):
     logger.info("Scheduled task %s fired to %s", task_id, task["channel_id"])
     _task_executor.submit(
         _run_scheduled_turn, client, task["channel_id"], thread_ts, message_ts,
-        task["user_id"], task["prompt"],
+        task["user_id"], task["prompt"], task_id=task_id,
     )
 
 
-def _run_scheduled_turn(client: WebClient, channel_id: str, thread_ts: str, message_ts: str, user_id: str, prompt: str) -> None:
+def _run_scheduled_turn(client: WebClient, channel_id: str, thread_ts: str, message_ts: str, user_id: str, prompt: str,
+                        task_id: str = "") -> None:
     """Run a scheduled task's prompt through the exact same turn pipeline a
     real Slack message runs through (listeners.events.turn.run_agent_turn) —
     Say/SayStream are the same helpers Bolt hands a real event listener,
@@ -306,14 +311,113 @@ def _run_scheduled_turn(client: WebClient, channel_id: str, thread_ts: str, mess
     say = Say(client=client, channel=channel_id, thread_ts=thread_ts)
     say_stream = SayStream(client=client, channel=channel_id, thread_ts=thread_ts)
     try:
-        run_agent_turn(
+        outcome = run_agent_turn(
             client=client, say=say, say_stream=say_stream, logger=logger,
             channel_id=channel_id, thread_ts=thread_ts, message_ts=message_ts,
             user_id=user_id, user_token=os.environ.get("SLACK_USER_TOKEN"),
             text=prompt, history=conversation_store.get_history(channel_id, thread_ts),
         )
-    except Exception:
+    except Exception as e:
         logger.exception("Scheduled task turn failed for %s/%s", channel_id, thread_ts)
+        outcome = f"error:{type(e).__name__}"
+    if task_id:
+        _record_task_outcome(client, task_id, outcome, thread_ts=thread_ts, message_ts=message_ts)
+
+
+# ---------------------------------------------------------------------------
+# Run controls: each run's outcome, a failure streak that pauses a broken task,
+# and Run now.
+# ---------------------------------------------------------------------------
+
+# This many failed runs in a row pause a task and DM its owner, so a broken task
+# doesn't spend its owner's budget every half hour for months.
+MAX_CONSECUTIVE_FAILURES = 3
+# Run now waits this long after a task's last run (or Run now click).
+RUN_NOW_COOLDOWN_SECONDS = 5 * 60
+_MAX_ERROR_CHARS = 300
+
+
+def _slack_error(e: Exception) -> str:
+    response = getattr(e, "response", None)
+    try:
+        return response["error"]
+    except Exception:
+        return type(e).__name__
+
+
+def _record_task_outcome(client, task_id: str, outcome: str | None, thread_ts: str = "", message_ts: str = "") -> None:
+    """Save how a run ended on its task, and pause the task once it has failed
+    MAX_CONSECUTIVE_FAILURES times in a row. Running out of daily budget is the owner's
+    budget, not the task, so it neither counts nor resets the streak; nor does a
+    refused turn."""
+    outcome = outcome or "ok"
+    paused_now = None
+    with scheduled_tasks_lock:
+        data = _load_tasks()
+        task = next((t for t in data["tasks"] if t["id"] == task_id), None)
+        if task is None:
+            return
+        task["last_outcome"] = outcome.split(":", 1)[0]
+        if thread_ts:
+            task["last_thread_ts"], task["last_message_ts"] = thread_ts, message_ts or thread_ts
+        if outcome.startswith("error:"):
+            # turn_errors' lines start with an emoji (":warning: ..."); App Home adds its own.
+            error = re.sub(r"^:[a-z0-9_+-]+:\s*", "", outcome.removeprefix("error:").strip())
+            task["last_error"] = error[:_MAX_ERROR_CHARS]
+            task["consecutive_failures"] = task.get("consecutive_failures", 0) + 1
+            if task["consecutive_failures"] >= MAX_CONSECUTIVE_FAILURES and not task.get("paused"):
+                task["paused"] = True
+                paused_now = dict(task)
+        elif outcome in ("ok", "skipped"):
+            task["consecutive_failures"] = 0
+            task.pop("last_error", None)
+        _save_tasks(data)
+    if paused_now:
+        _add_cron_job(paused_now)  # paused: this only removes the job
+        _dm_auto_paused(client, paused_now)
+
+
+def _dm_auto_paused(client, task: dict) -> None:
+    from agent.mentions import defuse_mass_mentions
+
+    prompt = task["prompt"][:150] + ("..." if len(task["prompt"]) > 150 else "")
+    text = (
+        f":double_vertical_bar: I paused your scheduled task in <#{task['channel_id']}> after "
+        f"{task['consecutive_failures']} failed runs in a row:\n> {defuse_mass_mentions(prompt)}\n"
+        f"Last error: {task.get('last_error') or 'unknown'}\n"
+        "Resume it (or try *Run now*) from my App Home once it's fixed."
+    )
+    try:
+        client.chat_postMessage(channel=task["user_id"], text=text)
+    except Exception:
+        logger.exception("Couldn't DM %s that scheduled task %s was paused", task["user_id"], task["id"])
+
+
+def run_scheduled_task_now(user_id: str, task_id: str) -> str:
+    """Run a task once, right away, as its owner (spending their budget like any run).
+    A paused task stays paused. Refused while the task is running or within
+    RUN_NOW_COOLDOWN_SECONDS of its last run."""
+    task, err = _get_owned_task(user_id, task_id)
+    if err:
+        return err
+    from agent.active_runs import is_run_active
+
+    threads = {task.get("thread_ts"), task.get("last_thread_ts")} - {None, ""}
+    if any(is_run_active(task["channel_id"], ts) for ts in threads):
+        return "Error: that task is running right now."
+    with scheduled_tasks_lock:
+        data = _load_tasks()
+        stored = next((t for t in data["tasks"] if t["id"] == task_id), None)
+        if stored is None:
+            return f"Error: No scheduled task with id '{task_id}'."
+        last = max(stored.get("last_run_at") or 0, stored.get("run_now_at") or 0)
+        wait = RUN_NOW_COOLDOWN_SECONDS - (time.time() - last)
+        if wait > 0:
+            return f"Error: that task ran less than {RUN_NOW_COOLDOWN_SECONDS // 60} minutes ago; try again in {int(wait // 60) + 1} min."
+        stored["run_now_at"] = time.time()
+        _save_tasks(data)
+    _task_executor.submit(_fire_task, task_id, force=True)
+    return f"Running scheduled task {task_id} now."
 
 
 def create_scheduled_task(
@@ -391,8 +495,23 @@ def user_tasks(user_id: str) -> list[dict]:
         tasks = [t for t in _load_tasks()["tasks"] if t.get("user_id") == user_id]
     return [{"id": t["id"], "prompt": t["prompt"], "cron": t["cron"], "timezone": t.get("timezone", "UTC"),
              "paused": bool(t.get("paused")), "next_run_at": t.get("next_run_at"),
-             "channel_id": t.get("channel_id", "")}
+             "channel_id": t.get("channel_id", ""), **_run_fields(t)}
             for t in sorted(tasks, key=lambda x: x.get("created_at", 0))]
+
+
+def _run_fields(t: dict) -> dict:
+    """The last run's outcome and where it is, for App Home and web settings."""
+    return {"last_run_at": t.get("last_run_at"), "last_outcome": t.get("last_outcome", ""),
+            "last_error": t.get("last_error", ""), "consecutive_failures": t.get("consecutive_failures", 0),
+            "last_run_link": _run_link(t.get("channel_id", ""), t.get("last_thread_ts", ""), t.get("last_message_ts", ""))}
+
+
+def _run_link(channel_id: str, thread_ts: str, message_ts: str) -> str:
+    if not channel_id or not thread_ts:
+        return ""
+    message_ts = message_ts or thread_ts
+    link = f"https://slack.com/archives/{channel_id}/p{message_ts.replace('.', '')}"
+    return link if message_ts == thread_ts else f"{link}?thread_ts={thread_ts}&cid={channel_id}"
 
 
 def user_reminders(user_id: str) -> list[dict]:
@@ -458,6 +577,7 @@ def resume_scheduled_task(user_id: str, task_id: str) -> str:
         for t in data["tasks"]:
             if t["id"] == task_id:
                 t["paused"] = False
+                t["consecutive_failures"] = 0  # a fresh start after an auto-pause
                 updated_task = t
                 break
         _save_tasks(data)
