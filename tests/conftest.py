@@ -101,6 +101,13 @@ def _isolated_usage_budget(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_voice_clip_cache(tmp_path, monkeypatch):
+    """Clip transcripts are cached by file id (agent.voice_clips)."""
+    from agent import voice_clips
+    monkeypatch.setattr(voice_clips, "CACHE_FILE", str(tmp_path / "voice_clip_transcripts.json"))
+
+
+@pytest.fixture(autouse=True)
 def _isolated_created_slack_files(tmp_path, monkeypatch):
     from agent import created_slack_files
     monkeypatch.setattr(created_slack_files, "CREATED_SLACK_FILES_FILE", str(tmp_path / "created_slack_files.json"))
