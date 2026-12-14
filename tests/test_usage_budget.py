@@ -104,6 +104,17 @@ def test_the_summary_text_shows_use_against_the_budget():
     assert "no daily limit" in ub.summary_text("UADMIN")
 
 
+def test_voice_clip_minutes_are_their_own_budget(monkeypatch):
+    monkeypatch.setenv("COOLTON_DAILY_TRANSCRIBE_MINUTES", "2")
+    ub.record_transcribe("U1", 90)
+
+    assert "voice clip minutes: 1.5 of 2" in ub.summary_text("U1")
+    assert ub.transcribe_refusal("U1", 30) == ""  # exactly at the limit is fine
+    assert "budget" in ub.transcribe_refusal("U1", 31)
+    assert ub.used("U1")["tokens"] == 0 and ub.used("U1")["sandbox_seconds"] == 0
+    assert ub.transcribe_refusal("UADMIN", 10_000) == ""
+
+
 def test_the_turn_error_text_passes_the_budget_message_through():
     from agent import turn_errors
 

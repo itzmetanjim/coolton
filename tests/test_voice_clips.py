@@ -18,6 +18,16 @@ class _Resp:
     def json(self):
         return self._payload
 
+    def iter_content(self, chunk_size=1):
+        for i in range(0, len(self.content), chunk_size):
+            yield self.content[i:i + chunk_size]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
 
 def _deepgram_says(text, calls):
     def post(url, params=None, data=None, headers=None, timeout=None):
@@ -43,12 +53,14 @@ def client():
 
 @pytest.fixture
 def deepgram(monkeypatch):
-    """Deepgram set up and answering "can you check my repo"; downloads return audio bytes."""
+    """Deepgram set up and answering "can you check my repo"; downloads return audio bytes.
+    Everyone has opted in except UNOTOPTED."""
     monkeypatch.setenv("DEEPGRAM_API_KEY", "dg-test")
+    monkeypatch.setattr("agent.policy_consent.has_consent", lambda user_id: user_id != "UNOTOPTED")
     calls = []
     downloads = []
 
-    def get(url, headers=None, timeout=None):
+    def get(url, headers=None, timeout=None, stream=False):
         downloads.append(url)
         return _Resp(content=b"OPUS-AUDIO")
 
@@ -122,7 +134,7 @@ def test_a_person_over_their_clip_budget_is_refused(client, deepgram, monkeypatc
 
     note = voice_clips.notes_for(client, {"user": "U1", "files": [_clip()]})  # 30 s + 42 s > 60 s
 
-    assert "not transcribed, today's voice clip budget for this person (1 minutes) is used up" in note
+    assert "not transcribed, today's voice clip budget for this person (1 min) is used up" in note
     assert calls == []
     # Admins have no budget.
     usage_budget.record_transcribe("UADMIN1", 600)
@@ -135,10 +147,64 @@ def test_clips_from_banned_people_and_bots_are_not_sent(client, deepgram, monkey
 
     banned = voice_clips.notes_for(client, {"user": "UBANNED", "files": [_clip()]})
     bot = voice_clips.notes_for(client, {"bot_id": "B1", "files": [_clip()]})
+    # A bot's message carries its bot user's U id as `user` too.
+    bot_user = voice_clips.notes_for(client, {"bot_id": "B2", "user": "UBOTUSER", "files": [_clip(id="F2")]})
+    bot_message = voice_clips.notes_for(
+        client, {"subtype": "bot_message", "user": "UBOTUSER", "files": [_clip(id="F3")]})
 
     assert "not transcribed, its sender is banned" in banned
     assert "not transcribed, it wasn't posted by a person" in bot
+    assert "not transcribed, it wasn't posted by a person" in bot_user
+    assert "not transcribed, it wasn't posted by a person" in bot_message
     assert calls == []
+    assert usage_budget.used("UBOTUSER")["transcribe_seconds"] == 0
+
+
+def test_someone_who_never_opted_in_keeps_their_voice_away_from_deepgram(client, deepgram):
+    """Their clip earlier in a thread someone else asked about: Slack's transcript is
+    fine (it's text, like their messages), but their audio isn't sent anywhere."""
+    calls, downloads = deepgram
+    with_transcript = _clip(id="F2", transcription={
+        "status": "complete", "preview": {"content": "ship it", "has_more": False}})
+
+    refused = voice_clips.notes_for(client, {"user": "UNOTOPTED", "files": [_clip()]})
+    from_slack = voice_clips.notes_for(client, {"user": "UNOTOPTED", "files": [with_transcript]})
+
+    assert refused == "\n\n[voice clip F1 (0:42): not transcribed, its sender hasn't opted in to coolton's policy]"
+    assert from_slack == "\n\n[voice clip F2 (0:42), transcript by Slack: ship it]"
+    assert calls == [] and downloads == []
+    assert usage_budget.used("UNOTOPTED")["transcribe_seconds"] == 0
+
+
+def test_a_clip_too_big_to_download_is_not_sent(client, deepgram, monkeypatch):
+    calls, _ = deepgram
+    monkeypatch.setattr(voice_clips, "MAX_CLIP_BYTES", 4)
+
+    note = voice_clips.notes_for(client, {"user": "U1", "files": [_clip()]})  # b"OPUS-AUDIO" is 10 bytes
+
+    assert note.endswith("not transcribed, the file couldn't be downloaded]")
+    assert calls == []
+    assert usage_budget.used("U1")["transcribe_seconds"] == 0
+
+
+def test_a_full_slack_transcript_is_fetched_only_once(client, deepgram):
+    vtt = "WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nthe whole thing\n"
+    client.files_info.return_value = {"ok": True, "file": {"id": "F1", "vtt": base64.b64encode(vtt.encode()).decode()}}
+    msg = {"user": "U1", "files": [_clip(transcription={"status": "complete", "preview": {"content": "the", "has_more": True}})]}
+
+    first = voice_clips.notes_for(client, msg)
+    second = voice_clips.notes_for(client, msg)
+
+    assert first == second == "\n\n[voice clip F1 (0:42), transcript by Slack: the whole thing]"
+    client.files_info.assert_called_once_with(file="F1")
+    assert deepgram[0] == []
+
+
+def test_a_deleted_file_is_not_looked_up(client, deepgram):
+    tombstone = {"id": "F7", "mode": "tombstone"}
+
+    assert voice_clips.notes_for(client, {"user": "U1", "files": [tombstone]}) == ""
+    client.files_info.assert_not_called()
 
 
 def test_other_files_are_ignored(client, deepgram):
