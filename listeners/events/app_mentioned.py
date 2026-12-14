@@ -10,8 +10,9 @@ from agent.mention_ids import as_coolton_mention
 from agent.ensure_coolton_user import ensure_coolton_user_in_channel
 from agent.leave_thread_store import join_thread
 from agent.stop_store import is_stop_command
-from listeners.commands import parse_command, respond
+from listeners.commands import parse_btw, parse_command, respond
 from listeners.events.shared import (
+    handle_btw,
     handled_ban_command,
     handled_threadrip_command,
     held_by_private_hooks,
@@ -111,6 +112,11 @@ def handle_app_mentioned(
         ):
             return
 
+        # !btw <question>: answered only to the asker (agent.btw), never steered into a run.
+        if (question := parse_btw(command_text, bot_id)) is not None:
+            handle_btw(client, say, event, channel_id, thread_ts, user_id, question,
+                       is_dm=event.get("channel_type") == "im", consented=True)
+            return
 
         from thread_context.message_text import extra_text as _extra_text
         if steered_into_active_run(client, logger, channel_id, thread_ts, text + _extra_text(event), user_id, event["ts"]):

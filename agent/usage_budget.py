@@ -106,6 +106,18 @@ def record_tokens(deps, usage, provider_name: str) -> None:
     _add(person_of(deps), tokens=weighted_tokens(usage))
 
 
+def record_user_tokens(user_id: str, usage) -> None:
+    """Charge a model call made outside a turn (a !btw answer, agent.btw) to `user_id`."""
+    if usage is not None:
+        _add(user_id, tokens=weighted_tokens(usage))
+
+
+def over_token_budget(user_id: str) -> bool:
+    """Whether `user_id` has used today's token budget (never true for anyone unlimited)."""
+    budget = token_budget()
+    return bool(budget) and is_limited(user_id) and used(user_id)["tokens"] >= budget
+
+
 def record_sandbox(user_id: str, seconds: float) -> None:
     _add(user_id, sandbox_seconds=seconds)
 

@@ -3,6 +3,7 @@ without starting a turn."""
 from __future__ import annotations
 
 import logging
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +20,17 @@ def parse_command(text: str, bot_id: str = "") -> str | None:
     return stripped if stripped in COMMANDS else None
 
 
+def parse_btw(text: str, bot_id: str = "") -> str | None:
+    """The question in a `!btw <question>` (optionally after an @mention of the bot), ""
+    for a bare `!btw`, else None. Answered by agent.btw, never as steering."""
+    stripped = (text or "").strip()
+    mention = f"<@{bot_id}>" if bot_id else ""
+    if mention and stripped.startswith(mention):
+        stripped = stripped[len(mention):].strip()
+    match = re.match(r"!btw(?:\s+(.*))?$", stripped, re.IGNORECASE | re.DOTALL)
+    return (match.group(1) or "").strip() if match else None
+
+
 def help_text() -> str:
     return "\n".join([
         "*hey, i'm coolton.* mention me in a thread or DM me with anything: questions, code, research, "
@@ -27,6 +39,8 @@ def help_text() -> str:
         "*commands*",
         "• `!help`: this list",
         "• `!stop`: stop everything i'm running in this thread",
+        "• `!btw <question>`: a quick side question about the thread, answered only to you, "
+        "without interrupting what i'm doing",
         "• `!connections`: your MCP servers and model endpoints, with their status",
         "• `!usage`: how much of today's model and sandbox budget you've used",
         "• `!rfc`: the RFC 2i agent rule tags i found in this channel's topic and description, "
