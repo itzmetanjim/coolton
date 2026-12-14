@@ -2675,18 +2675,19 @@ def start_background_subagent(ctx: RunContext[AgentDeps], target: str, task: str
 
 @agent.tool
 def read_subagent_transcript(ctx: RunContext[AgentDeps], transcript_id: str, offset: int = 0) -> str:
-    """Read the full transcript of a subagent run from this thread: its task, what it
-    wrote, every tool call it made and (clipped) results. Use it only when the subagent's
-    report leaves out a detail you need; the id is in the report's "Full transcript" line.
+    """Read the full transcript of a subagent run from this thread (one started for the
+    person you're answering): its task, what it wrote, every tool call it made and
+    (clipped) results. Use it only when the subagent's report leaves out a detail you
+    need; the id is in the report's "Full transcript" line.
 
     Args:
         transcript_id: The id from the report's "Full transcript" line.
         offset: Where to start reading, in characters; a long transcript comes in pages
             and each page says the offset of the next.
     """
-    from agent.subagent_transcripts import read
+    from agent.subagent_transcripts import read, requester_of
 
-    return read(ctx.deps.channel_id, ctx.deps.thread_ts, transcript_id, offset)
+    return read(ctx.deps.channel_id, ctx.deps.thread_ts, transcript_id, offset, requester_of(ctx.deps))
 
 
 _register(

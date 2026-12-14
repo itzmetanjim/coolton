@@ -19,7 +19,7 @@ import re
 from typing import Any
 
 from pydantic_ai import ModelRetry, RunContext
-from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 
 SUMMARY_CHARS = 500  # under history_trim.KEEP_CHARS, so the Summary survives trimming
 
@@ -53,9 +53,12 @@ _FINDINGS_RE = re.compile(r"^\s{0,3}#{1,4}\s*findings\b", re.IGNORECASE | re.MUL
 _FILE_TOOLS = {
     "write_sandbox_file_tool": "path",
     "edit_sandbox_file_tool": "path",
-    "upload_file_from_sandbox": "filepath",
 }
+# Tool calls that post a sandbox file to the thread, and the argument holding its path.
+_UPLOAD_TOOLS = {"upload_file_from_sandbox": "filepath"}
 _LAST_NOTES_CHARS = 6_000
+# The footer lists at most this many paths or jobs of each kind, so it can't crowd out the report.
+_FOOTER_ITEMS = 20
 
 
 def has_summary(text: str) -> bool:
@@ -65,8 +68,16 @@ def has_summary(text: str) -> bool:
 async def check_report(ctx: RunContext[Any], text: str) -> str:
     """The subagent's final text (an output function, like agent.agent.plain_text_reply).
     Without a Summary heading it's sent back once to be rewritten in the format; after
-    that, whatever it writes is accepted."""
+    that, whatever it writes is accepted. So is a reply the retry would fail the run for:
+    one when the run's output retries are used up (an earlier empty reply spends one) or
+    when another model request would go past the subagent's step limit."""
+    from agent.turn_limits import SUBAGENT_REQUEST_LIMIT
+
     if has_summary(text) or getattr(ctx.deps, "report_retry_used", False):
+        return text
+    if ctx.retry >= ctx.max_retries:
+        return text
+    if (getattr(ctx.usage, "requests", 0) or 0) >= SUBAGENT_REQUEST_LIMIT:
         return text
     ctx.deps.report_retry_used = True
     raise ModelRetry("Rewrite your final reply as the report, starting with \"## Summary\". "
@@ -97,10 +108,33 @@ def _call_args(part: ToolCallPart) -> dict:
     return args if isinstance(args, dict) else {}
 
 
+def _returns(messages) -> dict[str, str]:
+    """Each tool call's result text, by tool call id."""
+    out = {}
+    for message in messages or []:
+        if isinstance(message, ModelRequest):
+            for part in message.parts:
+                if isinstance(part, ToolReturnPart):
+                    text = part.model_response_str(wrap_if_error=False)
+                    out[part.tool_call_id] = text if part.outcome == "success" else "Error: " + text
+    return out
+
+
+def _succeeded(result: str | None) -> bool:
+    """A tool call that ran and didn't report an error (the file tools return "Error: ..."
+    and the subagent's tool cap "Refused: ..."); a call with no result never ran."""
+    return result is not None and not result.lstrip().startswith(("Error", "Refused"))
+
+
 def facts(messages, jobs_before: set[str], channel_id: str, thread_ts: str) -> dict:
-    """What the subagent did, read from its messages and the jobs store, not from what it wrote."""
+    """What the subagent did, read from its messages and the jobs store, not from what it
+    wrote. A job counts as its own only if a tool result it got names the job's id: parallel
+    and background subagents share the thread's job list, so "new since it started" alone
+    would credit it with theirs."""
     tool_calls = 0
     files: list[str] = []
+    uploads: list[str] = []
+    returns = _returns(messages)
     for message in messages or []:
         if not isinstance(message, ModelResponse):
             continue
@@ -108,21 +142,36 @@ def facts(messages, jobs_before: set[str], channel_id: str, thread_ts: str) -> d
             if not isinstance(part, ToolCallPart):
                 continue
             tool_calls += 1
-            key = _FILE_TOOLS.get(part.tool_name)
-            path = _call_args(part).get(key) if key else None
-            if isinstance(path, str) and path.strip() and path.strip() not in files:
-                files.append(path.strip())
+            for tools, found in ((_FILE_TOOLS, files), (_UPLOAD_TOOLS, uploads)):
+                key = tools.get(part.tool_name)
+                path = _call_args(part).get(key) if key else None
+                if (isinstance(path, str) and path.strip() and path.strip() not in found
+                        and _succeeded(returns.get(part.tool_call_id))):
+                    found.append(path.strip())
+    results = "\n".join(returns.values())
     now = _thread_jobs(channel_id, thread_ts)
-    jobs = {job_id: command for job_id, command in now.items() if job_id not in jobs_before}
-    return {"tool_calls": tool_calls, "files": files, "jobs": jobs}
+    jobs = {job_id: command for job_id, command in now.items()
+            if job_id not in jobs_before and job_id in results}
+    return {"tool_calls": tool_calls, "files": files, "uploads": uploads, "jobs": jobs}
+
+
+def _listed(paths: list[str]) -> str:
+    shown = ", ".join(f"`{p[:200]}`" for p in paths[:_FOOTER_ITEMS])
+    return shown + (f" and {len(paths) - _FOOTER_ITEMS} more" if len(paths) > _FOOTER_ITEMS else "")
 
 
 def footer(found: dict, transcript_id: str | None) -> str:
     lines = ["## Recorded by coolton", f"- Tool calls: {found.get('tool_calls', 0)}"]
     if found.get("files"):
-        lines.append("- Sandbox files written or edited: " + ", ".join(f"`{p}`" for p in found["files"]))
-    for job_id, command in (found.get("jobs") or {}).items():
+        lines.append("- Sandbox files written or edited with the file tools (shell commands aren't "
+                     "tracked): " + _listed(found["files"]))
+    if found.get("uploads"):
+        lines.append("- Sandbox files posted to the thread: " + _listed(found["uploads"]))
+    jobs = list((found.get("jobs") or {}).items())
+    for job_id, command in jobs[:_FOOTER_ITEMS]:
         lines.append(f"- Still running: background job `{job_id}` ({command[:120]})")
+    if len(jobs) > _FOOTER_ITEMS:
+        lines.append(f"- Still running: {len(jobs) - _FOOTER_ITEMS} more background jobs")
     if transcript_id:
         lines.append(f"- Full transcript: `{transcript_id}` (read it with read_subagent_transcript, "
                      "found through search_tools, if you need more detail than this report)")

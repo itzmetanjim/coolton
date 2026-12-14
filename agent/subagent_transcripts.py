@@ -3,10 +3,14 @@
 agent.subagents.delegate saves every run's messages here under a short id (its report's
 footer names it) and read_subagent_transcript opens it. An id only opens in the thread
 whose turn ran the subagent: the file is keyed by channel and thread too, so a transcript
-never leaks into another conversation. What's stored is a rendered transcript (the task,
-the subagent's text, its tool calls and clipped results), run through agent.redact first:
-tool results are already redacted, but tool-call arguments and model text aren't. A
-transcript is forgotten TTL_SECONDS after it was written.
+never leaks into another conversation. Within that thread it opens only for the person
+whose request ran it: a transcript holds every raw tool result (from their own MCP
+servers, say), where the thread's history only kept the report. What's stored is a
+rendered transcript (the task, the subagent's text, its tool calls and clipped results),
+run through agent.redact first: tool results are already redacted, but tool-call
+arguments and model text aren't. That redaction doesn't alert the admins: nothing is
+posted, and the secret was already reported if it came from a tool result. A transcript
+is forgotten TTL_SECONDS after it was written.
 """
 from __future__ import annotations
 
@@ -75,7 +79,13 @@ def render(messages) -> str:
     return "\n\n".join(lines)
 
 
-def save(channel_id: str, thread_ts: str, target: str, task: str, messages, outcome: str) -> str | None:
+def requester_of(deps) -> str:
+    """The person a run acts for (an automated wake-up's user_id is synthetic)."""
+    return getattr(deps, "on_behalf_of", "") or getattr(deps, "user_id", "") or ""
+
+
+def save(channel_id: str, thread_ts: str, target: str, task: str, messages, outcome: str,
+         requester: str = "") -> str | None:
     """Store a subagent run's transcript; returns its id, or None if there was nothing to
     store or it couldn't be saved."""
     from agent.redact import redact
@@ -88,10 +98,11 @@ def save(channel_id: str, thread_ts: str, target: str, task: str, messages, outc
         _forget_expired()
         save_json(_path(channel_id, thread_ts, transcript_id), {
             "target": target,
-            "task": redact(task[:500], context="subagent transcript"),
+            "task": redact(task[:500], context="subagent transcript", notify=False),
             "outcome": outcome,
+            "requester": requester,
             "timestamp": time.time(),
-            "transcript": redact(text, context="subagent transcript"),
+            "transcript": redact(text, context="subagent transcript", notify=False),
         }, private=True, indent=None)
     except Exception:
         logger.exception("Couldn't save a subagent transcript")
@@ -99,8 +110,8 @@ def save(channel_id: str, thread_ts: str, target: str, task: str, messages, outc
     return transcript_id
 
 
-def read(channel_id: str, thread_ts: str, transcript_id: str, offset: int = 0) -> str:
-    """A page of a transcript saved in this thread, or why it can't be read."""
+def read(channel_id: str, thread_ts: str, transcript_id: str, offset: int = 0, requester: str = "") -> str:
+    """A page of a transcript saved in this thread for `requester`, or why it can't be read."""
     transcript_id = (transcript_id or "").strip().strip("`")
     if not _ID_RE.match(transcript_id):
         return "Error: that isn't a subagent transcript id (it's in the `Full transcript` line of a subagent's report)."
@@ -110,6 +121,9 @@ def read(channel_id: str, thread_ts: str, transcript_id: str, offset: int = 0) -
     if not isinstance(written_at, (int, float)) or time.time() - written_at > TTL_SECONDS:
         return (f"Error: no subagent transcript `{transcript_id}` in this thread. Transcripts open only "
                 "in the thread whose subagent made them, and are kept for 14 days.")
+    if (entry.get("requester") or "") != (requester or ""):
+        return (f"Error: subagent transcript `{transcript_id}` was made for another person's request, so "
+                "it opens only for them. Rely on the subagent's report in this thread instead.")
     text = str(entry.get("transcript") or "")
     offset = max(int(offset or 0), 0)
     if offset >= len(text):
