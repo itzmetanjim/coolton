@@ -14,16 +14,16 @@
       "agent_description": "coolton is a self-improving agent on slack. this one is prod. made by Lily (KitKat)",
       "suggested_prompts": [
         {
+          "title": "What can you do?",
+          "message": "What can you do? Give me a quick tour."
+        },
+        {
           "title": "Search the web",
           "message": "Search the web for the latest on AI agents"
         },
         {
-          "title": "Generate an image",
-          "message": "Generate an image of a mountain lake at sunset"
-        },
-        {
-          "title": "Write code",
-          "message": "Write a Python script to fetch data from an API"
+          "title": "What's running for me?",
+          "message": "What scheduled tasks, triggers and background jobs do I have running?"
         },
         {
           "title": "Summarize",
@@ -35,6 +35,26 @@
       "display_name": "coolton",
       "always_online": true
     },
+    "shortcuts": [
+      {
+        "name": "Ask coolton about this",
+        "type": "message",
+        "callback_id": "ask_coolton_message",
+        "description": "Ask coolton about this message"
+      },
+      {
+        "name": "Explain with coolton",
+        "type": "message",
+        "callback_id": "explain_message",
+        "description": "Explain it, privately in DM"
+      },
+      {
+        "name": "Translate with coolton",
+        "type": "message",
+        "callback_id": "translate_message",
+        "description": "Translate it, privately in DM"
+      }
+    ],
     "unfurl_domains": [
       "2390.proxy.tanjim.org",
       "whiteboard.felix.hackclub.app",
