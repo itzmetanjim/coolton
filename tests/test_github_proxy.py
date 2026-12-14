@@ -400,8 +400,8 @@ def test_forward_never_contacts_an_ambiguous_host(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _send(monkeypatch, path, headers, raw_body):
-    """Push one POST through _forward; returns (what reached GitHub or None, response code)."""
+def _send(monkeypatch, path, headers, raw_body, method="POST"):
+    """Push one request (a POST unless said otherwise) through _forward; returns (what reached GitHub or None, response code)."""
     import io
     from unittest.mock import MagicMock
 
@@ -424,7 +424,7 @@ def _send(monkeypatch, path, headers, raw_body):
     monkeypatch.setattr(gp.requests, "request", fake_request)
     gp.allowlist.add("sandbox-tok")
     handler = gp._Handler.__new__(gp._Handler)
-    handler.command = "POST"
+    handler.command = method
     handler.path = path
     handler.headers = {"Authorization": "Bearer sandbox-tok", "Host": HOST, **headers}
     handler.rfile = io.BytesIO(raw_body)
@@ -449,6 +449,15 @@ def test_a_gzipped_git_request_reaches_github_with_its_encoding(monkeypatch):
 
     assert sent["url"] == "https://github.com/o/r/git-upload-pack" and sent["data"] == body
     assert sent["headers"]["Content-Encoding"] == "gzip" and sent["headers"]["Git-Protocol"] == "version=2"
+
+
+def test_a_conditional_api_request_reaches_github_with_its_etag(monkeypatch):
+    """agent.pr_watch polls with If-None-Match so an unchanged PR answers 304, which doesn't
+    count against the shared account's rate limit; dropping the header made every poll count."""
+    sent, _ = _send(monkeypatch, "/api/v3/repos/o/r/pulls/1", {"If-None-Match": 'W/"abc"'}, b"", method="GET")
+
+    assert sent["url"] == "https://api.github.com/repos/o/r/pulls/1"
+    assert sent["headers"]["If-None-Match"] == 'W/"abc"'
 
 
 def test_gzip_cant_hide_a_forbidden_call_and_other_encodings_are_refused(monkeypatch):

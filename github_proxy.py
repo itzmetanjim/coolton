@@ -665,6 +665,11 @@ class _Handler(BaseHTTPRequestHandler):
             fwd["Content-Encoding"] = self.headers["Content-Encoding"]
         if "Git-Protocol" in self.headers:  # git's protocol v2 handshake
             fwd["Git-Protocol"] = self.headers["Git-Protocol"]
+        # Conditional requests: GitHub answers an unchanged resource with a 304 that doesn't
+        # count against the account's rate limit (agent.pr_watch polls this way).
+        for header in ("If-None-Match", "If-Modified-Since"):
+            if header in self.headers:
+                fwd[header] = self.headers[header]
 
         try:
             req = requests.request(
