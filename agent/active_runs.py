@@ -28,11 +28,23 @@ def mark_run_finished(channel_id: str, thread_ts: str, started_at: float) -> Non
 
 def is_run_active(channel_id: str, thread_ts: str) -> bool:
     """True if a coolton run is currently in flight for this thread."""
+    return started_at(channel_id, thread_ts) is not None
+
+
+def started_at(channel_id: str, thread_ts: str) -> float | None:
+    """When the run in flight for this thread started (time.time()), or None."""
     with _lock:
-        started_at = _active_since.get((channel_id, thread_ts))
-        if started_at is None:
-            return False
-        if time.time() - started_at > _STALE_AFTER_SECONDS:
+        since = _active_since.get((channel_id, thread_ts))
+        if since is None:
+            return None
+        if time.time() - since > _STALE_AFTER_SECONDS:
             del _active_since[(channel_id, thread_ts)]
-            return False
-        return True
+            return None
+        return since
+
+
+def runs_in(channel_id: str) -> dict[str, float]:
+    """thread_ts -> start time of every run in flight in this channel (a DM's threads)."""
+    with _lock:
+        threads = [t for (c, t) in _active_since if c == channel_id]
+    return {t: since for t in threads if (since := started_at(channel_id, t)) is not None}

@@ -26,13 +26,15 @@ logger = logging.getLogger(__name__)
 MAX_PER_THREAD = 3
 _executor = ThreadPoolExecutor(max_workers=12, thread_name_prefix="bg-subagent")
 _lock = threading.Lock()
-_running: dict[str, dict] = {}  # id -> {"channel_id", "thread_ts", "target", "task", "started_at"}
+_running: dict[str, dict] = {}  # id -> {"channel_id", "thread_ts", "target", "task", "owner", "started_at"}
 
 
-def running_in(channel_id: str, thread_ts: str) -> list[dict]:
+def running_in(channel_id: str, thread_ts: str | None) -> list[dict]:
+    """The background subagents running in this thread (thread_ts None: anywhere in the
+    channel, for a DM's threads)."""
     with _lock:
         return [dict(job, id=job_id) for job_id, job in _running.items()
-                if job["channel_id"] == channel_id and job["thread_ts"] == thread_ts]
+                if job["channel_id"] == channel_id and (thread_ts is None or job["thread_ts"] == thread_ts)]
 
 
 def start(target: str, task: str, deps) -> str:
@@ -51,9 +53,9 @@ def start(target: str, task: str, deps) -> str:
             return (f"Error: {MAX_PER_THREAD} background subagents are already running in this thread; "
                     "wait for one to finish, or use delegate_to_subagent and wait for its result.")
         job_id = uuid.uuid4().hex[:8]
+        owner = getattr(deps, "on_behalf_of", "") or deps.user_id
         _running[job_id] = {"channel_id": channel_id, "thread_ts": thread_ts, "target": target,
-                            "task": task, "started_at": time.time()}
-    owner = getattr(deps, "on_behalf_of", "") or deps.user_id
+                            "task": task, "owner": owner, "started_at": time.time()}
     _executor.submit(_run, job_id, target, task, deps, owner)
     return (f"Started background subagent `{job_id}` ({target}). It keeps going after this turn ends; "
             "its result comes back to you as a system note (or wakes you in a new turn), so don't wait "

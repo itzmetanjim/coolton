@@ -143,7 +143,9 @@ def handle_message(
     command = parse_command(text, bot_id)
     if command:
         if is_dm or at_channel_level:
-            respond(client, command, channel_id, user_id, None if is_dm else thread_ts)
+            # !status at a DM's top level covers all its threads.
+            respond(client, command, channel_id, user_id, None if is_dm else thread_ts,
+                    about_thread_ts=thread_ts if not is_dm or event.get("thread_ts") else None)
         return
 
     # !ban / !unban: only handled in a DM, same reasoning as !stop above — a
