@@ -194,6 +194,23 @@ def steered_into_active_run(client, logger, channel_id: str, thread_ts: str, tex
     return True
 
 
+def handle_btw(client, say, event: dict, channel_id: str, thread_ts: str, user_id: str, question: str, *,
+               is_dm: bool, consented: bool = False) -> None:
+    """A `!btw` side question (agent.btw): answered in the background, after the opt-in
+    check (unless the caller already made it) and private_hooks.hold_turn, like a turn."""
+    if not consented:
+        from agent.policy_consent import ensure_consent
+
+        if not ensure_consent(client, say, user_id=user_id, channel_id=channel_id, thread_ts=thread_ts,
+                              message_ts=event["ts"]):
+            return
+    if held_by_private_hooks(client, event, channel_id, thread_ts):
+        return
+    from agent import btw
+
+    btw.start(client, channel_id, thread_ts, user_id, question, is_dm=is_dm)
+
+
 def report_failure(say, logger, event: dict, e: Exception) -> None:
     """run_agent_turn reports its own errors in its plan block (turn.py); this covers a
     failure before or around that call, when no plan block was ever sent."""

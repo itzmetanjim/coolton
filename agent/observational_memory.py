@@ -184,9 +184,11 @@ def _text(content) -> str:
     return str(content)
 
 
-def render_transcript(messages: list[ModelMessage]) -> str:
+def render_transcript(messages: list[ModelMessage], *, tool_details: bool = True) -> str:
     """The messages as dated transcript lines for the Observer: what people said,
-    what coolton said and which tools it called (with a clipped look at results)."""
+    what coolton said and which tools it called (with a clipped look at results).
+    With `tool_details` False, tool calls are named but their arguments and results are
+    left out (agent.btw: a result can hold the requester's own accounts' data)."""
     lines = []
     for message in messages:
         if isinstance(message, ModelResponse):
@@ -194,12 +196,13 @@ def render_transcript(messages: list[ModelMessage]) -> str:
                 if isinstance(part, TextPart) and part.content.strip():
                     lines.append(f"[{_when(message)}] coolton: {part.content.strip()[:_PART_CHAR_LIMIT]}")
                 elif isinstance(part, ToolCallPart):
-                    lines.append(f"[{_when(message)}] coolton called {part.tool_name}({str(part.args)[:_ARGS_CHAR_LIMIT]})")
+                    args = str(part.args)[:_ARGS_CHAR_LIMIT] if tool_details else "…"
+                    lines.append(f"[{_when(message)}] coolton called {part.tool_name}({args})")
         elif isinstance(message, ModelRequest):
             for part in message.parts:
                 if isinstance(part, UserPromptPart):
                     lines.append(f"[{_when(part)}] message: {_text(part.content).strip()[:_PART_CHAR_LIMIT * 2]}")
-                elif isinstance(part, ToolReturnPart):
+                elif isinstance(part, ToolReturnPart) and tool_details:
                     lines.append(f"[{_when(part)}] result of {part.tool_name}: {_text(part.content)[:_PART_CHAR_LIMIT]}")
     return "\n".join(lines)
 

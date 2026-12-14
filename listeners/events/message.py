@@ -11,8 +11,9 @@ from agent import rfc_tags
 from agent.code_channel_store import CODE_CHANNEL_THREAD_TS, is_code_channel
 from agent.leave_thread_store import is_thread_engaged
 from agent.stop_store import is_stop_command
-from listeners.commands import parse_command, respond
+from listeners.commands import parse_btw, parse_command, respond
 from listeners.events.shared import (
+    handle_btw,
     handled_ban_command,
     handled_threadrip_command,
     held_by_private_hooks,
@@ -207,6 +208,11 @@ def handle_message(
         return
 
     pass_to_private_hooks(event)
+
+    # !btw <question>: answered only to the asker (agent.btw), never steered into a run.
+    if (question := parse_btw(text, bot_id)) is not None:
+        handle_btw(client, say, event, channel_id, thread_ts, user_id, question, is_dm=is_dm)
+        return
 
     # In a channel thread coolton follows, a small model first checks the message is
     # meant for it, not people talking among themselves (agent.relevance_gate). While a
