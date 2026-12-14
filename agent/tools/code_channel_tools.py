@@ -12,7 +12,7 @@ import re
 from agent.code_channel_api import call, error_text
 from agent.code_channel_store import (
     canvas_views, forget_canvas_view, forget_view, is_code_channel, remember_canvas_view, remember_view,
-    views as stored_views,
+    views as stored_views, watch_pr,
 )
 from agent.keyed_locks import KeyedLocks
 from agent import thread_status
@@ -142,9 +142,13 @@ def set_view(channel_id: str, view_type: str, view_key: str = "", name: str = ""
         remember_canvas_view(channel_id, view_key, params["canvas_id"], response.get("view_id", ""), name)
     remember_view(channel_id, view_key or view_type, view_type, response.get("view_id", ""),
                   response.get("file_id") or params.get("canvas_id", ""), name)
+    watching = view_type == "pull_request" and watch_pr(channel_id, pr_url)
     added = (f"Tab {'updated' if (response.get('content_version') or 1) > 1 else 'added'}: view_key "
              f"{view_key or view_type}, view_id {response.get('view_id')} (link to it in a message with a "
              f"rich_text channel element whose tab_id is that view_id).")
+    if watching:  # agent.pr_watch
+        added += (" coolton now follows this PR: failing checks and reviews or comments from its collaborators "
+                  "come back here by themselves, and pr_status follows it.")
     return added + _warning_note(response)
 
 

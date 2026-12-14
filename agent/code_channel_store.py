@@ -137,3 +137,80 @@ def is_expected_origin_context(text: str) -> bool:
     created herself (see _linked_origins)."""
     match = _ORIGIN_CONTEXT_RE.match(text or "")
     return bool(match) and (match[1], f"{match[2]}.{match[3]}") in _linked_origins
+
+
+# --- pull requests a code channel follows (agent.pr_watch) ------------------------
+
+_PR_URL_RE = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/(\d+)(?:[/?#].*)?$")
+
+
+def pr_key(pr_url: str) -> str | None:
+    """owner/repo#number for a github.com pull request url, else None."""
+    match = _PR_URL_RE.match((pr_url or "").strip())
+    return f"{match[1]}/{match[2]}#{match[3]}" if match else None
+
+
+def watch_pr(channel_id: str, pr_url: str) -> bool:
+    """Start following a pull request a code channel's PR tab shows, so its checks,
+    reviews and comments reach the channel by themselves (agent.pr_watch). Watching it
+    again keeps what was already seen. False if it isn't a github.com PR or the channel
+    isn't a code channel."""
+    key = pr_key(pr_url)
+    if not key:
+        return False
+    owner_repo, number = key.split("#")
+    with _lock:
+        data = _load()
+        entry = data.get(channel_id)
+        if entry is None:
+            return False
+        prs = entry.setdefault("prs", {})
+        if key not in prs:
+            prs[key] = {"url": pr_url.strip(), "repo": owner_repo, "number": int(number), "started_at": time.time()}
+            _save(data)
+        return True
+
+
+def watched_prs() -> list[tuple[str, str, str, dict]]:
+    """(channel_id, channel owner_id, pr key, pr state) for every pull request followed."""
+    with _lock:
+        data = _load()
+    return [(channel_id, entry.get("owner_id") or "", key, dict(pr))
+            for channel_id, entry in data.items() if isinstance(entry, dict)
+            for key, pr in (entry.get("prs") or {}).items() if isinstance(pr, dict)]
+
+
+def update_pr(channel_id: str, key: str, pr: dict) -> None:
+    """Save a followed pull request's state, unless it stopped being followed meanwhile."""
+    with _lock:
+        data = _load()
+        prs = (data.get(channel_id) or {}).get("prs") or {}
+        if key in prs:
+            prs[key] = pr
+            _save(data)
+
+
+def unwatch_pr(channel_id: str, key: str) -> None:
+    with _lock:
+        data = _load()
+        prs = (data.get(channel_id) or {}).get("prs") or {}
+        if prs.pop(key, None) is not None:
+            _save(data)
+
+
+def take_pr_wake(channel_id: str, cap: int) -> bool:
+    """Count one automatic pull request wake-up in this channel today (UTC), or False
+    when it already had `cap` of them."""
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    with _lock:
+        data = _load()
+        entry = data.get(channel_id)
+        if entry is None:
+            return False
+        wakes = entry.get("pr_wakes") if isinstance(entry.get("pr_wakes"), dict) else {}
+        count = wakes.get("count", 0) if wakes.get("day") == today else 0
+        if count >= cap:
+            return False
+        entry["pr_wakes"] = {"day": today, "count": count + 1}
+        _save(data)
+        return True
