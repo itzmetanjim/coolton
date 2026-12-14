@@ -208,7 +208,7 @@ def handle_btw(client, say, event: dict, channel_id: str, thread_ts: str, user_i
         return
     from agent import btw
 
-    btw.start(client, channel_id, thread_ts, user_id, question, is_dm=is_dm)
+    btw.start(client, channel_id, thread_ts, user_id, question, is_dm=is_dm, in_thread=bool(event.get("thread_ts")))
 
 
 def report_failure(say, logger, event: dict, e: Exception) -> None:

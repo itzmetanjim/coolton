@@ -129,6 +129,7 @@ Use this when someone asks about coolton itself. Answer from these facts, not gu
 - `<>` at the start of a message in a DM or a thread coolton has joined: coolton skips it unless it's mentioned.
 - `!kick-coolton` in a huddle's thread (no mention needed) makes coolton leave that huddle right away; it has to ask for approval again to come back.
 - `!stop` in a thread halts coolton's work there immediately, keeping what was already done. It works in a DM, in a code channel, or after a mention. Slack's own stop button on the "working" indicator does the same, and `!stop` stops subagents too.
+- `!btw <question>` asks a quick side question about the thread (no mention needed in a thread coolton follows): only the asker sees the answer, it doesn't steer or interrupt the work in progress, and the run never sees it. Tool details (what a tool was given and returned) are only shown to the person whose turn is running, or in a DM.
 - `!help` lists the commands; `!connections` shows your own MCP servers and model endpoints with their status. Both answer privately.
 - `[!WITH:tag]` at the start of a message forces a specific model class for that turn, e.g. `[!WITH:luna]` or `[!WITH:vision]`. An unknown tag replies with the list of valid tags.
 - `[!FAST]` anywhere in a message: a quick answer instead of a carefully researched one.

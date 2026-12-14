@@ -181,3 +181,22 @@ def test_another_bot_is_named_not_just_its_id(monkeypatch):
     assert _texts([_to_model_message(client, profile, {}, "UBOT")]) == ["[other bot] gorkie-dev (UB1):\ndone"]
     assert _texts([_to_model_message(client, by_user, {}, "UBOT")]) == ["[other bot] kyto (UB2):\nworking"]
 
+
+
+def test_btw_side_questions_stay_out_of_thread_context(monkeypatch):
+    """A `!btw` was answered only to its asker (agent.btw): the next turn mustn't see it
+    as a question nobody answered."""
+    monkeypatch.setenv("COOLTON_BOT_ID", "UBOT")
+    client = _client_with_messages([
+        {"ts": "1.0", "user": "U1", "text": "thread starter"},
+        {"ts": "6.0", "user": "U2", "text": "!btw what's that error?"},
+        {"ts": "7.0", "user": "U2", "text": "<@UBOT> !btw which file?"},
+        {"ts": "8.0", "user": "U3", "text": "new point from Carol, btw"},
+    ])
+
+    first = build_thread_context(client, "C1", "1.0", exclude_ts=None)
+    unseen = build_unseen_messages(client, "C1", "1.0", "5.0", exclude_ts=None, history=[])
+
+    assert [m.parts[0].content for m in first] == ["U1 (Alice):\nthread starter",
+                                                   "U3 (Alice):\nnew point from Carol, btw"]
+    assert _texts(unseen)[1:] == ["U3 (Alice):\nnew point from Carol, btw"]

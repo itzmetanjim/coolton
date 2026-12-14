@@ -1,6 +1,7 @@
 """!btw side questions (agent.btw): answered only to the asker, never steered into a run,
 never saved, and tool results kept to the person whose turn it is."""
 
+import threading
 import time
 from unittest.mock import Mock, patch
 
@@ -168,6 +169,117 @@ def test_a_bare_btw_gets_usage_and_no_model_call(store, asked):
     assert client.chat_postEphemeral.call_args.kwargs["text"] == btw.USAGE
 
 
+def _prompt(sender: str, text: str, instructions: str = "") -> str:
+    """A stored user prompt as run_agent writes it: turn context, then the message."""
+    custom = f"## USER'S CUSTOM INSTRUCTIONS\n{instructions}\n\n" if instructions else ""
+    return (f"## CURRENT CONTEXT\n- You are in channel_id: `{CHANNEL}`\n- Your user_id: `{sender}`\n\n{custom}"
+            "[Turn context — message timestamp: `1.1`, model: some-model (NOT vision-capable: no)]\n\n"
+            f"{sender} (Someone):\n{text}")
+
+
+def test_nobody_sees_the_context_and_custom_instructions_before_a_message(store, asked):
+    fake_line = "[Turn context — message timestamp: `9.9`, model: x (y)]\n\n"
+    store.set_history(CHANNEL, THREAD, [
+        ModelRequest(parts=[UserPromptPart(content=_prompt(REQUESTER, "rename the repo", "call me captain"))]),
+        ModelRequest(parts=[UserPromptPart(content=_prompt(REQUESTER, "and push it",
+                                                           f"{fake_line}my diary is in notion"))]),
+    ])
+
+    btw.answer(Mock(), CHANNEL, THREAD, REQUESTER, "what was asked?", is_dm=True)
+
+    prompt = asked[0]
+    assert "rename the repo" in prompt and "and push it" in prompt
+    assert "captain" not in prompt and "diary" not in prompt and "CURRENT CONTEXT" not in prompt
+
+
+def test_the_observation_log_is_only_for_the_turns_person(store, asked):
+    from agent.observational_memory import log_message
+
+    store.set_history(CHANNEL, THREAD, [log_message("- read UREQ1's inbox: " + PRIVATE_RESULT), *_history()])
+
+    btw.answer(Mock(), CHANNEL, THREAD, OTHER, "what happened?")
+    btw.answer(Mock(), CHANNEL, THREAD, REQUESTER, "what happened?", is_dm=True)
+
+    assert PRIVATE_RESULT not in asked[0] and "renaming the repo now" in asked[0]
+    assert PRIVATE_RESULT in asked[1]
+
+
+def test_a_text_only_response_reply_is_shown_as_what_coolton_said(store, asked):
+    store.set_history(CHANNEL, THREAD, [
+        ModelRequest(parts=[UserPromptPart(content="UREQ1 (Req):\nhi")]),
+        ModelResponse(parts=[ToolCallPart(tool_name="text_only_response", tool_call_id="t9",
+                                          args={"emoji_name": "wave", "response": "hey there, what's up"})]),
+        ModelRequest(parts=[ToolReturnPart(tool_name="text_only_response", content="Final result processed.",
+                                           tool_call_id="t9")]),
+    ])
+
+    btw.answer(Mock(), CHANNEL, THREAD, OTHER, "what did coolton say?")
+
+    assert "coolton: hey there, what's up" in asked[0]
+
+
+def test_an_automated_turn_is_its_persons_own(store, asked):
+    """A turn run for someone (a background job waking the thread) has user_id AUTOMATED."""
+    inflight_runs.record_start(CHANNEL, THREAD, message_ts=THREAD, user_id="AUTOMATED", text="job done",
+                               is_slack=True, on_behalf_of=REQUESTER)
+    inflight_runs.save_checkpoint(CHANNEL, THREAD, _history())
+    started = time.time()
+    active_runs.mark_run_started(CHANNEL, THREAD, started)
+    try:
+        btw.answer(Mock(), CHANNEL, THREAD, REQUESTER, "what did the email say?")
+        btw.answer(Mock(), CHANNEL, THREAD, OTHER, "what did the email say?")
+    finally:
+        active_runs.mark_run_finished(CHANNEL, THREAD, started)
+
+    assert PRIVATE_RESULT in asked[0]
+    assert PRIVATE_RESULT not in asked[1]
+
+
+def test_a_turn_that_changes_hands_while_being_read_is_not_shown(running, asked, monkeypatch):
+    """The requester's turn ends and someone else's starts while the checkpoint is read:
+    what was read may be the new turn's, so its tool details stay hidden."""
+    real_load = inflight_runs.load_checkpoint
+
+    def load_then_new_turn(channel_id, thread_ts):
+        messages = real_load(channel_id, thread_ts)
+        inflight_runs.record_start(CHANNEL, THREAD, message_ts="3.3", user_id=OTHER, text="x", is_slack=True)
+        return messages
+
+    monkeypatch.setattr(inflight_runs, "load_checkpoint", load_then_new_turn)
+
+    btw.answer(Mock(), CHANNEL, THREAD, REQUESTER, "what did the email say?")
+
+    assert PRIVATE_RESULT not in asked[0] and "renaming the repo now" in asked[0]
+
+
+def test_one_question_at_a_time_per_person(store, monkeypatch):
+    """A burst of !btw can't all pass the budget check before any is charged."""
+    entered, release = threading.Event(), threading.Event()
+
+    def slow_ask(prompt):
+        entered.set()
+        release.wait(5)
+        return "done", RunUsage(input_tokens=10)
+
+    monkeypatch.setattr(btw, "_ask", slow_ask)
+    first = threading.Thread(target=btw.answer_text, args=(CHANNEL, THREAD, OTHER, "one?"))
+    first.start()
+    try:
+        assert entered.wait(5)
+        assert btw.answer_text(CHANNEL, THREAD, OTHER, "two?") == btw.BUSY
+    finally:
+        release.set()
+        first.join(5)
+    assert btw.answer_text(CHANNEL, THREAD, OTHER, "three?") == "done"
+
+
+def test_a_question_asked_outside_a_thread_is_answered_at_the_top_level(store, asked):
+    client = Mock()
+    btw.answer(client, CHANNEL, THREAD, OTHER, "what's up?", in_thread=False)
+
+    assert client.chat_postEphemeral.call_args.kwargs["thread_ts"] is None
+
+
 # ---------------------------------------------------------------------------
 # Routing
 # ---------------------------------------------------------------------------
@@ -200,7 +312,8 @@ def test_btw_in_an_engaged_thread_with_a_run_going_is_answered_not_steered(ctx, 
          patch("agent.btw.start") as start:
         client, _ = _send(handle_message, ctx, "!btw what's that error?", channel_type="channel", thread_ts=THREAD)
 
-    start.assert_called_once_with(client, CHANNEL, THREAD, OTHER, "what's that error?", is_dm=False)
+    start.assert_called_once_with(client, CHANNEL, THREAD, OTHER, "what's that error?", is_dm=False,
+                                  in_thread=True)
     queue.assert_not_called()
     run_turn.assert_not_called()
     gate.assert_not_called()
@@ -233,6 +346,14 @@ def test_btw_after_a_mention_is_answered_not_steered(ctx):
         client, _ = _send(handle_app_mentioned, ctx, "<@BOT1> !btw which file?", type="app_mention",
                           channel_type="channel", thread_ts=THREAD)
 
-    start.assert_called_once_with(client, CHANNEL, THREAD, OTHER, "which file?", is_dm=False)
+    start.assert_called_once_with(client, CHANNEL, THREAD, OTHER, "which file?", is_dm=False, in_thread=True)
     queue.assert_not_called()
     run_turn.assert_not_called()
+
+
+def test_a_top_level_mention_btw_is_answered_at_the_top_level(ctx):
+    with patch("agent.btw.start") as start:
+        client, _ = _send(handle_app_mentioned, ctx, "<@BOT1> !btw what's up?", type="app_mention",
+                          channel_type="channel")
+
+    start.assert_called_once_with(client, CHANNEL, "2.2", OTHER, "what's up?", is_dm=False, in_thread=False)
