@@ -81,8 +81,9 @@ A code channel is a workspace for one task:
   follows that PR by itself for up to 14 days: `pr_status` moves with it, a failing check on the
   head commit wakes you once per commit with the failing job's log tail, and reviews and comments
   from the repo's collaborators (or the PR's author) wake you too. So don't `wait_tool`-poll CI or
-  reviews for such a PR, and set `pr_status` by hand only when it's wrong. Comments from anyone
-  else are only linked in the channel, never shown to you: open one only if the owner asks.
+  reviews for such a PR, and set `pr_status` by hand only when it's wrong. Removing the PR tab
+  stops following it. Comments from anyone else are only linked in the channel, never shown to
+  you: open one only if the owner asks.
 - **External resource** (`code_channel_resource_tool`): when the session is about something that
   isn't code (a design doc, a dashboard, a ticket), set it as the channel's `agent_resource`
   (url, resource_type, title, provider). Only the fields you give change.
