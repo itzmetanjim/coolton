@@ -14,6 +14,7 @@ before anything touches Slack or a store, so they cost next to nothing.
 """
 from __future__ import annotations
 
+import html
 import os
 import time
 from logging import Logger
@@ -22,7 +23,7 @@ from types import SimpleNamespace
 from agent import rfc_tags
 
 # Subtypes of the edited message itself that are someone writing (as in message.py).
-_WRITTEN_SUBTYPES = {None, "file_share", "thread_broadcast"}
+WRITTEN_SUBTYPES = {None, "file_share", "thread_broadcast"}
 # What steering shows of the message before the edit.
 _OLD_TEXT_LIMIT = 500
 REANSWER_PURPOSE = "edit_reanswer"
@@ -37,23 +38,32 @@ def _is_real_edit(new: dict, old: dict) -> bool:
     return bool(
         new.get("user") and new.get("ts")
         and not new.get("bot_id")
-        and new.get("subtype") in _WRITTEN_SUBTYPES
+        and new.get("subtype") in WRITTEN_SUBTYPES
         and "edited" in new
+        # Its author's edit, not an admin rewriting someone else's message.
+        and (new["edited"] or {}).get("user", new.get("user")) == new.get("user")
         and (new.get("text") or "") != (old.get("text") or "")
         and new["user"] not in _coolton_user_ids()
     )
 
 
-def _is_command(text: str) -> bool:
-    """An edit that turns a message into a !command never runs it, or steers with it."""
+def never_taken(text: str) -> bool:
+    """An edit that turns a message into a !command never runs it, or steers with it. Nor
+    does one into what message.py never answers without a mention: a "<>" message, or an
+    @channel / @here / user-group ping."""
     from agent.ban_store import parse_ban_command
     from agent.stop_store import is_stop_command
     from agent.thread_rip import parse_threadrip
     from listeners.commands import parse_command
+    from listeners.events.message import PING_GROUP_MENTION_RE
 
     bot_id = os.environ.get("COOLTON_BOT_ID", "")
-    return bool(is_stop_command(text, bot_id) or parse_command(text, bot_id)
-                or parse_ban_command(text, bot_id) or parse_threadrip(text, bot_id)[0])
+    if is_stop_command(text, bot_id) or parse_command(text, bot_id) \
+            or parse_ban_command(text, bot_id) or parse_threadrip(text, bot_id)[0]:
+        return True
+    mentioned = bool(bot_id) and f"<@{bot_id}>" in text
+    return not mentioned and bool(html.unescape(text.strip()).startswith("<>")
+                                  or PING_GROUP_MENTION_RE.search(text))
 
 
 def steering_text(old_text: str, new_text: str) -> str:
@@ -69,7 +79,7 @@ def handle_edit(client, context, event: dict, logger: Logger) -> None:
         return
     new_text, old_text = new.get("text") or "", old.get("text") or ""
     # An aside (##, ;;) is never read, before or after the edit.
-    if rfc_tags.ignored_text(new_text) or rfc_tags.ignored_text(old_text) or _is_command(new_text):
+    if rfc_tags.ignored_text(new_text) or rfc_tags.ignored_text(old_text) or never_taken(new_text):
         return
 
     channel_id = event.get("channel") or getattr(context, "channel_id", "") or ""
@@ -86,6 +96,10 @@ def handle_edit(client, context, event: dict, logger: Logger) -> None:
     thread_ts = CODE_CHANNEL_THREAD_TS if at_channel_level else (new.get("thread_ts") or new["ts"])
 
     if not is_dm and rfc_tags.enforce(channel_id):
+        return
+    # A huddle's thread is its voice session's chat (message.py), not a text conversation.
+    from agent import huddle
+    if not is_dm and huddle.session_for(channel_id, thread_ts) is not None:
         return
     from agent.policy_consent import has_consent
     if not has_consent(user_id):
@@ -127,6 +141,9 @@ def _offer_reanswer(client, logger, channel_id: str, thread_ts: str, message_ts:
     entry = answered_messages.recent(channel_id, message_ts)
     if not entry or entry["user_id"] != user_id:
         return
+    # The conversation coolton answered it in: a code channel's channel-level message
+    # someone later replied to in a thread now carries that thread's ts instead.
+    thread_ts = entry["thread_ts"]
     # The button's value is signed (agent.signing); with no secret nothing would verify.
     if not os.environ.get("COOLTON_WEB_SECRET"):
         return
