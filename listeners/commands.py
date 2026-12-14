@@ -1,4 +1,4 @@
-"""`!help`, `!connections`, `!rfc` and `!usage`: chat commands answered ephemerally, like `!stop`,
+"""`!help`, `!connections`, `!rfc`, `!usage` and `!status`: chat commands answered ephemerally, like `!stop`,
 without starting a turn."""
 from __future__ import annotations
 
@@ -6,7 +6,8 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-COMMANDS = ("!help", "!connections", "!rfc", "!usage")
+COMMANDS = ("!help", "!connections", "!rfc", "!usage", "!status")
+_SAME = object()
 
 
 def parse_command(text: str, bot_id: str = "") -> str | None:
@@ -27,6 +28,8 @@ def help_text() -> str:
         "*commands*",
         "• `!help`: this list",
         "• `!stop`: stop everything i'm running in this thread",
+        "• `!status`: what i have going in this thread (a reply, background work, waits, "
+        "schedules, triggers), without interrupting it",
         "• `!connections`: your MCP servers and model endpoints, with their status",
         "• `!usage`: how much of today's model and sandbox budget you've used",
         "• `!rfc`: the RFC 2i agent rule tags i found in this channel's topic and description, "
@@ -94,8 +97,28 @@ def connections_text(user_id: str) -> str:
     return "\n".join(lines)
 
 
-def respond(client, command: str, channel_id: str, user_id: str, thread_ts: str | None) -> None:
-    if command == "!rfc":
+def status_text(channel_id: str, thread_ts: str | None, user_id: str) -> str:
+    """`!status`: what coolton has going in the thread (agent.thread_activity), then the
+    asker's own budget. thread_ts None covers a whole DM."""
+    from agent.thread_activity import render, snapshot
+
+    text = render(snapshot(channel_id, thread_ts, user_id))
+    try:
+        from agent.usage_budget import summary_text
+
+        text += "\n\n" + summary_text(user_id)
+    except Exception:
+        logger.exception("!status: couldn't read %s's usage", user_id)
+    return text
+
+
+def respond(client, command: str, channel_id: str, user_id: str, thread_ts: str | None,
+            about_thread_ts=_SAME) -> None:
+    """Post `command`'s answer ephemerally in thread_ts. `!status` reports on about_thread_ts
+    (default thread_ts; None for a whole DM)."""
+    if command == "!status":
+        text = status_text(channel_id, thread_ts if about_thread_ts is _SAME else about_thread_ts, user_id)
+    elif command == "!rfc":
         from agent.rfc_tags import report
 
         text = report(channel_id)

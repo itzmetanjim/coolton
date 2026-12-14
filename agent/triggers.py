@@ -131,6 +131,14 @@ def user_triggers(user_id: str) -> list[dict]:
         return [dict(t, description=_describe(t)) for t in _load() if t["user_id"] == user_id]
 
 
+def in_thread(origin_channel: str, origin_thread: str | None) -> list[dict]:
+    """Unfired triggers that will run in this thread (origin_thread None: anywhere in the
+    channel), for !status."""
+    with _lock:
+        return [dict(t, description=_describe(t)) for t in _load() if t.get("origin_channel") == origin_channel
+                and (origin_thread is None or t.get("origin_thread") == origin_thread)]
+
+
 def cancel(user_id: str, trigger_id: str) -> str:
     with _lock:
         triggers = _load()
