@@ -64,7 +64,7 @@ TOOL_GROUPS: dict[str, tuple[str, frozenset[str]]] = {
         "update_slack_bot_manifest_tool", "wrangler_bot_deploy_tool"})),
     "scheduled_tasks": ("Does this involve doing something on a schedule: a recurring task (every day, every week, every hour, a cron job), or when a message gets some number of replies or reactions (a trigger), or listing, changing, pausing, resuming, cancelling or deleting scheduled tasks or triggers?", frozenset({
         "create_scheduled_task_tool", "list_scheduled_tasks_tool", "pause_scheduled_task_tool",
-        "resume_scheduled_task_tool", "delete_scheduled_task_tool",
+        "resume_scheduled_task_tool", "delete_scheduled_task_tool", "complete_scheduled_task_tool",
         "create_trigger_tool", "list_triggers_tool", "cancel_trigger_tool"})),
     "code_channels": ("Does this involve a code channel: creating one, or working in one (its tabs, context bar, session status, pull request status, external resource, canvas, slash commands, renaming or archiving it)?", frozenset({
         "create_code_channel_tool", "code_channel_create_view_tool", "code_channel_list_views_tool",

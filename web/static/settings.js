@@ -412,7 +412,9 @@
     if (!scheduled.length) tasks.append(h('p', { class: 'set-empty', text: 'No scheduled tasks. Ask coolton to do something on a schedule.' }));
     for (const t of scheduled) {
       const id = encodeURIComponent(t.id);
-      const state = t.paused ? 'paused' : (t.next_run_at ? `next ${when(t.next_run_at)}` : 'active');
+      let state = t.paused ? 'paused' : (t.next_run_at ? `next ${when(t.next_run_at)}` : 'active');
+      if (t.quiet) state += ' · quiet';
+      if (t.until) state += ` · until: ${t.until}`;
       tasks.append(h('div', { class: 'set-item' },
         h('div', { class: 'set-item-main' },
           h('div', { class: 'set-item-title', text: t.prompt }),

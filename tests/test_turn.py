@@ -801,3 +801,68 @@ def test_a_stop_while_the_reply_was_being_written_drops_the_reply(mocks, monkeyp
     mocks.say_stream.assert_not_called()
     turn.conversation_store.set_history.assert_called_once()
     assert turn.conversation_store.set_history.call_args.args[2] == ["request"]
+
+
+def _run_quiet_turn(mocks):
+    return turn.run_agent_turn(
+        client=mocks.client, say_stream=mocks.say_stream, say=mocks.say, logger=mocks.logger,
+        channel_id="C1", thread_ts="1.1", message_ts="1.1", user_id="U1", user_token=None,
+        text="[SYSTEM: scheduled task t1 fired.]\ncheck", history=None, quiet=True, scheduled_task_id="t1",
+    )
+
+
+def test_a_quiet_scheduled_run_that_skips_leaves_nothing_in_the_thread(mocks):
+    import agent.plan_block as pb
+
+    def fake_run_agent(text, deps, message_history=None, images=None, resume_from=None):
+        deps.should_skip = True
+        deps.halt_reason = "skip"
+        return SimpleNamespace(output="", all_messages=lambda: [])
+
+    turn.run_agent.side_effect = fake_run_agent
+    outcome = _run_quiet_turn(mocks)
+
+    assert outcome == "skipped"
+    pb.send_plan_message.assert_not_called()
+    mocks.say_stream.assert_not_called()
+    mocks.say.assert_not_called()
+    statuses = [c.kwargs["json"]["status"] for c in mocks.client.api_call.call_args_list
+                if c.args[0] == "agents.sessions.setStatus"]
+    assert "processing" not in statuses
+    kwargs = turn.AgentDeps.call_args.kwargs
+    assert kwargs["quiet"] is True and kwargs["scheduled_task_id"] == "t1"
+
+
+def test_a_quiet_scheduled_run_with_a_report_posts_only_the_reply(mocks):
+    import agent.plan_block as pb
+
+    outcome = _run_quiet_turn(mocks)
+
+    assert outcome == "ok"
+    pb.send_plan_message.assert_not_called()
+    mocks.say_stream.return_value.append.assert_called_once_with(markdown_text="Here is the answer.")
+
+
+def test_run_agent_turn_reports_how_it_ended(mocks):
+    assert _run_turn_outcome(mocks) == "ok"
+
+    def stopped(text, deps, message_history=None, images=None, resume_from=None):
+        deps.should_skip = True
+        deps.halt_reason = "!stop requested"
+        return SimpleNamespace(output="", all_messages=lambda: [])
+
+    turn.run_agent.side_effect = stopped
+    assert _run_turn_outcome(mocks) == "stopped"
+
+    turn.run_agent.side_effect = RuntimeError("boom")
+    with patch("agent.admin_alerts.notify_admin"):
+        outcome = _run_turn_outcome(mocks)
+    assert outcome.startswith("error: ") and "boom" not in outcome
+
+
+def _run_turn_outcome(mocks):
+    return turn.run_agent_turn(
+        client=mocks.client, say_stream=mocks.say_stream, say=mocks.say, logger=mocks.logger,
+        channel_id="C1", thread_ts="1.1", message_ts="111.111", user_id="U1", user_token=None,
+        text="hello", history=None,
+    )
