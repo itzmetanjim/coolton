@@ -23,7 +23,8 @@ What happened in the call (what people said and typed, what coolton got to say b
 anyone cut in, its tasks) is kept as a transcript, saved as one message in the huddle
 thread's stored history (thread_context), so coolton remembers the call when it's
 mentioned there later. It's saved every half minute while the call goes on, so a restart
-mid-call loses little, and each save replaces the last.
+mid-call loses little, and each save replaces the last. When coolton leaves, the
+transcript also becomes a notes canvas in the thread (agent.huddle.notes).
 """
 from __future__ import annotations
 
@@ -175,6 +176,9 @@ class HuddleSession:
         self._transcript_saved = 0
         self._last_save = 0.0
         self._joined_at: float | None = None
+        # Someone typed !no-notes in the thread (or coolton is restarting): no notes canvas
+        # when it leaves (agent.huddle.notes).
+        self.notes_off = False
 
     # -- lifecycle ---------------------------------------------------------------------
 
@@ -207,6 +211,7 @@ class HuddleSession:
             f"{'started' if self.started else 'joined'} the huddle :wave: while I'm here, what's said in the "
             "call is transcribed (by Deepgram) so I can answer, and everyone in it is covered by the "
             f"<{POLICY_URL}|coolton policy>. Say \"coolton\" to talk to me, or type in this thread. "
+            "When I leave, I post notes from the call here (type `!no-notes` to skip them). "
             "Type `!kick-coolton` here to make me leave."
         )
         self._joined_at = time.time()
@@ -214,7 +219,8 @@ class HuddleSession:
         self._log("coolton joined the huddle")
         self._speak(_GREETING)
 
-    async def stop(self, reason: str) -> None:
+    async def stop(self, reason: str, *, kicked: bool = False) -> None:
+        """Leave the huddle. `kicked`: someone typed !kick-coolton, so no notes either."""
         if self._stopping:
             return
         self._stopping = True
@@ -237,6 +243,16 @@ class HuddleSession:
         self._log(f"coolton left the huddle: {reason}")
         await self._save_transcript()
         self._executor.shutdown(wait=False)
+        try:
+            from agent.huddle import notes
+
+            notes.start(
+                self.client, channel_id=self.channel_id, thread_ts=self.thread_ts, requester_id=self.requester_id,
+                lines=list(self._transcript), joined_at=self._joined_at, names=dict(self._names),
+                record_header=self._record_header, kicked=kicked, notes_off=self.notes_off,
+            )
+        except Exception:
+            logger.exception("Couldn't start the huddle notes")
         if self._on_closed:
             self._on_closed(self)
 
