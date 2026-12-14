@@ -121,3 +121,19 @@ def test_a_trigger_written_by_another_process_is_seen(store, monkeypatch):
     triggers.on_reaction(client, {"reaction": "eyes", "item": {"type": "message", "channel": "C0WATCH", "ts": "1700000000.123456"}})
     assert [t["id"] for t in store] == ["ext"]
 
+
+def test_cooltons_own_reactions_dont_count(store, monkeypatch):
+    monkeypatch.setenv("COOLTON_BOT_ID", "UBOT")
+    monkeypatch.setenv("COOLTON_USER_ID", "UCU")
+    make(count=2)
+    client = Mock()
+    client.reactions_get.return_value = {"message": {"reactions": [
+        {"name": "+1", "count": 3, "users": ["UBOT", "UCU", "U5"]}]}}
+    event = {"reaction": "+1", "item": {"type": "message", "channel": "C0WATCH", "ts": "1700000000.123456"}}
+    triggers.on_reaction(client, event)
+    assert store == []  # only U5's counts
+    client.reactions_get.return_value = {"message": {"reactions": [
+        {"name": "+1", "count": 4, "users": ["UBOT", "UCU", "U5", "U6"]}]}}
+    triggers.on_reaction(client, event)
+    assert len(store) == 1
+
