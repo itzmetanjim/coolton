@@ -403,13 +403,15 @@ def test_fire_task_runs_a_real_turn_threaded_off_the_banner(tmp_files, monkeypat
     assert len(submitted) == 1
     fn, args = submitted[0]
     assert fn is scheduler._run_scheduled_turn
-    client, channel_id, thread_ts, message_ts, user_id, prompt = args
+    client, channel_id, thread_ts, message_ts, user_id, prompt, quiet, ran_task_id = args
     assert channel_id == "C1"
     # No origin thread_ts was given, so the banner's own ts starts the thread.
     assert thread_ts == "555.1"
     assert message_ts == "555.1"
     assert user_id == OWNER
+    # A plain (loud, endless) task's turn gets its prompt as written.
     assert prompt == "do the thing"
+    assert quiet is False and ran_task_id == task_id
 
 
 def test_fire_task_uses_the_origin_thread_ts_when_the_task_has_one(tmp_files, monkeypatch):
@@ -672,3 +674,181 @@ def test_user_tasks_lists_only_their_own(tmp_files):
     tasks = scheduler.user_tasks("U1")
     assert [t["prompt"] for t in tasks] == ["post the standup"]
     assert tasks[0]["paused"] is False and tasks[0]["cron"] == "0 9 * * 1-5"
+
+
+# ---------------------------------------------------------------------------
+# Quiet tasks and stop conditions
+# ---------------------------------------------------------------------------
+
+
+def _fire_setup(monkeypatch, post_ts="555.1", code_channels=(), active=()):
+    """Stub everything _fire_task touches outside the store; returns (posts, submitted)."""
+    monkeypatch.setattr(scheduler, "_scheduler", None)
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+    monkeypatch.setattr("agent.code_channel_store.is_code_channel", lambda c: c in code_channels)
+    monkeypatch.setattr("agent.active_runs.is_run_active", lambda c, t: (c, t) in active)
+    posts = _fake_web_client(monkeypatch, post_result={"ok": True, "ts": post_ts})
+    submitted = []
+    monkeypatch.setattr(scheduler._task_executor, "submit", lambda fn, *a: submitted.append(a))
+    return posts, submitted
+
+
+def test_a_quiet_task_in_a_thread_fires_with_no_banner_and_a_quiet_turn(tmp_files, monkeypatch):
+    scheduler.create_scheduled_task(OWNER, "C1", "1.1", "check the build", "0 9 * * *", quiet=True)
+    task_id = scheduler._load_tasks()["tasks"][0]["id"]
+    posts, submitted = _fire_setup(monkeypatch)
+
+    scheduler._fire_task(task_id)
+
+    assert posts == []
+    _client, channel_id, thread_ts, message_ts, user_id, prompt, quiet, ran_task_id = submitted[0]
+    assert (channel_id, thread_ts, message_ts, user_id) == ("C1", "1.1", "1.1", OWNER)
+    assert quiet is True and ran_task_id == task_id
+    assert "skip()" in prompt and prompt.endswith("\ncheck the build")
+    assert scheduler._load_tasks()["tasks"][0]["last_run_at"] is not None
+
+
+def test_a_quiet_channel_level_task_starts_one_thread_and_keeps_using_it(tmp_files, monkeypatch):
+    scheduler.create_scheduled_task(OWNER, "C1", "", "check the build", "0 9 * * *", quiet=True)
+    task_id = scheduler._load_tasks()["tasks"][0]["id"]
+    posts, submitted = _fire_setup(monkeypatch, post_ts="700.1")
+
+    scheduler._fire_task(task_id)
+    scheduler._fire_task(task_id)
+
+    assert len(posts) == 1 and posts[0]["thread_ts"] is None  # one banner, at channel level
+    assert scheduler._load_tasks()["tasks"][0]["thread_ts"] == "700.1"
+    assert [a[2] for a in submitted] == ["700.1", "700.1"]
+
+
+def test_a_code_channel_task_stays_at_channel_level(tmp_files, monkeypatch):
+    """thread_ts "" in a code channel is its one channel-level conversation: firing
+    must not move the task's turn into a new thread off the banner."""
+    scheduler.create_scheduled_task(OWNER, "CCODE", "", "status", "0 9 * * *")
+    task_id = scheduler._load_tasks()["tasks"][0]["id"]
+    posts, submitted = _fire_setup(monkeypatch, post_ts="800.1", code_channels={"CCODE"})
+
+    scheduler._fire_task(task_id)
+
+    assert len(posts) == 1 and posts[0]["thread_ts"] is None
+    _client, _channel, thread_ts, message_ts, *_ = submitted[0]
+    assert thread_ts == "" and message_ts == "800.1"
+
+
+def test_a_task_whose_thread_is_still_running_skips_this_run(tmp_files, monkeypatch):
+    scheduler.create_scheduled_task(OWNER, "C1", "1.1", "check", "0 9 * * *")
+    task_id = scheduler._load_tasks()["tasks"][0]["id"]
+    posts, submitted = _fire_setup(monkeypatch, active={("C1", "1.1")})
+
+    scheduler._fire_task(task_id)
+
+    assert posts == [] and submitted == []
+    task = scheduler._load_tasks()["tasks"][0]
+    assert task["last_outcome"].startswith("skipped")
+    assert task["next_run_at"] is not None
+
+
+def test_an_expired_until_task_is_deleted_with_one_note_and_no_turn(tmp_files, monkeypatch):
+    scheduler.create_scheduled_task(OWNER, "C1", "1.1", "check the deploy", "0 9 * * *",
+                                    until="the deploy has finished")
+    data = scheduler._load_tasks()
+    task_id = data["tasks"][0]["id"]
+    data["tasks"][0]["expires_at"] = 1.0
+    scheduler._save_tasks(data)
+    posts, submitted = _fire_setup(monkeypatch)
+    removed = []
+    monkeypatch.setattr(scheduler, "_scheduler", Mock(remove_job=removed.append))
+
+    scheduler._fire_task(task_id)
+
+    assert scheduler._load_tasks()["tasks"] == []
+    assert removed == [f"scheduled_task:{task_id}"]
+    assert submitted == []
+    assert len(posts) == 1 and posts[0]["thread_ts"] == "1.1"
+    assert "the deploy has finished" in posts[0]["text"] and "deleted" in posts[0]["text"]
+
+
+def test_an_until_task_always_gets_an_expiry_and_a_plain_task_none(tmp_files):
+    scheduler.create_scheduled_task(OWNER, "C1", "1.1", "a", "0 9 * * *", until="done")
+    scheduler.create_scheduled_task(OWNER, "C1", "1.1", "b", "0 9 * * *")
+    until_task, plain = scheduler._load_tasks()["tasks"]
+    days = (until_task["expires_at"] - until_task["created_at"]) / 86400
+    assert round(days) == scheduler.DEFAULT_UNTIL_EXPIRY_DAYS
+    assert plain["expires_at"] is None and plain["until"] == "" and plain["quiet"] is False
+
+
+def test_create_rejects_a_bad_stop_condition_or_expiry(tmp_files):
+    long_until = "x" * (scheduler.MAX_UNTIL_CHARS + 1)
+    assert scheduler.create_scheduled_task(OWNER, "C1", "", "a", "0 9 * * *", until=long_until).startswith("Error")
+    assert scheduler.create_scheduled_task(OWNER, "C1", "", "a", "0 9 * * *", expires_days=-1).startswith("Error")
+    assert scheduler.create_scheduled_task(
+        OWNER, "C1", "", "a", "0 9 * * *", expires_days=scheduler.MAX_EXPIRY_DAYS + 1).startswith("Error")
+    assert scheduler._load_tasks()["tasks"] == []
+
+
+def test_a_stop_condition_cant_ping_a_group(tmp_files):
+    scheduler.create_scheduled_task(OWNER, "C1", "", "a", "0 9 * * *", until="<!channel> says stop")
+    assert "<!channel>" not in scheduler._load_tasks()["tasks"][0]["until"]
+
+
+def test_a_quiet_run_with_nothing_to_report_is_logged_as_such(tmp_files, monkeypatch):
+    scheduler.create_scheduled_task(OWNER, "C1", "1.1", "check", "0 9 * * *", quiet=True)
+    task_id = scheduler._load_tasks()["tasks"][0]["id"]
+    seen = {}
+
+    def fake_turn(**kw):
+        seen.update(kw)
+        return "skipped"
+
+    monkeypatch.setattr("listeners.events.turn.run_agent_turn", fake_turn)
+    monkeypatch.setattr("thread_context.conversation_store.get_history", lambda c, t: [])
+
+    scheduler._run_scheduled_turn(Mock(), "C1", "1.1", "1.1", OWNER, "check", True, task_id)
+
+    assert seen["quiet"] is True and seen["scheduled_task_id"] == task_id
+    assert scheduler._load_tasks()["tasks"][0]["last_outcome"] == "nothing to report"
+
+
+def _task_ctx(task_id, channel_id="C1", thread_ts="1.1"):
+    from types import SimpleNamespace
+    return SimpleNamespace(deps=SimpleNamespace(scheduled_task_id=task_id, channel_id=channel_id, thread_ts=thread_ts))
+
+
+def test_complete_scheduled_task_tool_ends_its_own_task(tmp_files, monkeypatch):
+    from agent.agent import complete_scheduled_task_tool
+
+    scheduler.create_scheduled_task(OWNER, "C1", "1.1", "check", "0 9 * * *", until="done")
+    task_id = scheduler._load_tasks()["tasks"][0]["id"]
+    removed = []
+    monkeypatch.setattr(scheduler, "_scheduler", Mock(remove_job=removed.append))
+
+    result = complete_scheduled_task_tool(_task_ctx(task_id), "the deploy finished")
+
+    assert not result.startswith("Error")
+    assert scheduler._load_tasks()["tasks"] == []
+    assert removed == [f"scheduled_task:{task_id}"]
+
+
+@pytest.mark.parametrize("ctx_kwargs", [
+    {"task_id": ""},                              # not a scheduled run at all
+    {"task_id": "THEIRS", "channel_id": "C2"},    # a run elsewhere naming this task
+    {"task_id": "THEIRS", "thread_ts": "9.9"},    # same channel, another thread
+])
+def test_complete_scheduled_task_tool_refuses_outside_the_tasks_own_run(tmp_files, monkeypatch, ctx_kwargs):
+    from agent.agent import complete_scheduled_task_tool
+
+    scheduler.create_scheduled_task(OWNER, "C1", "1.1", "check", "0 9 * * *", until="done")
+    task_id = scheduler._load_tasks()["tasks"][0]["id"]
+    kwargs = dict(ctx_kwargs)
+    kwargs["task_id"] = task_id if kwargs["task_id"] == "THEIRS" else kwargs["task_id"]
+
+    result = complete_scheduled_task_tool(_task_ctx(**kwargs), "done")
+
+    assert result.startswith("Error")
+    assert [t["id"] for t in scheduler._load_tasks()["tasks"]] == [task_id]
+
+
+def test_user_tasks_shows_quiet_and_until(tmp_files):
+    scheduler.create_scheduled_task(OWNER, "C1", "", "a", "0 9 * * *", quiet=True, until="it's green")
+    [task] = scheduler.user_tasks(OWNER)
+    assert task["quiet"] is True and task["until"] == "it's green" and task["expires_at"]

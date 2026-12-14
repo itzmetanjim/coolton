@@ -194,6 +194,8 @@ def build_app_home_view(
         preview = t["prompt"][:150] + ("..." if len(t["prompt"]) > 150 else "")
         state = "paused" if t["paused"] else (
             f"next <!date^{int(t['next_run_at'])}^{{date_short_pretty}} {{time}}|soon>" if t.get("next_run_at") else "active")
+        state += " · quiet" if t.get("quiet") else ""
+        state += f" · until: {t['until'][:100]}" if t.get("until") else ""
         blocks.append({"type": "section", "text": {"type": "mrkdwn",
                        "text": f"{preview}\n_`{t['cron']}` ({t['timezone']}) in <#{t['channel_id']}> · {state}_"}})
         blocks.append({"type": "actions", "elements": [
