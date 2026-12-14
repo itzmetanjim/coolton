@@ -20,6 +20,22 @@ logger = logging.getLogger(__name__)
 BUTTON_TTL_SECONDS = 60 * 60
 REANSWER_NOTE = "[re-answer: the person edited their earlier message; answer the new version]\n"
 
+_used_lock = threading.Lock()
+# Buttons already clicked (token -> when), so a double click answers once.
+_used: dict[str, float] = {}
+
+
+def _claim(token: str) -> bool:
+    """Whether this is the button's first click."""
+    now = time.time()
+    with _used_lock:
+        for t in [t for t, at in _used.items() if now - at > BUTTON_TTL_SECONDS]:
+            del _used[t]
+        if token in _used:
+            return False
+        _used[token] = now
+        return True
+
 
 def handle_edit_reanswer(ack, body: dict, client, respond) -> None:
     ack()
@@ -34,9 +50,12 @@ def _fetch_message(client, channel_id: str, thread_ts: str, message_ts: str) -> 
 
 
 def reanswer(body: dict, client, respond) -> None:
+    from types import SimpleNamespace
+
     from agent import rfc_tags, signing
     from agent.ban_store import is_banned
-    from listeners.events.edits import REANSWER_PURPOSE
+    from listeners.events.edits import REANSWER_PURPOSE, WRITTEN_SUBTYPES, never_taken
+    from listeners.events.shared import is_ignored
 
     action = (body.get("actions") or [{}])[0]
     payload = signing.verify(REANSWER_PURPOSE, action.get("value", "")) or {}
@@ -52,6 +71,8 @@ def reanswer(body: dict, client, respond) -> None:
     is_dm = channel_id.startswith("D")
     if not is_dm and rfc_tags.enforce(channel_id):
         return
+    if not _claim(action["value"]):
+        return
 
     try:
         message = _fetch_message(client, channel_id, thread_ts, message_ts)
@@ -59,8 +80,9 @@ def reanswer(body: dict, client, respond) -> None:
         logger.exception("Couldn't fetch the edited message %s in %s", message_ts, channel_id)
         _respond(respond, "I couldn't read that message anymore.")
         return
-    if (not message or message.get("user") != clicker or message.get("bot_id")
-            or rfc_tags.ignored_text(message.get("text") or "")):
+    if (not message or message.get("user") != clicker or message.get("subtype") not in WRITTEN_SUBTYPES
+            or is_ignored(SimpleNamespace(channel_id=channel_id, user_id=clicker), message)
+            or rfc_tags.ignored_text(message.get("text") or "") or never_taken(message.get("text") or "")):
         _respond(respond, "I couldn't read that message anymore.")
         return
     _respond(respond, None)  # the button is used up
