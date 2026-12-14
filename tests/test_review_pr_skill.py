@@ -2,12 +2,14 @@
 (and keeps its finders from acting on anything) is that the tools and subagent target it
 names exist and are what it says they are."""
 import importlib
+import json
 import os
 import re
 
 from pydantic_ai_skills import SkillsDirectory
 
 from agent import subagents
+from agent.tools.json_render_card import to_blocks
 from tests.test_subagents import _core_names, _deps, _hidden_names, _mcp_platform
 
 agent_mod = importlib.import_module("agent.agent")
@@ -47,3 +49,36 @@ def test_finders_and_verifier_run_on_a_target_that_cannot_post_or_write():
     assert not reachable & {"send_message", "post_message_tool", "send_card_tool", "write_sandbox_file_tool",
                             "slack_send_message", "delegate_to_subagents"}
     assert subagents.MAX_PARALLEL >= 3  # the three finders fit in one call
+
+
+def test_the_card_the_skill_describes_renders_its_links_as_slack_links():
+    # Step 7 keeps table cells plain and puts the links in a Text, because table cells are raw
+    # text and only Text is Markdown; it also percent-encodes parentheses so a Next.js-style
+    # path like app/(auth)/page.tsx doesn't cut the link short.
+    url = "https://github.com/o/r/blob/" + "a" * 40 + "/app/%28auth%29/page.tsx#L12"
+    spec = {"root": "card", "elements": {
+        "card": {"type": "Card", "props": {"title": "Review of o/r#7", "subtitle": "aaaaaaa"},
+                 "children": ["table", "links", "actions"]},
+        "table": {"type": "Table", "props": {"headers": ["Severity", "Where", "Problem"],
+                                             "rows": [["high", "app/(auth)/page.tsx:12", "Session not checked"]]}},
+        "links": {"type": "Text", "props": {"content": f"[app/(auth)/page.tsx:12]({url})"}},
+        "actions": {"type": "Actions", "children": ["pr"]},
+        "pr": {"type": "LinkButton", "props": {"label": "Open the PR", "url": "https://github.com/o/r/pull/7"}},
+    }}
+    blocks, _ = to_blocks(json.dumps(spec))
+    table = next(b for b in blocks if b["type"] in ("data_table", "table"))
+    assert table["rows"][1][1] == {"type": "raw_text", "text": "app/(auth)/page.tsx:12"}
+    texts = [b["text"]["text"] for b in blocks if b["type"] == "section"]
+    assert f"<{url}|app/(auth)/page.tsx:12>" in texts
+    assert any(b["type"] == "actions" and b["elements"][0]["url"].endswith("/pull/7") for b in blocks)
+
+
+def test_a_markdown_link_in_a_table_cell_stays_raw_text():
+    # Why step 7 doesn't put links in the table: they'd show up as literal brackets.
+    spec = {"root": "card", "elements": {
+        "card": {"type": "Card", "props": {"title": "t"}, "children": ["table"]},
+        "table": {"type": "Table", "props": {"headers": ["Where"], "rows": [["[a.py:1](https://github.com/o/r)"]]}},
+    }}
+    blocks, _ = to_blocks(json.dumps(spec))
+    table = next(b for b in blocks if b["type"] in ("data_table", "table"))
+    assert table["rows"][1][0]["text"] == "[a.py:1](https://github.com/o/r)"
