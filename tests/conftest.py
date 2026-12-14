@@ -107,6 +107,12 @@ def _isolated_created_slack_files(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_subagent_transcripts(tmp_path, monkeypatch):
+    from agent import subagent_transcripts
+    monkeypatch.setattr(subagent_transcripts, "DIRECTORY", str(tmp_path / "subagent_transcripts"))
+
+
+@pytest.fixture(autouse=True)
 def _isolated_leave_thread_store(tmp_path, monkeypatch):
     monkeypatch.setattr(leave_thread_store, "LEAVE_THREAD_STORE_FILE", str(tmp_path / "leave_thread_store.json"))
 
