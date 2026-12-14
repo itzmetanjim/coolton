@@ -63,7 +63,7 @@ def bg_store(monkeypatch):
     from agent import background_jobs_store, sandbox_keepalive
 
     state = SimpleNamespace(registered=[], unregistered=[], armed=[], has_pending=lambda c, t: False)
-    monkeypatch.setattr(background_jobs_store, "register_job", lambda *a: state.registered.append(a))
+    monkeypatch.setattr(background_jobs_store, "register_job", lambda *a, started_at=None: state.registered.append(a))
     monkeypatch.setattr(background_jobs_store, "unregister_job", lambda job_id: state.unregistered.append(job_id))
     monkeypatch.setattr(background_jobs_store, "has_pending_jobs", lambda c, t: state.has_pending(c, t))
     monkeypatch.setattr(sandbox_keepalive, "arm", lambda c, t, s: state.armed.append((c, t, s)))

@@ -1355,17 +1355,26 @@ def test_run_linux_command_backgrounds_a_command_still_running(monkeypatch):
     from agent import background_jobs_store
 
     monkeypatch.setenv("E2B_API_KEY", "e2b-test")
-    registered = []
-    monkeypatch.setattr(background_jobs_store, "register_job", lambda *a: registered.append(a))
+    registered, started = [], []
+    monkeypatch.setattr(background_jobs_store, "register_job",
+                        lambda *a, started_at=None: (registered.append(a), started.append(started_at)))
     monkeypatch.setattr(background_jobs_store, "has_pending_jobs", lambda c, t: bool(registered))
     monkeypatch.setattr(agent_mod.sandbox_keepalive, "arm", lambda *a: None)
     fake_commands, fake_sandbox = _fake_sandbox_recording_timeout(monkeypatch, status="RUNNING", out="step 1")
 
+    from agent.tools import sandbox_background
+
+    entered = []
+    real_run_and_wait = sandbox_background.run_and_wait
+    monkeypatch.setattr(sandbox_background, "run_and_wait",
+                        lambda *a, **k: (entered.append(time.time()), real_run_and_wait(*a, **k))[1])
     result = agent_mod.run_linux_command(_run_ctx(Mock()), "make build", timeout=5)
 
     assert "now running in the background" in result and "PID 4242" in result
     assert "/home/user/.coolton/jobs/" in result and "stdin" in result and "step 1" in result
     assert registered and registered[0][4] == "make build"
+    # Its start, not when it was handed to the background (what !status shows as its age).
+    assert started[0] is not None and started[0] <= entered[0]
     assert fake_sandbox.paused == 0  # a paused sandbox would freeze the job
 
 
@@ -1373,7 +1382,7 @@ def test_run_linux_command_hands_back_a_command_waiting_for_input(monkeypatch):
     from agent import background_jobs_store
 
     monkeypatch.setenv("E2B_API_KEY", "e2b-test")
-    monkeypatch.setattr(background_jobs_store, "register_job", lambda *a: None)
+    monkeypatch.setattr(background_jobs_store, "register_job", lambda *a, **k: None)
     monkeypatch.setattr(agent_mod.sandbox_keepalive, "arm", lambda *a: None)
     _fake_sandbox_recording_timeout(monkeypatch, status="INPUT", out="Continue? [y/N]")
     result = agent_mod.run_linux_command(_run_ctx(Mock()), "apt-get install foo")

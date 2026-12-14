@@ -338,12 +338,13 @@ def _run_in_thread_sandbox(ctx: RunContext[AgentDeps], use, command: str, wait: 
     # Pass the GitHub proxy env directly (E2B `envs=`) so gh/git/curl are authenticated
     # via the host proxy on every command; the real token never enters the sandbox.
     try:
+        started_at = time.time()
         text, job_id = sandbox_background.run_and_wait(
             sandbox, command, wait, envs=_proxy_env(proxy_info), pty=pty,
             should_stop=lambda: stop_requested_for(channel_id, thread_ts, getattr(ctx.deps, "run_started_at", 0.0)),
         )
         if job_id:
-            sandbox_background.register(channel_id, thread_ts, job_id, ctx.deps.user_id, command)
+            sandbox_background.register(channel_id, thread_ts, job_id, ctx.deps.user_id, command, started_at)
         return text
     finally:
         # A VNC stream (deps.sandbox_keepalive_seconds > 0) needs the sandbox to

@@ -7,7 +7,6 @@ import logging
 logger = logging.getLogger(__name__)
 
 COMMANDS = ("!help", "!connections", "!rfc", "!usage", "!status")
-_SAME = object()
 
 
 def parse_command(text: str, bot_id: str = "") -> str | None:
@@ -112,12 +111,11 @@ def status_text(channel_id: str, thread_ts: str | None, user_id: str) -> str:
     return text
 
 
-def respond(client, command: str, channel_id: str, user_id: str, thread_ts: str | None,
-            about_thread_ts=_SAME) -> None:
-    """Post `command`'s answer ephemerally in thread_ts. `!status` reports on about_thread_ts
-    (default thread_ts; None for a whole DM)."""
+def respond(client, command: str, channel_id: str, user_id: str, thread_ts: str | None) -> None:
+    """Post `command`'s answer ephemerally in thread_ts (None: a DM's top level, which
+    `!status` covers whole)."""
     if command == "!status":
-        text = status_text(channel_id, thread_ts if about_thread_ts is _SAME else about_thread_ts, user_id)
+        text = status_text(channel_id, thread_ts, user_id)
     elif command == "!rfc":
         from agent.rfc_tags import report
 

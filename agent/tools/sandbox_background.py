@@ -344,10 +344,11 @@ def run_background_command(channel_id: str, thread_ts: str, command: str, user_i
             "no need to poll check_background_command_tool just to wait.")
 
 
-def register(channel_id: str, thread_ts: str, job_id: str, user_id: str, command: str) -> None:
+def register(channel_id: str, thread_ts: str, job_id: str, user_id: str, command: str,
+             started_at: float | None = None) -> None:
     from agent.background_jobs_store import register_job
 
-    register_job(job_id, channel_id, thread_ts, user_id, command)
+    register_job(job_id, channel_id, thread_ts, user_id, command, started_at=started_at)
 
 
 def _status_report(sandbox, job_id: str, tail_lines: int) -> dict:

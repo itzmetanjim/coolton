@@ -48,8 +48,22 @@ def _short(text: str) -> str:
     return text if len(text) <= TEXT_LIMIT else text[:TEXT_LIMIT - 3] + "..."
 
 
+def _person(owner: str) -> str:
+    """owner if it's a Slack user id; "" for anything else (an automated turn's "AUTOMATED"),
+    which would render as a broken mention."""
+    owner = owner or ""
+    return owner if owner[:1] in ("U", "W") and owner.isalnum() else ""
+
+
 def _own_text(owner: str, viewer: str, text: str) -> str:
-    return _short(text) if owner and owner == viewer else ""
+    return _short(text) if _person(owner) and owner == viewer else ""
+
+
+def _link(link: str) -> str:
+    """A trigger's message link, if it's one that can sit in `<link|text>`: it's stored as
+    given, and anyone in the thread sees it here, so a `|` or `>` in it must not add text."""
+    link = (link or "").strip()
+    return link if link and not any(c in link for c in "<>| \n") else ""
 
 
 def _in(thread_ts: str | None, item_thread: str) -> bool:
@@ -80,7 +94,7 @@ def snapshot(channel_id: str, thread_ts: str | None, viewer: str) -> Snapshot:
         from agent.background_subagents import running_in
 
         snap.subagents = [
-            {"target": j["target"], "owner": j.get("owner", ""), "started_at": j["started_at"],
+            {"target": j["target"], "owner": _person(j.get("owner", "")), "started_at": j["started_at"],
              "task": _own_text(j.get("owner", ""), viewer, j.get("task", ""))}
             for j in sorted(running_in(channel_id, thread_ts), key=lambda j: j["started_at"])
         ]
@@ -89,8 +103,8 @@ def snapshot(channel_id: str, thread_ts: str | None, viewer: str) -> Snapshot:
         from agent.background_jobs_store import list_jobs
 
         snap.jobs = [
-            {"owner": j.get("user_id", ""), "started_at": j.get("started_at") or 0,
-             "command": _own_text(j.get("user_id", ""), viewer, j.get("command", ""))}
+            {"owner": _person(j.get("user_id", "")), "started_at": j.get("started_at") or 0,
+             "command": _own_text(j.get("user_id", ""), viewer, j.get("command", "")).replace("`", "'")}
             for j in list_jobs()
             if j.get("channel_id") == channel_id and _in(thread_ts, j.get("thread_ts", ""))
         ]
@@ -98,14 +112,14 @@ def snapshot(channel_id: str, thread_ts: str | None, viewer: str) -> Snapshot:
     def waits():
         from agent.scheduler import waits_in
 
-        snap.waits = [{"owner": w.get("user_id", ""), "fire_at": w.get("fire_at") or 0}
+        snap.waits = [{"owner": _person(w.get("user_id", "")), "fire_at": w.get("fire_at") or 0}
                       for w in sorted(waits_in(channel_id, thread_ts), key=lambda w: w.get("fire_at") or 0)]
 
     def tasks():
         from agent.scheduler import tasks_in
 
         snap.tasks = [
-            {"owner": t.get("user_id", ""), "cron": t.get("cron", ""), "timezone": t.get("timezone", "UTC"),
+            {"owner": _person(t.get("user_id", "")), "cron": t.get("cron", ""), "timezone": t.get("timezone", "UTC"),
              "paused": bool(t.get("paused")), "next_run_at": t.get("next_run_at"),
              "prompt": _own_text(t.get("user_id", ""), viewer, t.get("prompt", ""))}
             for t in tasks_in(channel_id, thread_ts)
@@ -115,7 +129,9 @@ def snapshot(channel_id: str, thread_ts: str | None, viewer: str) -> Snapshot:
         from agent.triggers import in_thread
 
         snap.triggers = [
-            {"owner": t["user_id"], "description": t["description"], "link": t.get("link", ""),
+            # A reaction trigger's emoji is stored as given: no `<` to start a link or mention.
+            {"owner": _person(t["user_id"]), "description": t["description"].replace("<", "").replace(">", ""),
+             "link": _link(t.get("link", "")),
              "prompt": _own_text(t["user_id"], viewer, t.get("prompt", ""))}
             for t in in_thread(channel_id, thread_ts)
         ]
@@ -127,8 +143,13 @@ def snapshot(channel_id: str, thread_ts: str | None, viewer: str) -> Snapshot:
             snap.following = True
             return
         from agent.leave_thread_store import is_thread_engaged
+        from agent.rfc_tags import subscription_error
 
-        snap.following = is_thread_engaged(channel_id, thread_ts, channel_id.startswith("D"))
+        is_dm = channel_id.startswith("D")
+        # no-agent-thread-subscriptions: a thread joined before the tag landed isn't
+        # followed any more (listeners.events.message), whatever the store says.
+        snap.following = is_thread_engaged(channel_id, thread_ts, is_dm) and (
+            is_dm or not subscription_error(channel_id))
 
     def huddle():
         if not thread_ts:
@@ -183,13 +204,14 @@ def render(snap: Snapshot, now: float | None = None) -> str:
     for w in snap.waits:
         lines.append(f"• waiting, picks this back up in {ago(w['fire_at'] - now)}")
     for t in snap.tasks:
+        # next_run_at is only moved on when the task runs, so a missed run leaves it behind.
         state = "paused" if t["paused"] else (
-            f"next in {ago(t['next_run_at'] - now)}" if t.get("next_run_at") else "scheduled")
-        what = f": {t['prompt']}" if t["prompt"] else f", <@{t['owner']}>'s"
+            f"next in {ago(t['next_run_at'] - now)}" if (t.get("next_run_at") or 0) > now else "scheduled")
+        what = f": {t['prompt']}" if t["prompt"] else (f", <@{t['owner']}>'s" if t["owner"] else "")
         lines.append(f"• scheduled task `{t['cron']}` ({t['timezone']}), {state}{what}")
     for t in snap.triggers:
         target = f"<{t['link']}|that message>" if t["link"] else "a message"
-        what = f": {t['prompt']}" if t["prompt"] else f", <@{t['owner']}>'s"
+        what = f": {t['prompt']}" if t["prompt"] else (f", <@{t['owner']}>'s" if t["owner"] else "")
         lines.append(f"• trigger: when {target} gets {t['description']}{what}")
 
     if snap.following is True:
