@@ -14,12 +14,14 @@ restart or a missed event doesn't lose count.
 Channel watches (WATCH_KINDS) are standing triggers on a whole channel: every new
 top-level message that passes a filter (who sent it, keywords, an optional yes/no check
 on the small model), or every message that gets a chosen emoji. They fire at most
-`hourly_cap` times an hour, once per message, and report in the thread they were set up
-in (only the channel's creator or an admin may have coolton answer in the matched
-message's own thread: otherwise anyone could make coolton reply to every post in a
-channel they don't run). They need coolton in the channel, and are refused, and stop
-firing, in Slack Connect channels and channels tagged no-agent-reads or
-no-agents-as-members (RFC 2i, agent.rfc_tags), checked again each time one fires.
+`hourly_cap` times an hour, once per message (and check at most MAX_CHECKS_PER_HOUR
+matches an hour, so a preflight that keeps saying no isn't run on every message of a
+busy channel), and report in the thread they were set up in (only the channel's
+creator or an admin may have coolton answer in the matched message's own thread:
+otherwise anyone could make coolton reply to every post in a channel they don't run).
+They need coolton in the channel, and are refused, and stop firing, in shared (Slack
+Connect) channels, DMs, the channel coolton ignores, and channels tagged no-agent-reads
+or no-agents-as-members (RFC 2i, agent.rfc_tags), checked again each time one fires.
 """
 
 from __future__ import annotations
@@ -46,6 +48,9 @@ DEFAULT_HOURLY_CAP = 5
 MAX_HOURLY_CAP = 20
 MAX_KEYWORDS = 10
 SEEN_KEPT = 200
+# Most matches a watch checks an hour (each costs Slack calls, and a preflight a model call,
+# even when it then doesn't fire): a busy channel can't run them without end.
+MAX_CHECKS_PER_HOUR = 60
 # Top-level message subtypes a watch looks at: a plain message, one with a file, a bot's.
 _WATCHED_SUBTYPES = {None, "file_share", "bot_message"}
 _CHANNEL_RE = re.compile(r"^(?:<#)?([CG][A-Z0-9]{6,})(?:\|[^>]*)?>?$")
@@ -61,6 +66,8 @@ _watched: set[tuple[str, str]] | None = None
 _watched_mtime: float | None = None
 # (channel_id, kind) of every channel watch, rebuilt with _watched.
 _watched_channels: set[tuple[str, str]] = set()
+# Watch id -> when this process started checking a match for it (the last hour's).
+_checks: dict[str, list[float]] = {}
 _LINK_RE = re.compile(r"/archives/([CGD][A-Z0-9]+)/p(\d{10})(\d{6})")
 
 
@@ -383,7 +390,10 @@ def _watch_refusal(trigger: dict) -> str | None:
     """Why a channel watch may not fire (or be set) now, or None: the channel's RFC 2i
     tags, and whether its messages may be read where the watch reports."""
     from agent.slack_access import channel_read_error
+    from listeners.events.shared import IGNORED_CHANNEL_ID
 
+    if trigger["channel_id"] == IGNORED_CHANNEL_ID:
+        return "coolton ignores every message in that channel"
     return _tag_refusal(trigger["channel_id"]) or channel_read_error(
         trigger["channel_id"], trigger["origin_channel"], content=False)
 
@@ -443,8 +453,11 @@ def create_watch(client, user_id: str, origin_channel: str, origin_thread: str, 
         info = _channel_info(client, channel_id)
     except Exception as e:
         return f"Error: couldn't look up <#{channel_id}> ({e})."
+    if info.get("is_im") or info.get("is_mpim"):
+        return "Error: watches are for channels, not DMs or group DMs."
     if info.get("is_ext_shared") or info.get("is_shared") or info.get("is_pending_ext_shared"):
-        return f"Error: <#{channel_id}> is shared with another organization (Slack Connect), so coolton won't watch it."
+        return (f"Error: <#{channel_id}> is shared with another workspace or organization (like Slack Connect), "
+                "so coolton won't watch it.")
     if not info.get("is_member"):
         return (f"Error: coolton isn't in <#{channel_id}>, so it doesn't see its messages. Someone who runs "
                 "the channel can add it first.")
@@ -485,6 +498,19 @@ def _spawn(target, *args) -> None:
     threading.Thread(target=target, args=args, name="channel-watch", daemon=True).start()
 
 
+def _take_check(trigger_id: str) -> bool:
+    """Count one check of a match for the watch, or False once it's had MAX_CHECKS_PER_HOUR
+    this hour (in this process): matches its preflight says no to never reach its hourly_cap."""
+    now = time.time()
+    with _lock:
+        recent = [t for t in _checks.get(trigger_id, []) if now - t < 3600]
+        if len(recent) >= MAX_CHECKS_PER_HOUR:
+            _checks[trigger_id] = recent
+            return False
+        _checks[trigger_id] = recent + [now]
+        return True
+
+
 def _recent_fires(trigger: dict, now: float) -> list[float]:
     return [f for f in trigger.get("fired_at") or [] if now - f < 3600]
 
@@ -521,6 +547,12 @@ _PREFLIGHT_INSTRUCTIONS = (
 )
 
 
+def _untagged(text: str, tag: str) -> str:
+    """`text` without any <tag>/</tag> (any case or spacing), so a message quoted inside
+    those tags can't close them and go on as if it were instructions."""
+    return re.sub(rf"<\s*/?\s*{tag}\b[^>]*>", "", text, flags=re.IGNORECASE)
+
+
 def _preflight(question: str, text: str) -> bool:
     """The watch's yes/no question about the message, on the small model
     (agent.relevance_gate's). Any failure or no small model means no: don't fire."""
@@ -543,7 +575,7 @@ def _preflight(question: str, text: str) -> bool:
         agent = Agent(build_model(config["model"], config.get("api_key") or None), output_type=Decision,
                       instructions=_PREFLIGHT_INSTRUCTIONS, retries=0)
         prompt = (f"<question>{question}</question>\n\n"
-                  f"<message>\n{' '.join(text.split())[:2000]}\n</message>")
+                  f"<message>\n{_untagged(' '.join(text.split())[:2000], 'message')}\n</message>")
         result = agent.run_sync(prompt, model_settings={"temperature": 0, "timeout": TIMEOUT_SECONDS})
         return result.output.answer is True
     except Exception:
@@ -567,7 +599,7 @@ def _on_channel_message(client, event: dict) -> None:
         return
     text = full_text(event)
     for trigger in _channel_watches(channel_id, "channel_message"):
-        if _can_fire(trigger, message_ts) and _matches(trigger, event, text):
+        if _can_fire(trigger, message_ts) and _matches(trigger, event, text) and _take_check(trigger["id"]):
             who = event.get("user") or event.get("bot_id") or ""
             _spawn(_try_fire, client, trigger["id"], message_ts, message_ts, who, text)
 
@@ -584,7 +616,7 @@ def _on_channel_reaction(client, event: dict) -> None:
     if not reactor or reactor in _own_ids() or is_banned(reactor):
         return
     for trigger in _channel_watches(channel_id, "channel_emoji"):
-        if trigger["emoji"] == emoji and _can_fire(trigger, message_ts):
+        if trigger["emoji"] == emoji and _can_fire(trigger, message_ts) and _take_check(trigger["id"]):
             _spawn(_try_fire, client, trigger["id"], message_ts, "", reactor, None)
 
 
@@ -604,12 +636,24 @@ def _try_fire(client, trigger_id: str, message_ts: str, thread_ts: str, who: str
         if refusal:
             logger.info("Channel watch %s not firing: %s", trigger_id, refusal)
             return
+        from agent.ban_store import is_banned
+
+        # The owner's checks come before the preflight (a model call) and before the match
+        # counts toward hourly_cap, so a watch that can't run costs nothing.
+        if is_banned(trigger["user_id"]):
+            logger.info("Channel watch %s: owner is banned; not firing", trigger_id)
+            return
+        if _over_budget(trigger["user_id"]):
+            logger.info("Channel watch %s: owner is over budget; not firing", trigger_id)
+            _note_over_budget(client, trigger)
+            return
         if text is None:
             message = _reacted_message(client, trigger["channel_id"], message_ts)
             from agent.rfc_tags import ignored_text
             from thread_context.message_text import full_text
 
-            if ignored_text(message.get("text") or ""):
+            author = message.get("user") or ""
+            if ignored_text(message.get("text") or "") or (author and is_banned(author)):
                 return
             text = full_text(message)
             thread_ts = message.get("thread_ts") or message_ts
@@ -663,15 +707,6 @@ def _permalink(client, channel_id: str, message_ts: str) -> str:
 
 
 def _fire_watch(client, trigger: dict, message_ts: str, thread_ts: str, who: str, text: str) -> None:
-    from agent.ban_store import is_banned
-
-    if is_banned(trigger["user_id"]):
-        logger.info("Channel watch %s: owner is banned; not firing", trigger["id"])
-        return
-    if _over_budget(trigger["user_id"]):
-        logger.info("Channel watch %s: owner is over budget; not firing", trigger["id"])
-        _note_over_budget(client, trigger)
-        return
     from agent import rfc_tags
     from agent.background_jobs_poller import AUTOMATED_USER_ID, _dispatch_wake
 
@@ -683,7 +718,7 @@ def _fire_watch(client, trigger: dict, message_ts: str, thread_ts: str, who: str
     event = (f"{sender} reacted :{trigger['emoji']}: to {link}" if trigger["kind"] == "channel_emoji"
              else f"{link} (from {sender}) matched")
     logger.info("Channel watch %s fired on %s/%s", trigger["id"], channel_id, message_ts)
-    quoted = (text or "")[:3000].replace("</matched_message>", "")
+    quoted = _untagged((text or "")[:3000], "matched_message")
     where = ("You are in that message's own thread." if in_thread
              else "Report back here, in the thread where the watch was set up.")
     banner = f":zap: _channel watch `{trigger['id']}` fired: {link}_"
