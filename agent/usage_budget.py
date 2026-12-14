@@ -130,7 +130,7 @@ def transcribe_refusal(user_id: str, seconds: float) -> str:
     if not budget or not is_limited(user_id):
         return ""
     if used(user_id)["transcribe_seconds"] + seconds > budget:
-        return f"today's voice clip budget for this person ({budget // 60} minutes) is used up"
+        return f"today's voice clip budget for this person ({budget // 60} min) is used up"
     return ""
 
 

@@ -14,9 +14,11 @@ and consent are already applied.
 Slack's own transcript is used when it has one (it costs nothing). Otherwise a clip Slack
 recorded (subtype slack_audio/slack_video) of at most MAX_CLIP_SECONDS is sent to
 Deepgram's prerecorded API, with model-improvement use opted out, and its length is
-charged to whoever posted it (agent.usage_budget). Clips from banned people and from bots
-aren't sent. Transcripts are cached by file id, so rebuilding a thread's history never
-pays for the same clip twice.
+charged to whoever posted it (agent.usage_budget). Only a person who has opted in to
+coolton's policy (agent.policy_consent) has their voice sent: not someone else in the
+thread who never has, not a banned person, not a bot. Transcripts coolton had to fetch
+or pay for are cached by file id (in a file only this user can read), so rebuilding a
+thread's history never fetches or pays for the same clip twice.
 """
 
 from __future__ import annotations
@@ -40,10 +42,13 @@ MAX_CLIP_SECONDS = 5 * 60
 MAX_CLIP_BYTES = 100 * 1024 * 1024
 MAX_TRANSCRIPT_CHARS = 4000
 MAX_CLIPS_PER_MESSAGE = 3
+MAX_FILES_PER_MESSAGE = 10  # Slack's own limit; bounds the files.info calls per message
 DEEPGRAM_URL = "https://api.deepgram.com/v1/listen"
 DEEPGRAM_PARAMS = {"model": "nova-3", "smart_format": "true", "detect_language": "true", "mip_opt_out": "true"}
 _SLACK_CLIP_SUBTYPES = {"slack_audio", "slack_video"}
 _USER_RE = re.compile(r"^[UW][A-Z0-9]+$")
+# A file deleted since, or past a free workspace's history limit: nothing to read.
+_GONE_MODES = {"tombstone", "hidden_by_limit"}
 
 _lock = threading.Lock()
 
@@ -92,7 +97,7 @@ def _remember(file_id: str, text: str, source: str) -> None:
         if len(data) > CACHE_LIMIT:
             newest = sorted(data.items(), key=lambda kv: (kv[1] or {}).get("at", 0) if isinstance(kv[1], dict) else 0)
             data = dict(newest[-CACHE_LIMIT:])
-        save_json(CACHE_FILE, data)
+        save_json(CACHE_FILE, data, private=True)
 
 
 # --- Slack's own transcript ------------------------------------------------------------
@@ -162,6 +167,8 @@ def slack_transcript(client, file: dict) -> str:
             except Exception:
                 logger.warning("files.info failed for clip %s", file.get("id"), exc_info=True)
         if full:
+            # Fetched, unlike the preview: kept so a history rebuild doesn't fetch it again.
+            _remember(file["id"], full, "Slack")
             return full
         if text:
             return text + " …(Slack's preview; the rest of the transcript couldn't be read)"
@@ -178,13 +185,20 @@ def _download(client, file: dict) -> bytes | None:
     if not token or not url or not is_slack_host(url):
         return None
     try:
-        resp = requests.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=60)
+        with requests.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=(10, 60), stream=True) as resp:
+            if resp.status_code != 200:
+                return None
+            # Streamed with a cap: a five-minute video can be big, and its size isn't known up front.
+            audio = bytearray()
+            for chunk in resp.iter_content(chunk_size=64 * 1024):
+                audio.extend(chunk)
+                if len(audio) > MAX_CLIP_BYTES:
+                    logger.warning("Clip %s is over %d bytes; not transcribed", file.get("id"), MAX_CLIP_BYTES)
+                    return None
     except requests.RequestException:
         logger.warning("Couldn't download clip %s", file.get("id"), exc_info=True)
         return None
-    if resp.status_code != 200 or not resp.content or len(resp.content) > MAX_CLIP_BYTES:
-        return None
-    return resp.content
+    return bytes(audio) or None
 
 
 def deepgram_transcript(audio: bytes, mimetype: str) -> str | None:
@@ -212,7 +226,7 @@ def deepgram_transcript(audio: bytes, mimetype: str) -> str | None:
 
 def _full_file(client, file: dict) -> dict:
     """The file object with its fields: a message event sometimes carries only the id."""
-    if file.get("mimetype") or file.get("transcription") or not file.get("id"):
+    if file.get("mimetype") or file.get("transcription") or not file.get("id") or file.get("mode") in _GONE_MODES:
         return file
     try:
         return {**file, **((client.files_info(file=file["id"]).get("file")) or {})}
@@ -272,6 +286,12 @@ def _deepgram_refusal(file: dict, sender: str, seconds: float | None) -> str:
 
     if is_banned(sender):
         return "its sender is banned from coolton"
+    from agent.policy_consent import has_consent
+
+    # Someone else's clip earlier in a thread: their voice only goes to Deepgram if they
+    # opted in themselves (the person asking did, which doesn't cover anyone else).
+    if not has_consent(sender):
+        return "its sender hasn't opted in to coolton's policy"
     from agent import usage_budget
 
     return usage_budget.transcribe_refusal(sender, seconds)
@@ -279,10 +299,12 @@ def _deepgram_refusal(file: dict, sender: str, seconds: float | None) -> str:
 
 def notes_for(client, msg: dict) -> str:
     """Every clip on a message as text to append to it ("" if it has none). Never raises."""
-    files = [f for f in (msg.get("files") or []) if isinstance(f, dict)]
+    files = [f for f in (msg.get("files") or []) if isinstance(f, dict)][:MAX_FILES_PER_MESSAGE]
     if not files:
         return ""
-    sender = msg.get("user") or ""
+    # A bot's message carries its bot user's id in `user` too: not a person's clip.
+    is_bot = bool(msg.get("bot_id")) or msg.get("subtype") == "bot_message"
+    sender = "" if is_bot else (msg.get("user") or "")
     notes = []
     for file in files:
         if len(notes) >= MAX_CLIPS_PER_MESSAGE:
