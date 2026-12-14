@@ -187,6 +187,8 @@ def _text(content) -> str:
 def render_transcript(messages: list[ModelMessage]) -> str:
     """The messages as dated transcript lines for the Observer: what people said,
     what coolton said and which tools it called (with a clipped look at results)."""
+    from agent.thread_pins import strip_block as strip_pins
+
     lines = []
     for message in messages:
         if isinstance(message, ModelResponse):
@@ -198,7 +200,10 @@ def render_transcript(messages: list[ModelMessage]) -> str:
         elif isinstance(message, ModelRequest):
             for part in message.parts:
                 if isinstance(part, UserPromptPart):
-                    lines.append(f"[{_when(part)}] message: {_text(part.content).strip()[:_PART_CHAR_LIMIT * 2]}")
+                    # Thread pins ride along in every turn's prompt (agent.thread_pins): left
+                    # out, so they don't crowd the message itself out of the clip.
+                    text = strip_pins(_text(part.content)).strip()
+                    lines.append(f"[{_when(part)}] message: {text[:_PART_CHAR_LIMIT * 2]}")
                 elif isinstance(part, ToolReturnPart):
                     lines.append(f"[{_when(part)}] result of {part.tool_name}: {_text(part.content)[:_PART_CHAR_LIMIT]}")
     return "\n".join(lines)

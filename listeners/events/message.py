@@ -143,8 +143,11 @@ def handle_message(
     # Answered ephemerally without starting a turn.
     command = parse_command(text, bot_id)
     if command:
-        # Pins are for the thread coolton follows, so they need no mention there either.
-        pin_here = command.startswith(("!pin", "!unpin")) and is_thread_engaged(channel_id, thread_ts, is_dm)
+        # Pins are for the thread coolton follows, so they need no mention there either,
+        # by the same RFC 2i rules as any message there (see below): not where coolton must
+        # leave, and not in a thread it no longer follows (no-agent-thread-subscriptions).
+        pin_here = (command.startswith(("!pin", "!unpin")) and is_thread_engaged(channel_id, thread_ts, is_dm)
+                    and (is_dm or not (rfc_tags.enforce(channel_id) or rfc_tags.subscription_error(channel_id))))
         if is_dm or at_channel_level or pin_here:
             respond(client, command, channel_id, user_id, event.get("thread_ts") if is_dm else thread_ts)
         return
