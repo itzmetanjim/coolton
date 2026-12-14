@@ -31,6 +31,8 @@ def help_text() -> str:
         "• `!usage`: how much of today's model and sandbox budget you've used",
         "• `!rfc`: the RFC 2i agent rule tags i found in this channel's topic and description, "
         "and what they stop me doing",
+        "• in the thread of a huddle i'm in: `!kick-coolton` makes me leave, `!no-notes` means i won't "
+        "post notes from the call when i leave",
         "",
         "*in a message*",
         "• `[!WITH:tag]`: force a class of model for that turn, e.g. `[!WITH:vision]`",
