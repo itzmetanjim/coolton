@@ -1559,7 +1559,8 @@ def close_poll_tool(ctx: RunContext[AgentDeps], poll_id: str) -> str:
 
 @agent.tool
 def list_triggers_tool(ctx: RunContext[AgentDeps]) -> str:
-    """List the requester's triggers that haven't fired yet (from create_trigger_tool)."""
+    """List the requester's triggers that haven't fired yet (from create_trigger_tool) and
+    their channel watches (from create_channel_watch_tool)."""
     from agent.triggers import user_triggers
     from agent.usage_budget import person_of
 
@@ -1571,10 +1572,10 @@ def list_triggers_tool(ctx: RunContext[AgentDeps]) -> str:
 
 @agent.tool
 def cancel_trigger_tool(ctx: RunContext[AgentDeps], trigger_id: str) -> str:
-    """Cancel one of the requester's triggers.
+    """Cancel one of the requester's triggers or channel watches.
 
     Args:
-        trigger_id: The id from create_trigger_tool or list_triggers_tool.
+        trigger_id: The id from create_trigger_tool, create_channel_watch_tool or list_triggers_tool.
     """
     from agent.triggers import cancel
     from agent.usage_budget import person_of
