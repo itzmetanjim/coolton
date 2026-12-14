@@ -20,9 +20,11 @@ What happens:
 - Wakes are capped per channel per day, and need the channel's owner to be unbanned and
   under their daily budget; otherwise the news is posted without a turn. A turn already
   running in the channel gets it as a steering note instead.
-- Following stops when the PR is merged or closed, after MAX_WATCH_SECONDS, or when the
-  channel is archived (its store entry goes). Nothing happens in a channel tagged
-  no-agents-as-members (RFC 2i).
+- Only reviews and comments made after following began are news, and only trusted
+  reviewers' "changes requested" makes the PR blocked.
+- Following stops when the PR is merged or closed, after MAX_WATCH_SECONDS, when its tab
+  is removed, or when the channel is archived (its store entry goes). Nothing happens in
+  a channel tagged no-agents-as-members (RFC 2i).
 """
 from __future__ import annotations
 
@@ -44,6 +46,7 @@ DAILY_WAKES_PER_CHANNEL = 6
 LOG_TAIL_BYTES = 4096
 _MAX_LOG_BYTES_READ = 32 * 1024 * 1024
 _TEXT_CHARS = 2000
+_ITEMS_SHOWN = 10
 _SEEN_IDS_KEPT = 500
 PROXY_URL = os.environ.get("GH_PROXY_URL", "http://127.0.0.1:29054")
 TRUSTED_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
@@ -74,6 +77,15 @@ def _proxy_token() -> str:
     if old:
         revoke_sandbox_token(old)
     return token
+
+
+def _forget_token(token: str) -> None:
+    """The proxy refused `token` (it restarted without it, or expired it early): the next
+    poll gets a new one instead of failing until TOKEN_REFRESH_AFTER_SECONDS."""
+    global _token
+    with _token_lock:
+        if _token == token:
+            _token = ""
 
 
 def _get(path: str, token: str, etag: str = "") -> requests.Response:
@@ -169,6 +181,8 @@ def _poll_one(channel_id: str, owner_id: str, key: str, pr: dict, token: str) ->
         if response.status_code == 304:
             fresh[path] = etags[path]
             return None
+        if response.status_code in (401, 403) and "X-GitHub-Request-Id" not in response.headers:
+            _forget_token(token)  # the proxy's own refusal, not GitHub's
         response.raise_for_status()
         if response.headers.get("ETag"):
             fresh[path] = response.headers["ETag"]
@@ -195,26 +209,30 @@ def _poll_one(channel_id: str, owner_id: str, key: str, pr: dict, token: str) ->
                              for c in checks.get("check_runs") or [] if c.get("conclusion") in FAILING_CONCLUSIONS]
 
     me = _login(token)
+    # What was already there when the PR started being followed isn't news. GitHub's
+    # timestamps are ISO 8601 in UTC, so they compare as strings.
+    followed_since = _iso(pr.get("started_at") or time.time())
     trusted, untrusted = [], []
     seen_reviews = set(pr.get("seen_review_ids") or [])
     reviews = fetch(f"/repos/{repo}/pulls/{number}/reviews?per_page=100")
     if reviews is not None:
         latest = {}
         for review in reviews:
-            if review.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+            # Anyone can request changes on a public repo; only collaborators' reviews block.
+            if review.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED") and _is_trusted(review, pr):
                 latest[(review.get("user") or {}).get("login")] = review["state"]
         pr["changes_requested"] = "CHANGES_REQUESTED" in latest.values()
         for review in reviews:
-            if review.get("id") in seen_reviews:
+            # A pending review (only ever coolton's own) isn't marked seen: it's news once submitted.
+            if review.get("id") in seen_reviews or review.get("state") == "PENDING":
                 continue
             seen_reviews.add(review.get("id"))
-            if review.get("state") == "PENDING":
-                continue
-            _sort(review, "review", pr, me, trusted, untrusted)
+            if (review.get("submitted_at") or "") >= followed_since:
+                _sort(review, "review", pr, me, trusted, untrusted)
         pr["seen_review_ids"] = sorted(i for i in seen_reviews if i is not None)[-_SEEN_IDS_KEPT:]
 
     seen_comments = set(pr.get("seen_comment_ids") or [])
-    since = pr.get("comments_since") or _iso(pr.get("started_at") or time.time())
+    since = pr.get("comments_since") or followed_since
     comments = fetch(f"/repos/{repo}/issues/{number}/comments?since={since}&per_page=100")
     if comments is not None:
         for comment in comments:
@@ -222,13 +240,11 @@ def _poll_one(channel_id: str, owner_id: str, key: str, pr: dict, token: str) ->
             if comment.get("id") in seen_comments:
                 continue
             seen_comments.add(comment.get("id"))
-            _sort(comment, "comment", pr, me, trusted, untrusted)
+            # `since` is about updates: an older comment edited now comes back too.
+            if (comment.get("created_at") or "") >= followed_since:
+                _sort(comment, "comment", pr, me, trusted, untrusted)
         pr["seen_comment_ids"] = sorted(i for i in seen_comments if i is not None)[-_SEEN_IDS_KEPT:]
 
-    if not pr.get("primed"):
-        # What was already there when the PR was first followed isn't news.
-        trusted, untrusted = [], []
-        pr["primed"] = True
     failing_news = bool(pr.get("failing")) and pr.get("woke_for_sha") != sha
     if failing_news:
         pr["woke_for_sha"] = sha
@@ -241,6 +257,15 @@ def _poll_one(channel_id: str, owner_id: str, key: str, pr: dict, token: str) ->
     return status
 
 
+def _is_trusted(item: dict, pr: dict) -> bool:
+    """Whether a review's or comment's author is an owner, member or collaborator of the
+    repo, or wrote the PR: the only people whose words may reach the model."""
+    login = (item.get("user") or {}).get("login") or ""
+    if (item.get("author_association") or "NONE") in TRUSTED_ASSOCIATIONS:
+        return True
+    return bool(login) and login == pr.get("author")
+
+
 def _sort(item: dict, kind: str, pr: dict, me: str, trusted: list, untrusted: list) -> None:
     """File a new review or comment as one whose text may reach the model, or not."""
     login = (item.get("user") or {}).get("login") or ""
@@ -249,8 +274,12 @@ def _sort(item: dict, kind: str, pr: dict, me: str, trusted: list, untrusted: li
     entry = {"kind": kind, "login": login, "association": item.get("author_association") or "NONE",
              "url": item.get("html_url") or pr.get("url"), "state": item.get("state") or "",
              "body": item.get("body") or ""}
-    is_trusted = entry["association"] in TRUSTED_ASSOCIATIONS or (login == pr.get("author") and login != "")
-    (trusted if is_trusted else untrusted).append(entry)
+    (trusted if _is_trusted(item, pr) else untrusted).append(entry)
+
+
+def _slack_text(text: str) -> str:
+    """Text from GitHub, safe inside a Slack message (no <!channel>, no fake links)."""
+    return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 # --- telling the channel ----------------------------------------------------------
@@ -265,38 +294,22 @@ def _tell(channel_id: str, owner_id: str, key: str, pr: dict, token: str,
     link = f"<{pr.get('url')}|{key}>"
     untrusted_line = ""
     if untrusted:
-        names = ", ".join(f"<{u['url']}|{u['login']}>" for u in untrusted[:10])
+        names = ", ".join(f"<{u['url']}|{_slack_text(u['login'])}>" for u in untrusted[:_ITEMS_SHOWN])
+        more = f" and {len(untrusted) - _ITEMS_SHOWN} more" if len(untrusted) > _ITEMS_SHOWN else ""
         untrusted_line = (f"\nalso new on {link} from people who aren't collaborators on the repo, which coolton "
-                          f"doesn't read on her own: {names}")
+                          f"doesn't read on her own: {names}{more}")
     if not failing_news and not trusted:
         _post(channel_id, untrusted_line.strip())
         return
 
-    sha = pr.get("head_sha") or ""
-    headline, parts = [], [f"[SYSTEM: automatic update on {pr.get('url')} (\"{pr.get('title', '')}\"), the pull "
-                           "request this code channel follows. Nobody here sent this.]"]
-    if failing_news:
-        failing = pr.get("failing") or []
-        names = ", ".join(f"`{f['name']}`" for f in failing[:8])
+    failing = (pr.get("failing") or [])[:8] if failing_news else []
+    headline = []
+    if failing:
+        names = ", ".join(f"`{_slack_text(f['name'])}`" for f in failing)
         headline.append(f":x: CI failed on {link} ({names})")
-        parts.append(f"Checks failed on the head commit `{sha[:7]}`: "
-                     + ", ".join(f"`{f['name']}` ({f['url']})" for f in failing[:8]))
-        job = next((f for f in failing if f.get("actions") and f.get("id")), None)
-        tail = _log_tail(pr["repo"], job["id"], token) if job else ""
-        if tail:
-            parts.append(f"The end of the `{job['name']}` job's log:\n```\n{tail}\n```")
-    for item in trusted:
-        what = item["kind"]
-        if item["kind"] == "review" and item["state"]:
-            what += f" ({item['state'].lower().replace('_', ' ')})"
-        parts.append(f"New {what} from {item['login']} ({item['association'].lower()}), {item['url']}:\n"
-                     f"{_clip(item['body']) or '(no text; see the link for inline comments)'}")
     if trusted:
-        who = ", ".join(dict.fromkeys(i["login"] for i in trusted))
+        who = ", ".join(dict.fromkeys(_slack_text(i["login"]) for i in trusted))
         headline.append(f":speech_balloon: new on {link} from {who}")
-    parts.append("Look into it: fix what's yours to fix and push, or say in the channel what's going on. Checks, "
-                 "reviews and comments on this PR reach you by themselves, so don't poll for them with wait_tool.")
-    prompt = "\n\n".join(parts)
     news = "\n".join(headline)
 
     from agent.active_runs import is_run_active
@@ -305,7 +318,8 @@ def _tell(channel_id: str, owner_id: str, key: str, pr: dict, token: str,
     if is_run_active(channel_id, CODE_CHANNEL_THREAD_TS):
         from agent.steering_store import queue_steering_message
 
-        queue_steering_message(channel_id, CODE_CHANNEL_THREAD_TS, prompt, user_id="", message_ts="")
+        queue_steering_message(channel_id, CODE_CHANNEL_THREAD_TS, _prompt(pr, token, failing, trusted),
+                               user_id="", message_ts="")
         if untrusted_line:
             _post(channel_id, untrusted_line.strip())
         return
@@ -319,14 +333,41 @@ def _tell(channel_id: str, owner_id: str, key: str, pr: dict, token: str,
     from agent.background_jobs_poller import AUTOMATED_USER_ID, _dispatch_wake, _wake_executor
 
     banner = f"{news}\n_coolton is looking into it_{untrusted_line}"
-    _wake_executor.submit(_dispatch_wake, channel_id, CODE_CHANNEL_THREAD_TS, AUTOMATED_USER_ID, banner, prompt,
-                          owner_id=owner_id)
+    _wake_executor.submit(_dispatch_wake, channel_id, CODE_CHANNEL_THREAD_TS, AUTOMATED_USER_ID, banner,
+                          _prompt(pr, token, failing, trusted), owner_id=owner_id)
+
+
+def _prompt(pr: dict, token: str, failing: list, trusted: list) -> str:
+    """The note coolton gets: failing checks with a job's log tail, and collaborators'
+    reviews and comments. Only built once she'll get it (the log costs a request)."""
+    parts = [f"[SYSTEM: automatic update on {pr.get('url')} (\"{pr.get('title', '')}\"), the pull request this "
+             "code channel follows. Nobody here sent this.]"]
+    if failing:
+        parts.append(f"Checks failed on the head commit `{(pr.get('head_sha') or '')[:7]}`: "
+                     + ", ".join(f"`{f['name']}` ({f['url']})" for f in failing))
+        job = next((f for f in failing if f.get("actions") and f.get("id")), None)
+        tail = _log_tail(pr["repo"], job["id"], token) if job else ""
+        if tail:
+            parts.append(f"The end of the `{job['name']}` job's log:\n```\n{tail}\n```")
+    for item in trusted[:_ITEMS_SHOWN]:
+        what = item["kind"]
+        if item["kind"] == "review" and item["state"]:
+            what += f" ({item['state'].lower().replace('_', ' ')})"
+        parts.append(f"New {what} from {item['login']} ({item['association'].lower()}), {item['url']}:\n"
+                     f"{_clip(item['body']) or '(no text; see the link for inline comments)'}")
+    if len(trusted) > _ITEMS_SHOWN:
+        parts.append(f"...and {len(trusted) - _ITEMS_SHOWN} more on the PR itself.")
+    parts.append("Look into it: fix what's yours to fix and push, or say in the channel what's going on. Checks, "
+                 "reviews and comments on this PR reach you by themselves, so don't poll for them with wait_tool.")
+    return "\n\n".join(parts)
 
 
 def _wake_refusal(owner_id: str) -> str:
     """Why the channel's owner can't pay for an automatic turn now, or ""."""
     from agent.usage_budget import OverBudget, check_turn
 
+    if not owner_id:  # nobody's budget to charge it to
+        return "this channel has no owner on record"
     try:
         check_turn(SimpleNamespace(on_behalf_of=owner_id, user_id=""))
     except OverBudget:
@@ -352,7 +393,7 @@ def _post(channel_id: str, text: str) -> None:
 
 def poll_prs() -> None:
     """Poll every followed pull request once (agent.scheduler, every POLL_INTERVAL_SECONDS)."""
-    from agent.code_channel_store import watched_prs
+    from agent.code_channel_store import pr_rollup, save_pr_rollup, watched_prs
     from agent.rfc_tags import member_error
 
     by_channel: dict[str, list] = defaultdict(list)
@@ -368,18 +409,21 @@ def poll_prs() -> None:
     for channel_id, prs in by_channel.items():
         if member_error(channel_id):  # RFC 2i no-agents-as-members: coolton takes no action there
             continue
-        before = [pr.get("pr_status") or "" for _, _, pr in prs]
         after = []
-        for (owner_id, key, pr), previous in zip(prs, before):
+        for owner_id, key, pr in prs:
             try:
                 after.append(_poll_one(channel_id, owner_id, key, pr, token))
             except Exception:
                 logger.exception("PR watch: polling %s for %s failed", key, channel_id)
-                after.append(previous)
+                after.append(pr.get("pr_status") or "")
         status = _rollup(after)
-        if status and status != _rollup(before):
+        # Compared with what was last set here, not with the PRs' previous statuses, so a
+        # setProperties call that failed is tried again next time.
+        if status and status != pr_rollup(channel_id):
             from agent.tools.code_channel_tools import set_pr_status
 
             result = set_pr_status(channel_id, status)
             if result.startswith("Error"):
                 logger.warning("PR watch: couldn't set pr_status in %s: %s", channel_id, result)
+            else:
+                save_pr_rollup(channel_id, status)

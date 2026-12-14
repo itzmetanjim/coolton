@@ -150,24 +150,32 @@ def pr_key(pr_url: str) -> str | None:
     return f"{match[1]}/{match[2]}#{match[3]}" if match else None
 
 
-def watch_pr(channel_id: str, pr_url: str) -> bool:
+def watch_pr(channel_id: str, pr_url: str, view_key: str = "") -> bool:
     """Start following a pull request a code channel's PR tab shows, so its checks,
     reviews and comments reach the channel by themselves (agent.pr_watch). Watching it
-    again keeps what was already seen. False if it isn't a github.com PR or the channel
-    isn't a code channel."""
+    again keeps what was already seen; a tab (view_key) that now shows another PR stops
+    following the one it showed. False if it isn't a github.com PR or the channel isn't
+    a code channel."""
     key = pr_key(pr_url)
     if not key:
         return False
     owner_repo, number = key.split("#")
+    view_key = view_key or key
     with _lock:
         data = _load()
         entry = data.get(channel_id)
         if entry is None:
             return False
         prs = entry.setdefault("prs", {})
+        for other in [k for k, pr in prs.items() if k != key and isinstance(pr, dict)
+                      and pr.get("view_key") == view_key]:
+            prs.pop(other)
         if key not in prs:
-            prs[key] = {"url": pr_url.strip(), "repo": owner_repo, "number": int(number), "started_at": time.time()}
-            _save(data)
+            # The canonical url, not the one given: it goes into Slack links (<url|text>).
+            prs[key] = {"url": f"https://github.com/{owner_repo}/pull/{number}", "repo": owner_repo,
+                        "number": int(number), "started_at": time.time()}
+        prs[key]["view_key"] = view_key
+        _save(data)
         return True
 
 
@@ -195,6 +203,33 @@ def unwatch_pr(channel_id: str, key: str) -> None:
         data = _load()
         prs = (data.get(channel_id) or {}).get("prs") or {}
         if prs.pop(key, None) is not None:
+            _save(data)
+
+
+def unwatch_view(channel_id: str, view_key: str) -> None:
+    """Stop following the pull request a removed PR tab showed."""
+    with _lock:
+        data = _load()
+        prs = (data.get(channel_id) or {}).get("prs") or {}
+        gone = [k for k, pr in prs.items() if isinstance(pr, dict) and (pr.get("view_key") or k) == view_key]
+        for key in gone:
+            prs.pop(key)
+        if gone:
+            _save(data)
+
+
+def pr_rollup(channel_id: str) -> str:
+    """The pr_status agent.pr_watch last set in this channel."""
+    with _lock:
+        return str((_load().get(channel_id) or {}).get("pr_rollup") or "")
+
+
+def save_pr_rollup(channel_id: str, status: str) -> None:
+    with _lock:
+        data = _load()
+        entry = data.get(channel_id)
+        if entry is not None and entry.get("pr_rollup") != status:
+            entry["pr_rollup"] = status
             _save(data)
 
 
