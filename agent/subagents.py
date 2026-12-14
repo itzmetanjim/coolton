@@ -299,7 +299,9 @@ def _run(target: str, task: str, deps: AgentDeps) -> tuple[str, list, AgentDeps]
 
     # The summarizer's plain text feeds observational memory and summaries as it is; every
     # other subagent ends with a report (agent.subagent_report).
-    output = {} if target == "summarizer" else {"output_type": TextOutput(check_report)}
+    # Two output retries, not pydantic-ai's one: the report check's retry comes on top of the
+    # one an empty reply (thinking only) can spend, which alone used to be survivable.
+    output = {} if target == "summarizer" else {"output_type": TextOutput(check_report), "retries": {"output": 2}}
     agent_dynamic = Agent(deps_type=AgentDeps, system_prompt=SUBAGENT_PROMPTS[target], tools=tools, **output)
     run_kwargs = dict(
         user_prompt=task if target == "summarizer" else _task_with_context(task, sub),
@@ -360,7 +362,8 @@ def delegate(target: str, task: str, deps: AgentDeps) -> str:
 
     def finish(messages, outcome: str, reason: str | None = None, output: str = "") -> str:
         found = subagent_report.facts(messages, jobs_before, channel_id, thread_ts)
-        transcript_id = subagent_transcripts.save(channel_id, thread_ts, target, task, messages, outcome)
+        transcript_id = subagent_transcripts.save(channel_id, thread_ts, target, task, messages, outcome,
+                                                  subagent_transcripts.requester_of(deps))
         if reason is not None:
             return subagent_report.salvage(messages, reason, found, transcript_id, SUBAGENT_OUTPUT_CHARS)
         return subagent_report.render(output, found, transcript_id, SUBAGENT_OUTPUT_CHARS)
