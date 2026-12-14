@@ -11,7 +11,9 @@ from listeners.commands import help_text, parse_command, status_text
 from listeners.events.app_mentioned import handle_app_mentioned
 from listeners.events.message import handle_message
 
-NOW = 1_800_000_000.0
+# Real time, so the stores' own clocks (a run goes stale after 6 hours, a trigger expires)
+# agree with the one thread_activity is given.
+NOW = float(int(time.time()))
 LINK = "https://hackclub.slack.com/archives/C9/p1700000000000100"
 
 
@@ -172,7 +174,9 @@ def test_top_level_dm_status_covers_every_thread_of_the_dm():
                        Mock(), Mock(), Mock(), None)
     run_turn.assert_not_called()
     steer.assert_not_called()
-    text = client.chat_postEphemeral.call_args.kwargs["text"]
+    kwargs = client.chat_postEphemeral.call_args.kwargs
+    text = kwargs["text"]
+    assert kwargs["thread_ts"] is None  # at the DM's top level, not in a thread of the !status
     assert "in this DM" in text
     assert "working on a reply, for 1m" in text
     assert "`pytest`" in text and "someone else" not in text
@@ -185,11 +189,82 @@ def test_dm_thread_status_covers_only_that_thread():
     with patch("listeners.events.message.run_agent_turn"):
         handle_message(client, context, {"type": "message", "text": "!status", "ts": "3.3", "thread_ts": "1.1",
                                          "channel_type": "im"}, Mock(), Mock(), Mock(), None)
-    text = client.chat_postEphemeral.call_args.kwargs["text"]
-    assert "in this thread" in text and "`pytest`" in text and "make other" not in text
+    kwargs = client.chat_postEphemeral.call_args.kwargs
+    assert kwargs["thread_ts"] == "1.1"  # answered in the thread it's about
+    assert "in this thread" in kwargs["text"] and "`pytest`" in kwargs["text"] and "make other" not in kwargs["text"]
 
 
 @pytest.mark.parametrize("seconds,expected", [(0, "0s"), (45, "45s"), (60, "1m"), (192, "3m 12s"),
                                               (3605, "1h"), (7500, "2h 5m"), (97200, "1d 3h"), (-5, "0s")])
 def test_ago(seconds, expected):
     assert thread_activity.ago(seconds) == expected
+
+
+def test_a_thread_under_no_agent_thread_subscriptions_isnt_reported_as_followed():
+    from agent.leave_thread_store import join_thread
+
+    join_thread("C1", "5.5")
+    rfc_tags.TEST_CHANNELS["C1"] = {"topic": {"value": "!--no-agent-thread-subscriptions--!"}}
+    rfc_tags.forget("C1")  # the tag landed after coolton joined
+    text = status_text("C1", "5.5", "U1")
+    assert "not following this thread" in text and "i'm following" not in text
+
+
+def test_work_from_an_automated_turn_has_no_broken_mention():
+    _job("j1", "C1", "5.5", "AUTOMATED", "make nightly", NOW - 30)
+    _task("AUTOMATED", "5.5", "nightly prompt")
+    text = status_text("C1", "5.5", "U1")
+    assert "<@AUTOMATED>" not in text and "<@>" not in text and "make nightly" not in text
+    assert "sandbox command, running 30s\n" in text + "\n"
+
+
+def test_a_command_waited_on_before_going_to_the_background_keeps_its_start_time():
+    background_jobs_store.register_job("j1", "C1", "5.5", "U1", "sleep 999", started_at=NOW - 300)
+    assert "sandbox command, running 5m: `sleep 999`" in status_text("C1", "5.5", "U1")
+
+
+def test_a_code_channels_channel_level_status_isnt_answered_under_no_agents_as_members(monkeypatch):
+    monkeypatch.setattr("listeners.events.message.is_code_channel", lambda c: True)
+    left = Mock()
+    monkeypatch.setattr(rfc_tags, "leave", left)
+    rfc_tags.TEST_CHANNELS["C1"] = {"topic": {"value": "!--no-agents-as-members--!"}}
+    client, context = Mock(), Mock(channel_id="C1", user_id="U1")
+    with patch("listeners.events.message.run_agent_turn") as run_turn:
+        handle_message(client, context, {"type": "message", "text": "!status", "ts": "3.3", "channel": "C1",
+                                         "channel_type": "channel"}, Mock(), Mock(), Mock(), None)
+    run_turn.assert_not_called()
+    client.chat_postEphemeral.assert_not_called()
+    left.assert_called_once_with("C1")
+
+
+def test_a_code_channels_channel_level_status_is_answered_there(monkeypatch):
+    monkeypatch.setattr("listeners.events.message.is_code_channel", lambda c: True)
+    active_runs.mark_run_started("C1", "", NOW - 15)
+    client, context = Mock(), Mock(channel_id="C1", user_id="U1")
+    with patch("listeners.events.message.run_agent_turn") as run_turn:
+        handle_message(client, context, {"type": "message", "text": "!status", "ts": "3.3", "channel": "C1",
+                                         "channel_type": "channel"}, Mock(), Mock(), Mock(), None)
+    run_turn.assert_not_called()
+    kwargs = client.chat_postEphemeral.call_args.kwargs
+    assert kwargs["thread_ts"] is None
+    assert "working on a reply, for 15s" in kwargs["text"] and "i answer every message here" in kwargs["text"]
+
+
+def test_someone_elses_trigger_cant_put_their_own_link_text_or_mentions_in_front_of_you():
+    save_json(triggers.TRIGGERS_FILE, {"triggers": [{
+        "id": "t1", "user_id": "U2", "channel_id": "C9", "message_ts": "1700000000.000100",
+        "kind": "reactions", "emoji": "<https://evil.example|x>", "count": 5, "prompt": "p",
+        "origin_channel": "C1", "origin_thread": "5.5", "link": LINK + "?x=|click here for free stuff",
+        "created_at": NOW, "expires_at": NOW + 86400}]})
+    line = next(l for l in status_text("C1", "5.5", "U1").splitlines() if "trigger" in l)
+    # The only Slack markup left is the owner's mention.
+    assert line.replace("<@U2>", "").count("<") == 0 and line.replace("<@U2>", "").count(">") == 0
+    assert line.startswith("• trigger: when a message gets 5 :") and line.endswith(", <@U2>'s")
+
+
+def test_a_scheduled_task_whose_run_was_missed_doesnt_claim_its_next_run_is_now():
+    _task("U1", "5.5", "post the weekly summary")
+    data = scheduler._load_tasks()
+    data["tasks"][0]["next_run_at"] = NOW - 3600
+    save_json(scheduler.SCHEDULED_TASKS_FILE, data)
+    assert "scheduled task `0 9 * * 1` (UTC), scheduled: post the weekly summary" in status_text("C1", "5.5", "U1")
