@@ -68,6 +68,12 @@ def record_start(
         _checkpoint_path(channel_id, thread_ts).unlink(missing_ok=True)
 
 
+def current(channel_id: str, thread_ts: str) -> dict[str, Any] | None:
+    """The record of the turn running in this thread (its message_ts and user_id), if any."""
+    with _lock:
+        return _load().get(_key(channel_id, thread_ts))
+
+
 def record_finished(channel_id: str, thread_ts: str) -> None:
     with _lock:
         data = _load()

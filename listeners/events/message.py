@@ -32,8 +32,8 @@ _module_logger = logging.getLogger(__name__)
 PING_GROUP_MENTION_RE = re.compile(r"<!(channel|here|everyone)>|<!subteam\^")
 
 # Message subtypes that are still someone writing to the thread: a message with a file
-# attached, and a thread reply also sent to the channel. Every other subtype (edits,
-# deletes, joins, ...) is skipped.
+# attached, and a thread reply also sent to the channel. Edits go to listeners.events.edits;
+# every other subtype (deletes, joins, ...) is skipped.
 _ANSWERED_SUBTYPES = {None, "file_share", "thread_broadcast"}
 # Slack's notice that a channel's topic or description (purpose) changed.
 _TOPIC_SUBTYPES = {"channel_topic", "channel_purpose", "group_topic", "group_purpose"}
@@ -66,6 +66,12 @@ def handle_message(
         channel = event.get("channel") or context.channel_id or ""
         rfc_tags.forget(channel)
         rfc_tags.enforce(channel, refresh=True)
+        return
+
+    # Someone edited a message: steer the run it belongs to, or offer to re-answer it.
+    if event.get("subtype") == "message_changed":
+        from listeners.events.edits import handle_edit
+        handle_edit(client, context, event, logger)
         return
 
     if event.get("subtype") not in _ANSWERED_SUBTYPES or is_ignored(context, event):
