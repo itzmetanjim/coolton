@@ -825,3 +825,19 @@ def test_a_turn_refused_for_budget_is_not_an_error(mocks):
 
     turn.run_agent.side_effect = OverBudget("you've used today's coolton budget")
     assert _run_turn(mocks) == "over_budget"
+
+
+def test_a_bad_directive_is_an_error_a_scheduled_task_can_count(mocks, a_known_tag):
+    """A scheduled task's prompt is the same every run, so a bad [!WITH:tag] in it
+    fails every run: it has to count toward the task's auto-pause."""
+    outcome = _run_turn(mocks, text="hi [!WITH:bogus] there")
+    assert outcome == f"error:{mocks.say.call_args.kwargs['text']}"
+
+
+def test_no_model_answering_is_an_outage_not_an_error(mocks):
+    from agent.turn_errors import ALL_FAILED
+
+    turn.run_agent.side_effect = RuntimeError(f"{ALL_FAILED}: p1 timed out; p2 503")
+    with patch("agent.admin_alerts.notify_admin"):
+        assert _run_turn(mocks) == "unavailable"
+    assert "couldn't reach any of its AI models" in mocks.say.call_args.kwargs["text"]

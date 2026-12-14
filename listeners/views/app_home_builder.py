@@ -288,6 +288,7 @@ def build_app_home_view(
 
     return {"type": "home", "blocks": blocks}
 
+
 def _task_run_line(t: dict) -> str:
     """A scheduled task's last run (linked to its thread) and its failure streak, if any."""
     line = ""

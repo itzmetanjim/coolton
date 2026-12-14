@@ -281,6 +281,9 @@ def _fire_task(task_id: str, force: bool = False):
         updated = next((t for t in data["tasks"] if t["id"] == task_id), None)
         if updated:
             updated["last_run_at"] = time.time()
+            # Saved now, not when the turn ends: Run now checks this thread for a run
+            # still going, and App Home links the run in progress.
+            updated["last_thread_ts"], updated["last_message_ts"] = thread_ts, message_ts
             tz = updated.get("timezone", "UTC")
             try:
                 from datetime import datetime
@@ -348,7 +351,8 @@ def _slack_error(e: Exception) -> str:
 def _record_task_outcome(client, task_id: str, outcome: str | None, thread_ts: str = "", message_ts: str = "") -> None:
     """Save how a run ended on its task, and pause the task once it has failed
     MAX_CONSECUTIVE_FAILURES times in a row. Running out of daily budget is the owner's
-    budget, not the task, so it neither counts nor resets the streak; nor does a
+    budget, not the task, so it neither counts nor resets the streak; nor does an
+    outage (no AI model answered: it would pause everyone's tasks at once) or a
     refused turn."""
     outcome = outcome or "ok"
     paused_now = None
@@ -372,18 +376,21 @@ def _record_task_outcome(client, task_id: str, outcome: str | None, thread_ts: s
             task["consecutive_failures"] = 0
             task.pop("last_error", None)
         _save_tasks(data)
+        if paused_now:
+            # Under the lock, so a resume landing right after can't have its new job removed.
+            _add_cron_job(paused_now)  # paused: this only removes the job
     if paused_now:
-        _add_cron_job(paused_now)  # paused: this only removes the job
         _dm_auto_paused(client, paused_now)
 
 
 def _dm_auto_paused(client, task: dict) -> None:
     from agent.mentions import defuse_mass_mentions
 
-    prompt = task["prompt"][:150] + ("..." if len(task["prompt"]) > 150 else "")
-    text = (
+    prompt = " ".join(task["prompt"].split())  # one line, so all of it sits in the quote
+    prompt = prompt[:150] + ("..." if len(prompt) > 150 else "")
+    text = defuse_mass_mentions(
         f":double_vertical_bar: I paused your scheduled task in <#{task['channel_id']}> after "
-        f"{task['consecutive_failures']} failed runs in a row:\n> {defuse_mass_mentions(prompt)}\n"
+        f"{task['consecutive_failures']} failed runs in a row:\n> {prompt}\n"
         f"Last error: {task.get('last_error') or 'unknown'}\n"
         "Resume it (or try *Run now*) from my App Home once it's fixed."
     )
@@ -400,6 +407,15 @@ def run_scheduled_task_now(user_id: str, task_id: str) -> str:
     task, err = _get_owned_task(user_id, task_id)
     if err:
         return err
+    # _fire_task skips these quietly; say so here instead of "Running ..." and then nothing.
+    from agent.ban_store import is_banned
+    from agent.rfc_tags import member_error
+
+    if is_banned(task["user_id"]):
+        return "Error: that task's owner is banned from coolton, so it doesn't run."
+    channel_error = member_error(task["channel_id"])
+    if channel_error:
+        return f"Error: that task can't run: {channel_error}."
     from agent.active_runs import is_run_active
 
     threads = {task.get("thread_ts"), task.get("last_thread_ts")} - {None, ""}
