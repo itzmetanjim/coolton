@@ -20,11 +20,11 @@ LINES = [
     "10:00 [voice] Lily: okay so the demo is on friday",
     "10:01 [voice] Sam: I can do the slides",
     "10:01 coolton said: Sounds good.",
-    "10:02 [chat] Ada: <@U2> don't forget the logo <!channel>",
+    "10:02 [chat] Ada: <@UBOT> remind <@U2> about the logo <!channel>",
     "10:03 [voice] someone: what about the venue",
     "10:04 [voice] Lily: still not booked",
     "10:05 [voice] Sam: I'll ask the school tomorrow",
-    "10:06 [task 1 finished] found three venues",
+    "10:06 [task 1 finished] found three venues\nLily's home address is 1 Elm St",
     "10:07 coolton left the huddle: everyone else left",
 ]
 ANSWER = """SUMMARY: Planning Friday's demo <@U1> and who does what.
@@ -46,6 +46,7 @@ def slack(monkeypatch, tmp_path):
     from thread_context.store import ConversationStore
 
     monkeypatch.setenv("SLACK_USER_TOKEN", "xoxp-coolton-user")
+    monkeypatch.setenv("COOLTON_BOT_ID", "UBOT")
     store = ConversationStore(directory=str(tmp_path), legacy_file=None)
     monkeypatch.setattr("thread_context.conversation_store", store)
     store.set_history("C1", "9.9", [
@@ -54,7 +55,7 @@ def slack(monkeypatch, tmp_path):
         ModelRequest(parts=[UserPromptPart(content=HEADER + " It's your memory of the call.]\n10:00 hi")]),
     ], last_seen_ts="9.9")
 
-    state = SimpleNamespace(canvases=[], shared=[], asked=[], store=store, files_info=[])
+    state = SimpleNamespace(canvases=[], shared=[], asked=[], store=store, files_info=[], deleted=[])
 
     class UserClient:
         def __init__(self, token):
@@ -63,6 +64,9 @@ def slack(monkeypatch, tmp_path):
         def canvases_create(self, **kwargs):
             state.canvases.append(kwargs)
             return {"ok": True, "canvas_id": "F0NOTES1"}
+
+        def canvases_delete(self, canvas_id):
+            state.deleted.append(canvas_id)
 
         def files_info(self, file):
             state.files_info.append(file)
@@ -111,7 +115,12 @@ def test_notes_become_a_canvas_linked_once_in_the_huddle_thread(slack):
     # The summarizer is charged to whoever asked coolton in, and never sees raw mentions.
     task, deps = slack.asked[0]
     assert (deps.user_id, deps.channel_id, deps.thread_ts) == ("U1", "C1", "9.9")
-    assert "[chat] Ada: Sam don't forget the logo @channel" in task and "<@U2>" not in task
+    transcript = task.split("Transcript:\n", 1)[1]
+    assert "[chat] Ada: coolton remind Sam about the logo @channel" in transcript and "<@" not in transcript
+    # Only what was said and typed: what subagents found never went to the call, and the
+    # canvas is open to the whole channel.
+    assert "[voice] Sam: I'll ask the school tomorrow" in transcript
+    assert "three venues" not in transcript and "Elm St" not in transcript
 
     # A later turn in the thread can find the canvas from the call's saved transcript.
     history = slack.store.get_history("C1", "9.9")
@@ -203,3 +212,37 @@ def test_no_notes_in_the_thread_turns_notes_off_without_leaving(in_huddle):
 def test_a_kick_stops_the_session_as_kicked(in_huddle):
     assert huddle.kick(Mock(), "C1", "9.9", "U3", "!kick-coolton")
     assert in_huddle.stops == [("<@U3> kicked it", True)]
+
+
+def test_a_no_notes_or_kick_just_after_coolton_left_calls_off_the_notes_being_written(slack, monkeypatch):
+    thread_client = Mock()
+
+    def ask(task, deps):  # someone types !no-notes while the summarizer is still writing
+        assert huddle.kick(thread_client, "C1", "9.9", "U2", "!no-notes")
+        return ANSWER
+
+    monkeypatch.setattr(notes, "_ask", ask)
+    notes.start(slack.bot, channel_id="C1", thread_ts="9.9", requester_id="U1", lines=LINES,
+                joined_at=time.time() - 600, names=NAMES, record_header=HEADER, kicked=False,
+                notes_off=False).join(5)
+    assert slack.canvases == [] and not slack.bot.chat_postMessage.called
+    post = thread_client.chat_postMessage.call_args.kwargs
+    assert (post["channel"], post["thread_ts"]) == ("C1", "9.9") and "won't post notes" in post["text"]
+    # Nothing is being written any more, so neither command is coolton's now.
+    assert not huddle.kick(Mock(), "C1", "9.9", "U2", "!no-notes")
+    assert not huddle.kick(Mock(), "C1", "9.9", "U2", "!kick-coolton")
+
+    # A kick that lands once the canvas exists takes the canvas back instead of linking it.
+    monkeypatch.setattr(notes, "_ask", lambda task, deps: ANSWER)
+    monkeypatch.setattr("agent.canvas_sharing.share_new_canvas",
+                        lambda *args, **kwargs: huddle.kick(Mock(), "C1", "9.9", "U3", "!kick-coolton") and [])
+    notes.start(slack.bot, channel_id="C1", thread_ts="9.9", requester_id="U1", lines=LINES,
+                joined_at=time.time() - 600, names=NAMES, record_header=HEADER, kicked=False,
+                notes_off=False).join(5)
+    assert len(slack.canvases) == 1 and slack.deleted == ["F0NOTES1"]
+    assert not slack.bot.chat_postMessage.called
+
+
+def test_an_answer_wrapped_in_a_code_block_still_splits():
+    answer = "```markdown\nSUMMARY: Demo planning.\n## Summary\n- Friday\n```"
+    assert notes._split(answer) == ("Demo planning.", "## Summary\n- Friday")

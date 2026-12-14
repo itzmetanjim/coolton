@@ -341,9 +341,12 @@ def _connect(client, pending: dict, key: tuple[str, str], start: bool) -> str | 
 
 
 def kick(client, channel_id: str, thread_ts: str, user_id: str, text: str) -> bool:
-    """`!kick-coolton` in a huddle's thread: leave that huddle right away (posting no notes),
-    or drop a join request still waiting there. Returns whether the message was one that did
-    either, or a `!no-notes` that was handled (no_notes)."""
+    """`!kick-coolton` in a huddle's thread: leave that huddle right away (posting no notes,
+    and calling off notes still being written from a call it just left), or drop a join
+    request still waiting there. Returns whether the message was one that did any of that,
+    or a `!no-notes` that was handled (no_notes)."""
+    from agent.huddle import notes
+
     if no_notes(client, channel_id, thread_ts, user_id, text):
         return True
     if not KICK_RE.match(text or ""):
@@ -359,25 +362,37 @@ def kick(client, channel_id: str, thread_ts: str, user_id: str, text: str) -> bo
     session = session_for(channel_id, thread_ts)
     if session is not None:
         asyncio.run_coroutine_threadsafe(session.stop(f"<@{user_id}> kicked it", kicked=True), session.loop)
-    return bool(dropped) or joining or session is not None
+    called_off = notes.cancel(channel_id, thread_ts)
+    if called_off and session is None:
+        _confirm_no_notes(client, channel_id, thread_ts, user_id)
+    return bool(dropped) or joining or session is not None or called_off
 
 
 def no_notes(client, channel_id: str, thread_ts: str, user_id: str, text: str) -> bool:
     """`!no-notes` in the thread of a huddle coolton is in: post no notes from it when it
-    leaves (agent.huddle.notes). Anyone in the thread can, like !kick-coolton. Returns
-    whether it did."""
+    leaves (agent.huddle.notes), or call off the notes still being written from a call it
+    just left. Anyone in the thread can, like !kick-coolton. Returns whether it did."""
+    from agent.huddle import notes
+
     if not NO_NOTES_RE.match(text or ""):
         return False
     session = session_for(channel_id, thread_ts)
-    if session is None:
+    if session is not None:
+        session.notes_off = True
+    # A session that already left (or is leaving) may be writing its notes: call them off.
+    called_off = notes.cancel(channel_id, thread_ts)
+    if session is None and not called_off:
         return False
-    session.notes_off = True
+    _confirm_no_notes(client, channel_id, thread_ts, user_id)
+    return True
+
+
+def _confirm_no_notes(client, channel_id: str, thread_ts: str, user_id: str) -> None:
     try:
         client.chat_postMessage(channel=channel_id, thread_ts=thread_ts,
                                 text=f"<@{user_id}> turned notes off: coolton won't post notes from this call.")
     except Exception as e:
         logger.warning("Couldn't confirm !no-notes in the huddle thread: %s", e)
-    return True
 
 
 def route_chat(channel_id: str, thread_ts: str, user_id: str, text: str) -> bool:
