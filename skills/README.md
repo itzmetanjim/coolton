@@ -20,6 +20,7 @@ kevinton writes new skills into `skills/` after real conversation turns.
 | `about-coolton` | Facts about coolton itself (identities, kevinton, models, sandbox, user controls, the rules, the "i'm not a robot" check), for when someone asks what coolton is or how it works. |
 | `macondo-review` | Reviewing a Hack Club Macondo YSWS project from its macondo.hackclub.com link (auto-captured by kevinton). |
 | `ysws-project-review` | An evidence-backed YSWS submission review with an override-hours justification (auto-captured by kevinton). |
+| `review-pr` | A read-only review of a GitHub pull request: parallel finder subagents (correctness, security, edge cases), a verifier pass, and only verified high and medium findings posted as a card with file:line links. Never approves, comments on GitHub or merges. |
 | `static-malware-audit` | A static, never-execute malware and supply-chain audit of an untrusted repo (auto-captured by kevinton). |
 | `emoji-editing` | Making, editing or remixing Slack emoji and small images from the real source (`get_emoji_image_tool`), with background removal, recolouring, GIF frames and Slack's size limits. |
 | `simple-ping-bot` | A minimal Slack bot with a `/ping` command, deployed to Cloudflare (auto-captured by kevinton). |

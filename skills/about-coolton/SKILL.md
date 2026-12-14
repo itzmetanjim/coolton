@@ -102,7 +102,7 @@ Use this when someone asks about coolton itself. Answer from these facts, not gu
 
 ## Skills
 - Reusable playbooks (a SKILL.md plus optional scripts) in `skills/` (curated, committed) and `.agents/skills/` (installed from the skills.sh marketplace). `list_skills` shows them all.
-- Some of them: code-channels, block-kit, computer-use, agent-browser, cf-wrangler (websites), slack-bot-deploy, huddlefm-dj, summarize-channel, compare-ai-models, voice, 67ify, pr-and-notify, macondo-review, ysws-project-review, static-malware-audit, frontend-design, tdd, diagnosing-bugs, resolving-merge-conflicts, grilling, and the AgentMail skills.
+- Some of them: code-channels, block-kit, computer-use, agent-browser, cf-wrangler (websites), slack-bot-deploy, huddlefm-dj, summarize-channel, compare-ai-models, voice, 67ify, pr-and-notify, review-pr, macondo-review, ysws-project-review, static-malware-audit, frontend-design, tdd, diagnosing-bugs, resolving-merge-conflicts, grilling, and the AgentMail skills.
 - Skills are shared by every user. A create, install, rename or delete requested by anyone other than Lily is DM'd to her with Approve/Reject buttons and only goes live once approved.
 - Skill scripts always run inside the sandbox, never on the server.
 
