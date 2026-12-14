@@ -154,11 +154,14 @@ def run_agent_turn(
     on_behalf_of: str = "",
     resume_messages: list | None = None,
     _stranded_recursion_depth: int = 0,
-) -> None:
+) -> str:
     """Run one agent turn: status → plan message → run → stream → history → kevinton.
 
     Exceptions are reported to the thread (mirroring the old per-handler
-    error handling) and never propagate.
+    error handling) and never propagate. Returns how the turn ended, for callers
+    that care (agent.scheduler counts a scheduled task's failures): "ok", "skipped",
+    "refused" (banned, or a bad directive), "over_budget" (the person's daily budget
+    ran out, not a fault) or "error:<what the thread was told>".
 
     Slack callers pass `say_stream`/`say` (Bolt's own response helpers) and leave
     `surface` unset — a SlackSurface is built lazily from `client`/`channel_id`/
@@ -182,7 +185,7 @@ def run_agent_turn(
             say(text=refusal, thread_ts=thread_ts)
         elif surface is not None:
             surface.post_error(refusal)
-        return
+        return "refused"
 
     # Slack callers either pass an explicit SlackSurface or nothing (the lazy
     # default is also a SlackSurface); a non-Slack caller always passes its own
@@ -214,7 +217,7 @@ def run_agent_turn(
                 say(text=tag_error, thread_ts=thread_ts)
             elif surface is not None:
                 surface.post_error(tag_error)
-            return
+            return "refused"
 
         if is_slack:
             # Warn the thread if HCAI (coolton's primary provider) is about to
@@ -381,6 +384,7 @@ def run_agent_turn(
             from agent.kevinton import spawn_kevinton
 
             spawn_kevinton(text, result.all_messages(), channel_id, thread_ts, deps)
+        return "skipped" if deps.should_skip else "ok"
 
     except Exception as e:
         logger.exception(f"Failed to handle message: {e}")
@@ -407,6 +411,8 @@ def run_agent_turn(
             say(text=error_text, thread_ts=thread_ts)
         elif surface is not None:
             surface.post_error(error_text)
+        from agent.usage_budget import OverBudget
+        return "over_budget" if isinstance(e, OverBudget) else f"error:{error_text}"
     finally:
         # Whatever happened, this thread is no longer "actively running" —
         # any message.py/app_mentioned.py check from here on should start a

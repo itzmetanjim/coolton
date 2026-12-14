@@ -297,7 +297,8 @@ def cancel_trigger_route(trigger_id: str, request: Request):
 def scheduled_task_route(task_id: str, action: str, request: Request):
     from agent import scheduler
 
-    do = {"pause": scheduler.pause_scheduled_task, "resume": scheduler.resume_scheduled_task}.get(action)
+    do = {"pause": scheduler.pause_scheduled_task, "resume": scheduler.resume_scheduled_task,
+          "run": scheduler.run_scheduled_task_now}.get(action)
     if do is None:
         raise HTTPException(404, "Unknown action")
     return _schedule_result(do(_user(request), task_id))
