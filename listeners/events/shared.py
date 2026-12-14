@@ -35,9 +35,29 @@ def _load_private_hooks():
     return _private_hooks or None
 
 
+DONT_FLAG_MARKER = "[!DONTFLAGTHIS]"
+
+
+def skips_private_hooks(event: dict) -> bool:
+    """An admin's message containing [!DONTFLAGTHIS] (testing coolton, often through an MCP
+    client) isn't given to private_hooks at all. Anyone else's marker does nothing."""
+    from agent.admin_alerts import is_admin
+
+    return DONT_FLAG_MARKER.lower() in (event.get("text") or "").lower() and is_admin(event.get("user"))
+
+
+def strip_dont_flag(text: str) -> str:
+    """The text without the [!DONTFLAGTHIS] marker, so the model never sees it."""
+    import re
+
+    return re.sub(re.escape(DONT_FLAG_MARKER), "", text or "", flags=re.IGNORECASE).strip()
+
+
 def pass_to_private_hooks(event: dict) -> None:
     """Give a message coolton is about to act on to private_hooks.on_message. It runs on its
     own thread: nothing it does or raises can slow down or change how the message is handled."""
+    if skips_private_hooks(event):
+        return
     hooks = _load_private_hooks()
     if not hooks or not hasattr(hooks, "on_message"):
         return
@@ -56,6 +76,8 @@ def held_by_private_hooks(client, event: dict, channel_id: str, thread_ts: str) 
     replies to the person itself). Asked only once a message would start a new turn, after
     !stop, commands and steering, so it can never stop or steer a run. If it's missing or
     fails, nothing is held: a broken hook must never stop coolton answering."""
+    if skips_private_hooks(event):
+        return False
     hooks = _load_private_hooks()
     if not hooks or not hasattr(hooks, "hold_turn"):
         return False

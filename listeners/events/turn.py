@@ -202,7 +202,8 @@ def run_agent_turn(
     )
     try:
         from agent.debug_timing import TurnTimer, extract_debug_directive
-        text, debug = extract_debug_directive(text)
+        from listeners.events.shared import strip_dont_flag
+        text, debug = extract_debug_directive(strip_dont_flag(text))
         debug_timer = TurnTimer() if debug else None
         from agent.fast_mode import extract_fast_directive
         text, fast = extract_fast_directive(text)
