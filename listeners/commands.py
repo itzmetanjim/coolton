@@ -21,7 +21,7 @@ def parse_command(text: str, bot_id: str = "") -> str | None:
 
 
 _HANDOFF = re.compile(r"^!(handoff|fork)(?:\s+(.*))?$", re.DOTALL)
-_TARGET = re.compile(r"^(?:<#(C[A-Z0-9]+)(?:\|[^>]*)?>|(dm))(?=\s|$)\s*(.*)$", re.DOTALL | re.IGNORECASE)
+_TARGET = re.compile(r"^(?:<#([CG][A-Z0-9]+)(?:\|[^>]*)?>|(dm))(?=\s|$)\s*(.*)$", re.DOTALL | re.IGNORECASE)
 
 
 def parse_handoff(text: str, bot_id: str = "") -> tuple[str, str | None, str] | None:

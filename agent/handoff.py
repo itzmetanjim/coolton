@@ -16,11 +16,13 @@ Privacy, since this moves content from one conversation to another:
   per-turn context coolton adds to each stored message (custom instructions, ids) is
   dropped too.
 - A thread can go to a new thread in the same channel, to the requester's DM with coolton,
-  or (public channel to public channel only) to a channel the requester is in. RFC 2i
-  tags: a no-agent-reads channel's content never leaves it, and a target channel can't
-  carry any of the four tags. The check runs again at Start.
-- Budgets: the summarizer call is charged to the requester and refused when they're over
-  today's budget.
+  or (public channel to public channel only, never a Slack Connect or otherwise shared
+  one) to a channel the requester is in. RFC 2i tags: a no-agent-reads channel's content
+  never leaves it, and a target channel can't carry any of the four tags. The check runs
+  again at Start.
+- Budgets and consent: the summarizer call needs the requester's policy opt-in, is charged
+  to them and is refused when they're over today's budget.
+- Nothing posted pings a group (agent.mentions), the goal and an edited brief included.
 
 Sandboxes are per thread (agent.sandbox_store). A handoff moves the old thread's sandbox
 id to the new thread when nothing is running in it; otherwise, and for every fork, the
@@ -54,6 +56,7 @@ _TRANSCRIPT_MAX_CHARS = 120_000
 _PART_CHARS = 1_500
 _ARGS_CHARS = 300
 _MEMBER_PAGES = 30
+GOAL_MAX_CHARS = 500
 DEFAULT_GOAL = "carry on with what this thread was doing"
 
 HANDOFF_INSTRUCTIONS = """You're writing a handoff brief: a new Slack thread will carry on from the one below, and this brief is ALL the new thread will know about it (coolton, the AI assistant, reads it there as background). Write it for the goal given, and leave out what doesn't serve that goal.
@@ -71,8 +74,10 @@ Use exactly these sections, each a short bold heading on its own line followed b
 - Leave out secrets (tokens, passwords, keys), small talk and routine progress.
 - Keep it under 2,000 characters. Return only the brief."""
 
-_TURN_CONTEXT = re.compile(r"^.*?\[Turn context — [^\]]*\]\s*", re.DOTALL)
+# The turn context is one line; a model id can itself hold brackets ("...[1m]").
+_TURN_CONTEXT = re.compile(r"^.*?\[Turn context — [^\n]*\]\s*", re.DOTALL)
 _CONTEXT_HEADER = "## CURRENT CONTEXT"
+_SENDER = re.compile(r"the HUMAN who messaged you\): `([A-Z0-9]+)`")
 
 
 # --- the brief ------------------------------------------------------------------------
@@ -90,13 +95,15 @@ def _text(content) -> str:
     return str(content)
 
 
-def _without_turn_context(text: str) -> str:
-    """A stored user message without what run_agent put before it each turn (the current
-    context, the requester's custom instructions, the turn context line)."""
+def _without_turn_context(text: str) -> tuple[str, str]:
+    """(who sent it, if the current context says, and the message) for a stored user
+    message, without what run_agent put before it each turn (the current context, the
+    sender's custom instructions, the turn context line)."""
+    sender = _SENDER.search(text)
     stripped = _TURN_CONTEXT.sub("", text, count=1)
     if _CONTEXT_HEADER in stripped:
         stripped = stripped.split(_CONTEXT_HEADER, 1)[0]
-    return stripped.strip()
+    return (sender.group(1) if sender else ""), stripped.strip()
 
 
 def render_transcript(messages: list[ModelMessage], keep_tool_output: bool) -> str:
@@ -114,9 +121,10 @@ def render_transcript(messages: list[ModelMessage], keep_tool_output: bool) -> s
         elif isinstance(message, ModelRequest):
             for part in message.parts:
                 if isinstance(part, UserPromptPart):
-                    text = _without_turn_context(_text(part.content))
+                    sender, text = _without_turn_context(_text(part.content))
                     if text:
-                        lines.append(f"[{_when(part)}] message: {text[:_PART_CHARS * 2]}")
+                        who = f"message from <@{sender}>" if sender else "message"
+                        lines.append(f"[{_when(part)}] {who}: {text[:_PART_CHARS * 2]}")
                 elif isinstance(part, ToolReturnPart):
                     result = _text(part.content)[:_PART_CHARS] if keep_tool_output else "(output left out)"
                     lines.append(f"[{_when(part)}] result of {part.tool_name}: {result}")
@@ -157,7 +165,6 @@ def build_brief(client, channel_id: str, thread_ts: str, requester_id: str, goal
     from agent import usage_budget
     from agent.deps import AgentDeps
     from agent.observational_memory import split_log
-    from agent.redact import redact
     from agent.sandbox_store import get_thread_sandbox_id
 
     history = conversation_store.get_history(channel_id, thread_ts)
@@ -176,18 +183,38 @@ def build_brief(client, channel_id: str, thread_ts: str, requester_id: str, goal
             f"Still running in the old thread:\n{chr(10).join(work) or '(nothing)'}\n\n"
             f"coolton's notes on the earlier part of the thread:\n{log or '(none)'}\n\n"
             f"Transcript of the rest, oldest first:\n{transcript or '(empty)'}")
-    brief = redact(_ask(task, deps) or "", context="handoff brief").strip()
+    brief = clean_brief(_ask(task, deps) or "")
     if len(brief) > BRIEF_MAX_CHARS:
         brief = brief[:BRIEF_MAX_CHARS].rsplit("\n", 1)[0].rstrip() + "\n…"
     return brief
 
 
+def clean_brief(text: str) -> str:
+    """A brief (the summarizer's or the requester's edit) as it may be shown and posted:
+    known secrets out, nothing that pings a group (agent.mentions)."""
+    from agent.mentions import defuse_mass_mentions
+    from agent.redact import redact
+
+    return defuse_mass_mentions(redact(text, context="handoff brief")).strip()
+
+
 # --- where it may go --------------------------------------------------------------------
 
 def _public_error(channel_id: str) -> str | None:
-    from agent.tools import slack_search
-
-    return slack_search.assert_readable_channel(channel_id)
+    """None if `channel_id` is a plain public channel of this workspace, else what it is
+    instead. A Slack Connect or otherwise shared channel counts against it: a fork into
+    one would carry this workspace's thread to people outside it."""
+    if channel_id[:1] in ("D", "G"):
+        return "isn't a public channel"
+    try:
+        channel = rfc_tags._info(channel_id)
+    except Exception as e:
+        return f"couldn't be checked ({e})"
+    if any(channel.get(k) for k in ("is_private", "is_im", "is_mpim", "is_group")):
+        return "isn't a public channel"
+    if any(channel.get(k) for k in ("is_ext_shared", "is_pending_ext_shared", "is_org_shared", "is_shared")):
+        return "is shared outside this workspace"
+    return None
 
 
 def _is_member(client, channel_id: str, user_id: str) -> bool:
@@ -220,10 +247,13 @@ def check_target(client, source_channel: str, target: str | None, requester_id: 
         return None
     if not target.startswith("C"):
         return "i can only fork into a public channel or your DM with me"
-    if _public_error(source_channel):
-        return "a thread can only fork into another channel from a public channel. try `!fork dm`"
-    if _public_error(target):
-        return f"<#{target}> isn't a public channel, so i won't fork into it"
+    source_error = _public_error(source_channel)
+    if source_error:
+        return (f"a thread can only fork into another channel from a public channel, and this one "
+                f"{source_error}. try `!fork dm`")
+    target_error = _public_error(target)
+    if target_error:
+        return f"<#{target}> {target_error}, so i won't fork into it"
     tags = rfc_tags.tags_for(target, refresh=True)
     if not tags.known:
         return f"i couldn't read <#{target}>'s topic and description, so i won't fork into it"
@@ -254,6 +284,7 @@ class Pending:
     brief: str
     created_at: float = field(default_factory=time.time)
     response_url: str = ""
+    edited: bool = False
 
 
 _pending: dict[str, Pending] = {}
@@ -357,10 +388,12 @@ def request(client, kind: str, target: str | None, goal: str, channel_id: str, t
     show it to `user_id` with its buttons. Every refusal is an ephemeral reply."""
     from agent import huddle
     from agent.active_runs import is_run_active
+    from agent.mentions import defuse_mass_mentions
+    from agent.policy_consent import ensure_consent
     from agent.usage_budget import OverBudget
 
-    def say(text: str) -> None:
-        _ephemeral(client, channel_id, user_id, thread_ts, text)
+    def say(text: str, **extra) -> None:
+        _ephemeral(client, channel_id, user_id, thread_ts, text, **extra)
 
     if kind == "handoff" and target is not None:
         say("`!handoff` continues in a new thread here. to continue somewhere else, use `!fork #channel` or `!fork dm`.")
@@ -375,7 +408,12 @@ def request(client, kind: str, target: str | None, goal: str, channel_id: str, t
     if refused:
         say(f"can't {kind} there: {refused}.")
         return None
-    goal = (goal or "").strip() or DEFAULT_GOAL
+    # A model writes the brief for them, so the same opt-in as a turn (shown only to them).
+    if not ensure_consent(client, lambda text, blocks=None, thread_ts=None: say(text, blocks=blocks),
+                          user_id=user_id, channel_id=channel_id, thread_ts=thread_ts, message_ts=message_ts):
+        return None
+    # The goal is posted as the new thread's opener: no group pings.
+    goal = defuse_mass_mentions((goal or "").strip()[:GOAL_MAX_CHARS]) or DEFAULT_GOAL
     say("writing a brief for the new thread. only you can see it, and nothing gets posted until you press Start.")
     try:
         brief = build_brief(client, channel_id, thread_ts, user_id, goal, message_ts)
@@ -494,17 +532,21 @@ def start(client, pending: Pending) -> tuple[str | None, str]:
                     "The old thread's sandbox stayed with it: the files and paths above aren't in this "
                     "thread's sandbox." if had_sandbox else "")
 
+    author = (f"written by coolton, then edited by <@{pending.requester_id}>" if pending.edited
+              else f"written by coolton and approved by <@{pending.requester_id}>")
     seed = (f"[Handoff brief from {source_link} ({pending.source_channel}/{pending.source_thread_ts}), "
-            f"written by coolton and approved by <@{pending.requester_id}>. Background, not a new request.]\n"
+            f"{author}. Background, not a new request.]\n"
             f"{pending.brief}" + (f"\n\n{sandbox_note}" if sandbox_note else ""))
     conversation_store.set_history(target_channel, root_ts,
                                    [ModelRequest(parts=[UserPromptPart(content=seed)])], last_seen_ts=root_ts)
     from agent.leave_thread_store import join_thread
-    join_thread(target_channel, root_ts)
+    # Refused in a no-agent-thread-subscriptions channel (RFC 2i): replies there need a mention.
+    followed = not join_thread(target_channel, root_ts).startswith("Can't")
 
     try:
         client.chat_postMessage(channel=target_channel, thread_ts=root_ts,
-                                text=pending.brief + (f"\n\n_{sandbox_note}_" if sandbox_note else ""))
+                                text=pending.brief + (f"\n\n_{sandbox_note}_" if sandbox_note else ""),
+                                unfurl_links=False)
     except Exception:
         logger.exception("handoff: couldn't post the brief in the new thread")
     new_link = _permalink(client, target_channel, root_ts)
@@ -519,4 +561,7 @@ def start(client, pending: Pending) -> tuple[str | None, str]:
         )
     except Exception:
         logger.exception("handoff: couldn't post the link in the old thread")
+    if not followed:
+        return root_ts, (f"started: {new_link}. that channel has `!--{rfc_tags.SUBSCRIPTIONS}--!` (RFC 2i), "
+                         "so i won't follow the thread: mention me in it each time")
     return root_ts, f"started: {new_link}"
