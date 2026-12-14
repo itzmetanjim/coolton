@@ -160,11 +160,14 @@ def _claim(trigger_id: str) -> dict | None:
 
 
 def _reaction_count(client, trigger: dict) -> int:
+    """Reactions on the watched message, not counting coolton's own (the bot and cooltonUser
+    react too, e.g. :white_check_mark: when a turn finishes)."""
     response = client.reactions_get(channel=trigger["channel_id"], timestamp=trigger["message_ts"], full=True)
     reactions = (response.get("message") or {}).get("reactions") or []
+    own = {os.environ.get("COOLTON_BOT_ID"), os.environ.get("COOLTON_USER_ID")} - {None, ""}
     if trigger.get("emoji"):
-        return sum(r.get("count", 0) for r in reactions if r.get("name", "").split("::")[0] == trigger["emoji"])
-    return sum(r.get("count", 0) for r in reactions)
+        reactions = [r for r in reactions if r.get("name", "").split("::")[0] == trigger["emoji"]]
+    return sum(r.get("count", 0) - len(own & set(r.get("users") or [])) for r in reactions)
 
 
 def _reply_count(client, trigger: dict) -> int:
