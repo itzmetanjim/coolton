@@ -183,7 +183,9 @@ def build_app_home_view(
     for t in (triggers or [])[:10]:
         blocks.append({
             "type": "section",
-            "text": {"type": "mrkdwn", "text": f"⚡ {t['prompt'][:150]}\n_when <{t['link']}|this message> reaches {t['description']}_"},
+            "text": {"type": "mrkdwn", "text": f"⚡ {t['prompt'][:150]}\n" + (
+                f"_on {t['description']} in <#{t['channel_id']}>_" if t.get("watch")
+                else f"_when <{t['link']}|this message> reaches {t['description']}_")},
             "accessory": {"type": "button", "action_id": "trigger_cancel", "value": t["id"],
                           "text": {"type": "plain_text", "text": "Cancel"}},
         })

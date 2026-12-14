@@ -137,3 +137,175 @@ def test_cooltons_own_reactions_dont_count(store, monkeypatch):
     triggers.on_reaction(client, event)
     assert len(store) == 1
 
+
+
+# --- channel watches ------------------------------------------------------------------
+
+WATCHED = "C0WATCH01"
+OWNER = "U0OWNER01"
+
+
+@pytest.fixture
+def watch(monkeypatch):
+    """Channel watches run synchronously here; what they'd wake coolton with is recorded."""
+    monkeypatch.setattr(triggers, "_spawn", lambda target, *args: target(*args))
+    monkeypatch.setattr(triggers, "_preflight", lambda question, text: True)
+    dispatched = []
+    monkeypatch.setattr("agent.background_jobs_poller._dispatch_wake",
+                        lambda c, t, user, banner, prompt, owner_id="": dispatched.append(
+                            {"channel": c, "thread": t, "owner": owner_id, "prompt": prompt}))
+    client = Mock()
+    client.conversations_info.return_value = {"channel": {"id": WATCHED, "is_member": True, "creator": "U0CREATOR"}}
+    client.chat_getPermalink.return_value = {"permalink": "https://hackclub.slack.com/archives/C0WATCH01/p1"}
+
+    def make_watch(kind="channel_message", user=OWNER, **kwargs):
+        return triggers.create_watch(client, user, "C0HOME", "9.9", f"<#{WATCHED}|bugs>", kind, "triage it", **kwargs)
+
+    return make_watch, client, dispatched
+
+
+def post(client, text="it crashed", ts="1700000001.000001", **fields):
+    triggers.on_message(client, {"channel": WATCHED, "ts": ts, "text": text, **fields})
+
+
+def test_a_channel_watch_fires_on_matching_top_level_messages_in_the_setup_thread(watch):
+    make_watch, client, dispatched = watch
+    reply = make_watch(keywords=["Crash", "bug"])
+    assert reply.startswith("Set channel watch") and '"Crash" or "bug"' in reply and "people" in reply
+    post(client, "the app CRASHED again", ts="1.1", user="U0PERSON1")
+    post(client, "good morning", ts="1.2", user="U0PERSON1")  # no keyword
+    post(client, "found a bug", ts="1.3", bot_id="B0OTHER01", subtype="bot_message")  # a bot, not a person
+    post(client, "bug in reply", ts="1.4", thread_ts="1.1", user="U0PERSON1")  # a thread reply
+    post(client, "bug", ts="1.5", user="U0PERSON1", subtype="message_changed")  # an edit
+    post(client, "## bug, ignore me", ts="1.6", user="U0PERSON1")  # RFC i: not for agents
+    assert len(dispatched) == 1
+    fired = dispatched[0]
+    assert (fired["channel"], fired["thread"], fired["owner"]) == ("C0HOME", "9.9", OWNER)
+    assert "the app CRASHED again" in fired["prompt"] and fired["prompt"].endswith("triage it")
+
+
+def test_sender_filters_pick_whose_messages_count(watch):
+    make_watch, client, dispatched = watch
+    make_watch(sender="bot:B0ALERTS1")
+    make_watch(sender="user:U0PERSON2")
+    post(client, "alert", ts="2.1", bot_id="B0ALERTS1", subtype="bot_message")
+    post(client, "alert", ts="2.2", bot_id="B0OTHER01", subtype="bot_message")
+    post(client, "hi", ts="2.3", user="U0PERSON2")
+    post(client, "hi", ts="2.4", user="U0PERSON3")
+    assert sorted(d["prompt"].split("(from ")[1].split(")")[0] for d in dispatched) == [
+        "<@U0PERSON2>", "the bot B0ALERTS1"]
+    assert make_watch(sender="admins").startswith("Error")
+
+
+def test_cooltons_own_posts_never_fire_a_watch_even_on_anyone(watch, monkeypatch):
+    monkeypatch.setenv("COOLTON_BOT_ID", "U0BOTUSER")
+    monkeypatch.setenv("COOLTON_USER_ID", "U0CTNUSER")
+    make_watch, client, dispatched = watch
+    make_watch(sender="anyone")
+    post(client, "report", ts="3.1", user="U0BOTUSER", bot_id="B0COOLTON")
+    post(client, "report", ts="3.2", user="U0CTNUSER")
+    assert dispatched == []
+    post(client, "report", ts="3.3", user="U0PERSON1")
+    assert len(dispatched) == 1
+
+
+def test_a_message_fires_once_and_a_watch_at_most_its_hourly_cap(watch):
+    make_watch, client, dispatched = watch
+    make_watch(hourly_cap=2)
+    post(client, ts="4.1", user="U0PERSON1")
+    post(client, ts="4.1", user="U0PERSON1")  # Slack redelivered the same event
+    assert len(dispatched) == 1
+    post(client, ts="4.2", user="U0PERSON1")
+    post(client, ts="4.3", user="U0PERSON1")
+    assert len(dispatched) == 2
+    assert triggers.user_triggers(OWNER)[0]["seen_ts"] == ["4.1", "4.2"]
+
+
+def test_the_preflight_question_must_say_yes(watch, monkeypatch):
+    make_watch, client, dispatched = watch
+    asked = []
+    monkeypatch.setattr(triggers, "_preflight", lambda question, text: asked.append((question, text)) or "bug" in text)
+    make_watch(preflight="Is this a bug report?")
+    post(client, "how do I join?", ts="5.1", user="U0PERSON1")
+    assert dispatched == [] and asked == [("Is this a bug report?", "how do I join?")]
+    post(client, "bug: login fails", ts="5.2", user="U0PERSON1")
+    assert len(dispatched) == 1
+
+
+def test_rfc_tags_refuse_a_watch_and_stop_one_from_firing(watch):
+    from agent import rfc_tags
+
+    make_watch, client, dispatched = watch
+    rfc_tags.TEST_CHANNELS[WATCHED] = {"purpose": {"value": "!--no-agent-reads--!"}}
+    assert "no-agent-reads" in make_watch()
+    rfc_tags.TEST_CHANNELS.pop(WATCHED)
+    rfc_tags.forget(WATCHED)
+    assert make_watch().startswith("Set")
+    rfc_tags.TEST_CHANNELS[WATCHED] = {"topic": {"value": "!--no-agents--!"}}
+    rfc_tags.forget(WATCHED)  # a topic change drops the cached tags
+    post(client, ts="6.1", user="U0PERSON1")
+    assert dispatched == []
+
+
+def test_slack_connect_channels_and_channels_coolton_isnt_in_are_refused(watch):
+    make_watch, client, dispatched = watch
+    client.conversations_info.return_value = {"channel": {"id": WATCHED, "is_member": True, "is_ext_shared": True}}
+    assert "Slack Connect" in make_watch()
+    client.conversations_info.return_value = {"channel": {"id": WATCHED, "is_member": False}}
+    assert "isn't in" in make_watch()
+    assert triggers.user_triggers(OWNER) == []
+
+
+def test_only_the_channels_creator_may_have_coolton_answer_in_its_threads(watch):
+    make_watch, client, dispatched = watch
+    assert make_watch(reply_in_thread=True).startswith("Error: only the channel's creator")
+    assert make_watch(user="U0CREATOR", reply_in_thread=True).startswith("Set")
+    post(client, ts="7.1", user="U0PERSON1")
+    assert [(d["channel"], d["thread"], d["owner"]) for d in dispatched] == [(WATCHED, "7.1", "U0CREATOR")]
+
+
+def test_people_have_at_most_three_channel_watches(watch):
+    make_watch, client, dispatched = watch
+    for _ in range(triggers.MAX_STANDING_PER_USER):
+        assert make_watch().startswith("Set")
+    assert "3 channel watches" in make_watch()
+    assert make_watch(user="U0SOMEONE").startswith("Set")
+
+
+def test_an_emoji_watch_fires_once_per_message_that_gets_the_emoji(watch, monkeypatch):
+    monkeypatch.setenv("COOLTON_BOT_ID", "U0BOTUSER")
+    make_watch, client, dispatched = watch
+    assert make_watch(kind="channel_emoji", emoji=":ticket:").startswith("Set")
+    assert make_watch(kind="channel_emoji", emoji="ticket", keywords=["x"]).startswith("Error")
+    client.reactions_get.return_value = {"message": {"ts": "8.1", "text": "my laptop won't boot", "user": "U0PERSON1"}}
+
+    def react(name, user, ts="8.1"):
+        triggers.on_reaction(client, {"reaction": name, "user": user, "item": {"type": "message", "channel": WATCHED, "ts": ts}})
+
+    react("eyes", "U0PERSON2")
+    react("ticket", "U0BOTUSER")  # coolton's own reaction
+    assert dispatched == []
+    react("ticket::skin-tone-2", "U0PERSON2")
+    react("ticket", "U0PERSON3")  # same message again
+    assert len(dispatched) == 1
+    assert "my laptop won't boot" in dispatched[0]["prompt"] and "<@U0PERSON2> reacted :ticket:" in dispatched[0]["prompt"]
+
+
+def test_an_owner_over_budget_is_told_once_instead_of_firing(watch, monkeypatch):
+    make_watch, client, dispatched = watch
+    make_watch()
+    monkeypatch.setattr(triggers, "_over_budget", lambda user_id: True)
+    post(client, ts="9.1", user="U0PERSON1")
+    post(client, ts="9.2", user="U0PERSON1")
+    assert dispatched == []
+    assert [c.kwargs["channel"] for c in client.chat_postMessage.call_args_list] == [OWNER]
+
+
+def test_watches_show_up_with_their_channel_in_app_home(watch):
+    from listeners.views.app_home_builder import build_app_home_view
+
+    make_watch, client, dispatched = watch
+    make_watch(keywords=["bug"])
+    view = build_app_home_view(triggers=triggers.user_triggers(OWNER))
+    texts = [b["text"]["text"] for b in view["blocks"] if b.get("accessory", {}).get("action_id") == "trigger_cancel"]
+    assert texts == [f'⚡ triage it\n_on a new message from people containing "bug" in <#{WATCHED}>_']

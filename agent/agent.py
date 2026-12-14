@@ -1500,6 +1500,11 @@ def create_trigger_tool(ctx: RunContext[AgentDeps], message_link: str, kind: str
                   prompt, emoji)
 
 
+from agent.tool_groups import channel_watches  # noqa: E402
+
+_register(channel_watches.create_channel_watch_tool)
+
+
 @agent.tool
 def create_poll_tool(ctx: RunContext[AgentDeps], question: str, options: list[str], multiple_choice: bool = False,
                      anonymous: bool = False) -> str:
@@ -2926,7 +2931,7 @@ DEFERRED_TOOLS = frozenset({
     "update_slack_bot_manifest_tool", "wrangler_bot_deploy_tool",
     "create_scheduled_task_tool", "list_scheduled_tasks_tool", "pause_scheduled_task_tool",
     "resume_scheduled_task_tool", "delete_scheduled_task_tool",
-    "create_trigger_tool", "list_triggers_tool", "cancel_trigger_tool",
+    "create_trigger_tool", "list_triggers_tool", "cancel_trigger_tool", "create_channel_watch_tool",
     "create_poll_tool", "poll_results_tool", "close_poll_tool",
     "ysws_lookup_tool",
     "create_code_channel_tool", "code_channel_create_view_tool", "code_channel_list_views_tool",
