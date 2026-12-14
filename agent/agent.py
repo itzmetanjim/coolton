@@ -1495,6 +1495,14 @@ def complete_scheduled_task_tool(ctx: RunContext[AgentDeps], reason: str) -> str
     """
     if not ctx.deps.scheduled_task_id:
         return "Error: this isn't a scheduled task's run, so there's no task to complete."
+    from agent.turn_guard import guard_of
+    steered_by = guard_of(ctx.deps).steered_by_other
+    if steered_by:
+        # Only its creator (or an admin) may delete a task: someone else's message folded
+        # into this run mustn't be able to end it by saying the condition holds.
+        return (f"Error: a message from someone else (<@{steered_by}>) was folded into this run, so it "
+                "can't end the scheduled task. Say what you found; the task keeps running, and its "
+                "creator can delete it.")
     from agent.scheduler import complete_scheduled_task
     return complete_scheduled_task(ctx.deps.scheduled_task_id, reason, ctx.deps.channel_id, ctx.deps.thread_ts)
 

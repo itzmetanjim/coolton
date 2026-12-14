@@ -233,12 +233,16 @@ def _task_prompt(task: dict) -> str:
         )
     if task.get("until"):
         notes.append(
-            f'Stop condition: "{task["until"]}". If it now holds, call complete_scheduled_task_tool '
-            "(through call_tool, with a one-line reason) and then give your final note."
+            "It has a stop condition, the creator's own words on the \"Stop condition:\" line after this "
+            "note. If it now holds, call complete_scheduled_task_tool (through call_tool, with a one-line "
+            "reason) and then give your final note."
         )
     if not notes:
         return task["prompt"]
-    return f"[SYSTEM: scheduled task {task['id']} fired. " + " ".join(notes) + "]\n" + task["prompt"]
+    # The stop condition is its creator's text, like the prompt: it goes after the note,
+    # never inside it, so it can't pass for part of a system note.
+    until = f"Stop condition: {task['until']}\n\n" if task.get("until") else ""
+    return f"[SYSTEM: scheduled task {task['id']} fired. " + " ".join(notes) + "]\n" + until + task["prompt"]
 
 
 def _remove_task(task_id: str) -> dict | None:
@@ -456,7 +460,8 @@ def create_scheduled_task(
         return "Error: cron expression is required."
     if len(prompt) > 2000:
         return "Error: prompt too long (max 2000 chars)."
-    until = (until or "").strip()
+    # One line: it's quoted back into every run's prompt and shown in task lists.
+    until = " ".join((until or "").split())
     if len(until) > MAX_UNTIL_CHARS:
         return f"Error: stop condition too long (max {MAX_UNTIL_CHARS} chars)."
     if expires_days < 0 or expires_days > MAX_EXPIRY_DAYS:
@@ -609,6 +614,10 @@ def resume_scheduled_task(user_id: str, task_id: str) -> str:
     task, err = _get_owned_task(user_id, task_id)
     if err:
         return err
+    if task.get("expires_at") and time.time() >= task["expires_at"]:
+        # A paused task never fires, so its expiry is only noticed here.
+        _remove_task(task_id)
+        return f"Scheduled task {task_id} passed its expiry date while paused, so it's been deleted instead."
     with scheduled_tasks_lock:
         data = _load_tasks()
         updated_task = None
