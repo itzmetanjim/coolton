@@ -3,6 +3,7 @@ without starting a turn."""
 from __future__ import annotations
 
 import logging
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +20,29 @@ def parse_command(text: str, bot_id: str = "") -> str | None:
     return stripped if stripped in COMMANDS else None
 
 
+_HANDOFF = re.compile(r"^!(handoff|fork)(?:\s+(.*))?$", re.DOTALL)
+_TARGET = re.compile(r"^(?:<#(C[A-Z0-9]+)(?:\|[^>]*)?>|(dm))(?=\s|$)\s*(.*)$", re.DOTALL | re.IGNORECASE)
+
+
+def parse_handoff(text: str, bot_id: str = "") -> tuple[str, str | None, str] | None:
+    """`!handoff [goal]` / `!fork [#channel | dm] [goal]` (optionally after an @mention of
+    the bot) as (kind, target, goal): target is a channel id, "dm", or None for a new
+    thread in the same channel (agent.handoff). None if `text` isn't one."""
+    stripped = (text or "").strip()
+    mention = f"<@{bot_id}>" if bot_id else ""
+    if mention and stripped.startswith(mention):
+        stripped = stripped[len(mention):].strip()
+    match = _HANDOFF.match(stripped)
+    if not match:
+        return None
+    kind, rest = match.group(1), (match.group(2) or "").strip()
+    target_match = _TARGET.match(rest)
+    if not target_match:
+        return kind, None, rest
+    channel, dm, goal = target_match.groups()
+    return kind, channel or ("dm" if dm else None), goal.strip()
+
+
 def help_text() -> str:
     return "\n".join([
         "*hey, i'm coolton.* mention me in a thread or DM me with anything: questions, code, research, "
@@ -29,6 +53,10 @@ def help_text() -> str:
         "• `!stop`: stop everything i'm running in this thread",
         "• `!connections`: your MCP servers and model endpoints, with their status",
         "• `!usage`: how much of today's model and sandbox budget you've used",
+        "• `!handoff [goal]`: carry this thread on in a new one, from a brief you check first (its sandbox "
+        "moves along)",
+        "• `!fork [#channel | dm] [goal]`: the same, but this thread stays as it is; the new thread can be "
+        "in a public channel you're in, or our DM",
         "• `!rfc`: the RFC 2i agent rule tags i found in this channel's topic and description, "
         "and what they stop me doing",
         "",

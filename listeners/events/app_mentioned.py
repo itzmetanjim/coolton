@@ -10,7 +10,7 @@ from agent.mention_ids import as_coolton_mention
 from agent.ensure_coolton_user import ensure_coolton_user_in_channel
 from agent.leave_thread_store import join_thread
 from agent.stop_store import is_stop_command
-from listeners.commands import parse_command, respond
+from listeners.commands import parse_command, parse_handoff, respond
 from listeners.events.shared import (
     handled_ban_command,
     handled_threadrip_command,
@@ -87,6 +87,12 @@ def handle_app_mentioned(
         command = parse_command(command_text, bot_id)
         if command:
             respond(client, command, channel_id, context.user_id, thread_ts)
+            return
+        # !handoff / !fork: a reviewed brief that starts a new thread (agent.handoff).
+        handoff = parse_handoff(command_text, bot_id)
+        if handoff:
+            from agent.handoff import request as request_handoff
+            request_handoff(client, *handoff, channel_id, thread_ts, user_id, event["ts"])
             return
 
         if handled_ban_command(client, logger, command_text, bot_id, user_id, channel_id, event["ts"]):
