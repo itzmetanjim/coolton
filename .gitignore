@@ -65,6 +65,7 @@ manifest.json
 # Runtime state (regenerated at runtime; contains private Slack IDs)
 conversations.json*
 conversations/
+subagent_transcripts/
 # A state file that wasn't valid JSON, set aside by agent.json_file
 *.corrupt-*
 fallback_cache.json

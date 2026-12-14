@@ -100,6 +100,8 @@ TOOL_GROUPS: dict[str, tuple[str, frozenset[str]]] = {
         "create_poll_tool", "poll_results_tool", "close_poll_tool"})),
     "ysws": ("Is this about Hack Club programs (YSWS, You Ship We Ship) or their shops: which are open, their deadlines or rules, what you can get for your hours, or prices of prizes and grants?", frozenset({
         "ysws_lookup_tool"})),
+    "subagent_transcripts": ("Does this ask about the details of what one of coolton's subagents did earlier: its full transcript, the steps or tool calls it made, or something its report left out?", frozenset({
+        "read_subagent_transcript"})),
     "library_docs": ("Is this about using a programming library, framework, SDK, CLI or API: how to call it, its docs or versions, or code that uses it?", frozenset()),
 }
 LIBRARY_DOCS_GROUP = "library_docs"
