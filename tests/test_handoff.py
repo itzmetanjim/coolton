@@ -23,6 +23,10 @@ def store(tmp_path, monkeypatch):
 
     monkeypatch.setattr(sandbox_store, "SANDBOX_STORE_FILE", str(tmp_path / "thread_sandboxes.json"))
     monkeypatch.setattr(background_jobs_store, "BACKGROUND_JOBS_FILE", str(tmp_path / "background_jobs.json"))
+    from agent import policy_consent
+
+    monkeypatch.setattr(policy_consent, "_STORE_PATH", tmp_path / "policy_consents.json")
+    policy_consent.record_consent("U1")
     with handoff._lock:
         handoff._pending.clear()
     yield s
@@ -30,16 +34,16 @@ def store(tmp_path, monkeypatch):
         handoff._pending.clear()
 
 
+class _Private:
+    def add(self, channel_id):
+        rfc_tags.TEST_CHANNELS.setdefault(channel_id, {})["is_private"] = True
+
+
 @pytest.fixture
-def public(monkeypatch):
-    """Channels starting with "G" or listed here are private; everything else public."""
-    private = set()
-
-    def readable(channel_id, current_channel_id=""):
-        return "private" if channel_id in private or channel_id[:1] in ("G", "D") else None
-
-    monkeypatch.setattr("agent.tools.slack_search.assert_readable_channel", readable)
-    return private
+def public():
+    """Channels starting with "G" or "D", or added here, are private; everything else is a
+    plain public channel (conftest's fake conversations.info, rfc_tags.TEST_CHANNELS)."""
+    return _Private()
 
 
 def _client(members=("U1",)):
@@ -82,6 +86,11 @@ def test_parse_handoff(text, expected):
     assert parse_handoff(text, "BOT1") == expected
 
 
+def test_parse_handoff_takes_a_private_channel_link_as_the_target():
+    # Not as part of the goal (which would quietly fork into the same channel): check_target refuses it.
+    assert parse_handoff("!fork <#G0SECRET|secret> go", "BOT1") == ("fork", "G0SECRET", "go")
+
+
 @pytest.mark.parametrize("text", ["what does !handoff do?", "!handoffs", "!forklift", "hello"])
 def test_parse_handoff_ignores_other_text(text):
     assert parse_handoff(text, "BOT1") is None
@@ -103,6 +112,19 @@ def test_fork_into_a_private_channel_is_refused(public):
     public.add("C0SECRET")
     error = handoff.check_target(_client(), "C0SRC", "C0SECRET", "U1")
     assert error and "isn't a public channel" in error
+
+
+def test_fork_into_an_old_style_private_channel_is_refused(public):
+    error = handoff.check_target(_client(), "C0SRC", "G0SECRET", "U1")
+    assert error and "public channel" in error
+
+
+@pytest.mark.parametrize("flag", ["is_ext_shared", "is_pending_ext_shared", "is_org_shared"])
+def test_fork_into_a_shared_channel_is_refused(public, flag):
+    # A Slack Connect channel is public on its side, but reaches people outside the workspace.
+    rfc_tags.TEST_CHANNELS["C0EXT"] = {flag: True}
+    error = handoff.check_target(_client(members=("U1",)), "C0SRC", "C0EXT", "U1")
+    assert error and "shared outside this workspace" in error
 
 
 def test_no_agent_reads_source_cant_go_anywhere_else(public):
@@ -138,8 +160,16 @@ def test_transcript_leaves_out_tool_output_and_turn_context():
     assert SECRET_OUTPUT not in text
     assert "result of notion_search: (output left out)" in text
     assert "always call me captain" not in text and "CURRENT CONTEXT" not in text
-    assert "message: please look up the deploy notes in notion" in text
+    assert "message from <@U2>: please look up the deploy notes in notion" in text  # who said it stays
     assert "coolton called notion_search" in text and "/home/user/app/deploy.sh" in text
+
+
+def test_transcript_strips_a_turn_context_whose_model_id_has_brackets():
+    prompt = ("\n## CURRENT CONTEXT\n- Your user_id (the HUMAN who messaged you): `U3`\n\n" + CUSTOM
+              + "[Turn context — message timestamp: `1.2`, model: claude-x[1m] (VISION-capable: images)]\n\n"
+              + "rename the repo")
+    text = handoff.render_transcript([ModelRequest(parts=[UserPromptPart(content=prompt, timestamp=T)])], False)
+    assert text.endswith("] message from <@U3>: rename the repo")
 
 
 def test_transcript_keeps_tool_output_when_asked():
@@ -195,6 +225,33 @@ def test_request_shows_the_brief_only_to_the_requester(store, public, monkeypatc
     assert last["user"] == "U1" and last["thread_ts"] == "100.1"
     actions = [e["action_id"] for b in last["blocks"] if b["type"] == "actions" for e in b["elements"]]
     assert actions == ["handoff_start", "handoff_edit", "handoff_cancel"]
+
+
+def test_request_without_policy_consent_asks_for_it_and_writes_nothing(store, public, monkeypatch):
+    from agent import policy_consent
+
+    store.set_history("C0SRC", "100.1", _history())
+    asked = Mock(return_value="brief")
+    monkeypatch.setattr(handoff, "_ask", asked)
+    monkeypatch.setattr(policy_consent, "user_is_in_policy_channel", lambda client, user_id: False)
+    client = _client()
+    assert handoff.request(client, "handoff", None, "", "C0SRC", "100.1", "U2", "100.5") is None
+    asked.assert_not_called()
+    client.chat_postMessage.assert_not_called()
+    opt_in = client.chat_postEphemeral.call_args.kwargs
+    assert opt_in["user"] == "U2" and policy_consent.POLICY_URL in opt_in["text"] and opt_in["blocks"]
+
+
+def test_request_defuses_group_pings_in_the_goal_and_the_brief(store, public, monkeypatch):
+    store.set_history("C0SRC", "100.1", _history())
+    monkeypatch.setattr(handoff, "_ask", lambda task, deps: "*Goal*\n- tell <!channel> and <!subteam^S1|devs>")
+    pending = handoff.request(_client(), "handoff", None, "<!here> ship " + "x" * 2000, "C0SRC", "100.1", "U1",
+                              "100.5")
+    assert "<!" not in pending.goal and "<!" not in pending.brief
+    assert pending.goal.startswith("@here ship") and len(pending.goal) <= handoff.GOAL_MAX_CHARS
+    client = _client()
+    handoff.start(client, pending)
+    assert not any("<!" in c.kwargs["text"] for c in client.chat_postMessage.call_args_list)
 
 
 def test_request_is_refused_while_a_run_is_active(store, public, monkeypatch):
@@ -265,6 +322,24 @@ def test_start_rechecks_the_target(store, public):
     root_ts, line = handoff.start(client, pending)
     assert root_ts is None and "RFC 2i" in line
     client.chat_postMessage.assert_not_called()
+
+
+def test_an_edited_brief_isnt_called_coolton_approved(store, public):
+    pending = _pending(kind="fork")
+    pending.edited = True
+    root_ts, _ = handoff.start(_client(), pending)
+    content = store.get_history("C0SRC", root_ts)[0].parts[0].content
+    assert "edited by <@U1>" in content and "approved by" not in content
+
+
+def test_start_in_a_no_subscriptions_channel_says_it_wont_follow_the_thread(store, public):
+    from agent.leave_thread_store import is_thread_engaged
+
+    rfc_tags.TEST_CHANNELS["C0SRC"] = {"topic": {"value": "!--no-agent-thread-subscriptions--!"}}
+    root_ts, line = handoff.start(_client(), _pending(kind="fork"))
+    assert root_ts and not is_thread_engaged("C0SRC", root_ts)
+    assert "mention me" in line
+    assert len(store.get_history("C0SRC", root_ts)) == 1  # a mention there still has the brief
 
 
 def test_fork_to_dm_doesnt_put_a_dm_link_in_the_old_thread(store, public):
@@ -355,6 +430,27 @@ def test_edit_submission_updates_the_brief_and_the_ephemeral(store, public, monk
     assert pending.brief == "*Goal*\n- ship it on friday"
     url, payload = responded.call_args.args
     assert url == "https://hooks/r1" and "friday" in str(payload["blocks"])
+
+
+def test_edit_submission_marks_the_brief_edited_and_defuses_pings(store, public, monkeypatch):
+    from listeners.actions import handoff_actions
+
+    pending = _pending()
+    monkeypatch.setattr(handoff, "respond_ephemeral", Mock())
+    body = {"user": {"id": "U1"}, "view": {"private_metadata": "p1", "state": {"values": {
+        "brief": {"value": {"value": "*Goal*\n- ping <!everyone>"}}}}}}
+    handoff_actions.handle_handoff_edit_submit(Mock(), body, _client())
+    assert pending.edited and pending.brief == "*Goal*\n- ping @everyone"
+
+
+def test_edit_submission_after_the_brief_is_gone_says_so_in_the_modal(store, public):
+    from listeners.actions import handoff_actions
+
+    ack = Mock()
+    body = {"user": {"id": "U1"}, "view": {"private_metadata": "gone", "state": {"values": {
+        "brief": {"value": {"value": "*Goal*\n- ship it"}}}}}}
+    handoff_actions.handle_handoff_edit_submit(ack, body, _client())
+    assert ack.call_args.kwargs["response_action"] == "errors" and "expired" in ack.call_args.kwargs["errors"]["brief"]
 
 
 def test_edit_submission_by_someone_else_changes_nothing(store, public):

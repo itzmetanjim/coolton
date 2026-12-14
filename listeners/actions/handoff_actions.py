@@ -84,13 +84,15 @@ def handle_handoff_edit_submit(ack, body: dict, client: WebClient):
     if not brief:
         ack(response_action="errors", errors={"brief": "the brief can't be empty"})
         return
-    ack()
     pending = handoff.get(view.get("private_metadata", ""))
-    if pending is None or pending.requester_id != (body.get("user") or {}).get("id"):
+    if pending is None:
+        ack(response_action="errors", errors={"brief": "this brief expired or already started. run the command again."})
         return
-    from agent.redact import redact
-
-    pending.brief = redact(brief[:handoff.EDIT_MAX_CHARS], context="handoff brief")
+    ack()
+    if pending.requester_id != (body.get("user") or {}).get("id"):
+        return
+    pending.brief = handoff.clean_brief(brief[:handoff.EDIT_MAX_CHARS]) or pending.brief
+    pending.edited = True
     handoff.respond_ephemeral(pending.response_url, {
         "replace_original": True, "text": f"{pending.kind} brief: {pending.brief[:200]}",
         "blocks": handoff.blocks(pending),
