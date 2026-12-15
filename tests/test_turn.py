@@ -801,3 +801,23 @@ def test_a_stop_while_the_reply_was_being_written_drops_the_reply(mocks, monkeyp
     mocks.say_stream.assert_not_called()
     turn.conversation_store.set_history.assert_called_once()
     assert turn.conversation_store.set_history.call_args.args[2] == ["request"]
+
+
+def test_an_answered_message_is_remembered_but_a_skipped_one_is_not(mocks):
+    """An edit to a message coolton answered offers a re-answer (listeners.events.edits);
+    one it chose not to answer has nothing to re-answer."""
+    from agent import answered_messages
+
+    answered_messages.clear()
+    _run_turn(mocks)
+    assert answered_messages.recent("C1", "111.111")["user_id"] == "U1"
+
+    answered_messages.clear()
+
+    def skipping(text, deps, message_history=None, images=None, resume_from=None):
+        deps.should_skip = True
+        return SimpleNamespace(output="", all_messages=lambda: [])
+
+    turn.run_agent.side_effect = skipping
+    _run_turn(mocks)
+    assert answered_messages.recent("C1", "111.111") is None
