@@ -349,6 +349,10 @@ def run_agent_turn(
             else:
                 conv_surface.post_final(output)
             complete_plan_message(deps)
+            if is_slack:
+                # An edit to the message just answered can offer a re-answer (listeners.events.edits).
+                from agent import answered_messages
+                answered_messages.record(channel_id, message_ts, thread_ts, user_id)
 
         conv_surface.finish_turn(deps)
         if debug_timer:
