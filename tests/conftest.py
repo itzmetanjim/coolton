@@ -118,6 +118,13 @@ def _isolated_leave_thread_store(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_thread_pins(tmp_path, monkeypatch):
+    """Every turn reads its thread's pins (agent.thread_pins)."""
+    from agent import thread_pins
+    monkeypatch.setattr(thread_pins, "PINS_FILE", str(tmp_path / "thread_pins.json"))
+
+
+@pytest.fixture(autouse=True)
 def _no_real_rfc_tags(tmp_path, monkeypatch):
     """RFC 2i tags (agent.rfc_tags) are read from Slack per channel: every channel is a
     plain, untagged public one unless a test sets `rfc_tags.TEST_CHANNELS[id]` to a

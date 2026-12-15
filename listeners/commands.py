@@ -1,4 +1,5 @@
-"""`!help`, `!connections`, `!rfc`, `!usage` and `!status`: chat commands answered ephemerally, like `!stop`,
+"""`!help`, `!connections`, `!rfc`, `!usage`, `!status` and the thread pin commands (`!pin`,
+`!pins`, `!unpin`, agent.thread_pins): chat commands answered ephemerally, like `!stop`,
 without starting a turn."""
 from __future__ import annotations
 
@@ -17,7 +18,11 @@ def parse_command(text: str, bot_id: str = "") -> str | None:
     mention = f"<@{bot_id}>" if bot_id else ""
     if mention and stripped.startswith(mention):
         stripped = stripped[len(mention):].strip()
-    return stripped if stripped in COMMANDS else None
+    if stripped in COMMANDS:
+        return stripped
+    from agent.thread_pins import parse as parse_pin_command
+
+    return parse_pin_command(stripped)
 
 
 def parse_btw(text: str, bot_id: str = "") -> str | None:
@@ -47,6 +52,8 @@ def help_text() -> str:
         "• `!usage`: how much of today's model and sandbox budget you've used",
         "• `!rfc`: the RFC 2i agent rule tags i found in this channel's topic and description, "
         "and what they stop me doing",
+        "• `!pin <text>`: pin something i'll keep in mind every turn in this thread (or react "
+        ":pushpin: to your message); `!pins` lists them, `!unpin <n>` removes one",
         "",
         "*in a message*",
         "• `[!WITH:tag]`: force a class of model for that turn, e.g. `[!WITH:vision]`",
@@ -128,6 +135,11 @@ def status_text(channel_id: str, thread_ts: str | None, user_id: str) -> str:
 def respond(client, command: str, channel_id: str, user_id: str, thread_ts: str | None) -> None:
     """Post `command`'s answer ephemerally in thread_ts (None: a DM's top level, which
     `!status` covers whole)."""
+    from agent import thread_pins
+
+    if command.split(maxsplit=1)[0] in thread_pins.COMMANDS:
+        thread_pins.respond(client, command, channel_id, user_id, thread_ts)
+        return
     if command == "!status":
         text = status_text(channel_id, thread_ts, user_id)
     elif command == "!rfc":
