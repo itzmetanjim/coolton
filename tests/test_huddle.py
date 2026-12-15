@@ -472,12 +472,12 @@ def test_kick_coolton_in_the_huddle_thread_leaves_without_a_mention(monkeypatch,
     from listeners.events.message import handle_message
 
     stops = []
-    in_huddle.stop = lambda reason: stops.append(reason)
+    in_huddle.stop = lambda reason, kicked=False: stops.append((reason, kicked))
     monkeypatch.setattr(huddle.asyncio, "run_coroutine_threadsafe", lambda result, loop: None)
     context = SimpleNamespace(channel_id="C123", user_id="U1", user_token=None)
     handle_message(event={"type": "message", "text": "!kick-coolton", "ts": "51.1", "thread_ts": "50.5"},
                    client=Mock(), context=context, logger=Mock(), say=Mock(), say_stream=Mock(), set_status=None)
-    assert stops == ["<@U1> kicked it"] and in_huddle.chat == []
+    assert stops == [("<@U1> kicked it", True)] and in_huddle.chat == []
 
 
 def test_with_no_huddle_going_coolton_starts_one_and_can_leave_it(monkeypatch):
@@ -701,7 +701,8 @@ def test_a_huddle_coolton_starts_is_announced_by_cooltonuser_first(monkeypatch):
     monkeypatch.setattr("slack_sdk.WebClient", UserClient)
     assert "started one" in _REAL_REQUEST_JOIN(Mock(), channel_id="C7", thread_ts="1.1", requester_id="U1",
                                                request_text="start a huddle")
-    assert posts == [{"channel": "C7", "text": "<@U1> asked coolton to start a huddle"}] and started == [True]
+    assert posts == [{"channel": "C7", "text": "<@U1> asked coolton to start a huddle. When it leaves, it posts "
+                                               "notes from the call in the huddle's thread."}] and started == [True]
 
     UserClient.fail = True
     status = _REAL_REQUEST_JOIN(Mock(), channel_id="C7", thread_ts="1.1", requester_id="U1", request_text="again")
@@ -763,7 +764,7 @@ def test_a_kick_reaches_a_huddle_coolton_is_still_starting(monkeypatch):
     monkeypatch.setattr(huddle.asyncio, "run_coroutine_threadsafe",
                         lambda coro, loop: (stopped.append(coro), coro.close() if hasattr(coro, "close") else None, Done())[2])
     Session.start = lambda self: _noop()
-    Session.stop = lambda self, reason: _noop(reason)
+    Session.stop = lambda self, reason, kicked=False: _noop(reason)
     joiner = threading.Thread(target=huddle._join, args=(Mock(), {"channel_id": "C9", "huddle_ts": None,
                                                                    "requester_id": "U1", "request_text": ""}, "U1"),
                               kwargs={"start": True})
