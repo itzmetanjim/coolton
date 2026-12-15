@@ -115,8 +115,12 @@ def _returns(messages) -> dict[str, str]:
         if isinstance(message, ModelRequest):
             for part in message.parts:
                 if isinstance(part, ToolReturnPart):
-                    text = part.model_response_str(wrap_if_error=False)
-                    out[part.tool_call_id] = text if part.outcome == "success" else "Error: " + text
+                    try:
+                        text = part.model_response_str(wrap_if_error=False)
+                    except TypeError:  # pydantic-ai before wrap_if_error (the server's 2.2)
+                        text = part.model_response_str()
+                    outcome = getattr(part, "outcome", "success")
+                    out[part.tool_call_id] = text if outcome == "success" else "Error: " + text
     return out
 
 
