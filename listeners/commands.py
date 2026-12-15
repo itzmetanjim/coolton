@@ -90,6 +90,10 @@ def help_text() -> str:
         "• `[!DONTFLAGTHIS]` (admins only): skip that check for this message, for testing coolton",
         "• start a message with `##`, `;;` or `aside ##` and i'll ignore it",
         "",
+        "*on any message* (its ⋮ menu)",
+        "• *Ask coolton about this*: ask about it, answered in your DM or in its thread",
+        "• *Explain with coolton* / *Translate with coolton*: answered privately in your DM",
+        "",
         "custom instructions, your own models (BYOK) and MCP servers are in my *Home* tab.",
     ])
 
