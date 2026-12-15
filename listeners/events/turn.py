@@ -90,6 +90,18 @@ def _turn_footer(channel_id: str, thread_ts: str, turn_started: float) -> str:
     return f"_done in {elapsed:.1f}s_"
 
 
+def _reply_tip(user_id: str, *, tips: bool, quiet: bool, scheduled_task_id: str, on_behalf_of: str) -> str:
+    """The usage tip under a reply (agent.usage_tips): only on a turn a person started
+    themselves, never on an automated, scheduled or trigger wake turn."""
+    from agent.background_jobs_poller import AUTOMATED_USER_ID
+
+    if not tips or quiet or scheduled_task_id or on_behalf_of or user_id in ("", AUTOMATED_USER_ID):
+        return ""
+    from agent.usage_tips import tip_text
+
+    return tip_text(user_id)
+
+
 def _post_debug_report(conv_surface, debug_timer, logger) -> None:
     """[!DEBUG]'s timing breakdown, posted in the same thread (agent.debug_timing)."""
     try:
@@ -155,6 +167,7 @@ def run_agent_turn(
     resume_messages: list | None = None,
     quiet: bool = False,
     scheduled_task_id: str = "",
+    tips: bool = True,
     _stranded_recursion_depth: int = 0,
 ) -> str:
     """Run one agent turn: status → plan message → run → stream → history → kevinton.
@@ -181,6 +194,8 @@ def run_agent_turn(
     `quiet` (a quiet scheduled task) posts no plan block and sets no thread status,
     so a run that ends in skip() leaves nothing behind. `scheduled_task_id` is the
     scheduled task this run belongs to (complete_scheduled_task_tool).
+
+    `tips` False leaves the usage tip off the reply (_reply_tip says which turns get one).
     """
     from agent.ban_store import is_banned
     if is_banned(user_id):
@@ -318,7 +333,11 @@ def run_agent_turn(
 
             output = _redact(result.output, context="final response") + cut_off_note(result)
             if is_slack:
-                feedback_blocks = build_feedback_blocks(_turn_footer(channel_id, thread_ts, turn_started))
+                feedback_blocks = build_feedback_blocks(
+                    _turn_footer(channel_id, thread_ts, turn_started),
+                    tip=_reply_tip(user_id, tips=tips, quiet=quiet, scheduled_task_id=scheduled_task_id,
+                                   on_behalf_of=on_behalf_of),
+                )
                 if not thread_ts:
                     # A code channel's channel-level conversation (thread_ts=""
                     # — see agent.code_channel_store): stream at the top level,

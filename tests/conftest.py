@@ -219,3 +219,14 @@ def isolated_config(tmp_path):
 
     yield _write
     provider_config._reset()
+
+
+@pytest.fixture(autouse=True)
+def _isolated_usage_tips(tmp_path, monkeypatch):
+    """Replies carry a usage tip (agent.usage_tips) read from the person's prefs and the
+    feature guide canvas's state; neither may touch the real files."""
+    from agent import feature_guide_canvas, usage_tips, user_prefs
+    monkeypatch.setattr(user_prefs, "PREFS_FILE", str(tmp_path / "user_prefs.json"))
+    monkeypatch.setattr(feature_guide_canvas, "STATE_FILE", str(tmp_path / "feature_guide_canvas.json"))
+    monkeypatch.setattr(feature_guide_canvas, "_last_started", 0.0)
+    usage_tips.forget()

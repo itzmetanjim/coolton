@@ -244,6 +244,7 @@ def _activate_code_channel(
             user_token=os.environ.get("SLACK_USER_TOKEN"),
             text=prompt,
             history=history,
+            tips=False,  # a handoff coolton started, not a message from the person
         )
     except Exception:
         logger.exception("Code channel activation turn failed for %s", channel_id)

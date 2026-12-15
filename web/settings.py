@@ -58,7 +58,7 @@ def get_settings(request: Request):
     from agent.scheduler import user_reminders, user_tasks
     from agent.triggers import user_triggers
     from agent.version import COMMIT_SHORT_HASH, COMMIT_URL
-    from agent.user_prefs import trace_style
+    from agent.user_prefs import tips_enabled, trace_style
     from agent.usage_budget import summary as usage_summary
     from listeners.actions.instructions_actions import get_user_instructions
 
@@ -84,6 +84,8 @@ def get_settings(request: Request):
         "mcp_servers": [{k: s.get(k) for k in ("id", "name", "url", "transport")} for s in get_user_servers(user_id)],
         "is_admin": admin,
         "trace_style": trace_style(user_id),
+        "tips": tips_enabled(user_id),
+        "guide_url": _guide_url(),
         "usage": usage_summary(user_id),
         "providers": providers,
         "commit": {"hash": COMMIT_SHORT_HASH, "url": COMMIT_URL},
@@ -224,7 +226,9 @@ def set_instructions(body: InstructionsBody, request: Request):
 # --- display preferences ------------------------------------------------------------------
 
 class PrefsBody(BaseModel):
-    trace_style: str
+    """Only the fields sent change."""
+    trace_style: str | None = None
+    tips: bool | None = None  # the usage tip under Slack replies (agent.usage_tips)
 
 
 @router.put("/prefs")
@@ -233,10 +237,23 @@ def set_prefs(body: PrefsBody, request: Request):
     from agent.user_prefs import set_pref
 
     try:
-        set_pref(user_id, "trace_style", body.trace_style)
+        if body.trace_style is not None:
+            set_pref(user_id, "trace_style", body.trace_style)
+        if body.tips is not None:
+            set_pref(user_id, "tips", "on" if body.tips else "off")
     except ValueError as e:
         raise _bad(e)
     return {"ok": True}
+
+
+def _guide_url() -> str:
+    try:
+        from agent.feature_guide_canvas import canvas_url
+
+        return canvas_url()
+    except Exception:
+        logger.exception("Couldn't read the feature guide canvas link")
+        return ""
 
 
 # --- MCP servers -----------------------------------------------------------------------------

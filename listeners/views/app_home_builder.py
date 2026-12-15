@@ -13,6 +13,8 @@ def build_app_home_view(
     mcp_servers: list[dict] | None = None,
     is_admin: bool = False,
     trace_style: str = "detailed",
+    tips: bool = True,
+    guide_url: str = "",
     usage_text: str = "",
     scheduled_tasks: list[dict] | None = None,
     triggers: list[dict] | None = None,
@@ -28,7 +30,8 @@ def build_app_home_view(
             "type": "section",
             "text": {
                 "type": "mrkdwn",
-                "text": "Send me a *DM* or *mention me in a channel* to get started. I can search the web, analyze images, generate diagrams, run code in a sandbox, schedule reminders, and more.",
+                "text": "Send me a *DM* or *mention me in a channel* to get started. I can search the web, analyze images, generate diagrams, run code in a sandbox, schedule reminders, and more."
+                + (f"\n<{guide_url}|Everything coolton can do>, with examples." if guide_url else ""),
             },
         },
         {"type": "divider"},
@@ -117,6 +120,22 @@ def build_app_home_view(
             "action_id": "trace_style_select",
             "options": trace_options,
             "initial_option": next((o for o in trace_options if o["value"] == trace_style), trace_options[0]),
+        },
+    })
+
+    # The usage tip under each reply (agent.usage_tips)
+    tip_options = [
+        {"text": {"type": "plain_text", "text": "On: a short tip under replies"}, "value": "on"},
+        {"text": {"type": "plain_text", "text": "Off"}, "value": "off"},
+    ]
+    blocks.append({
+        "type": "section",
+        "text": {"type": "mrkdwn", "text": "*Usage tips*\nA short tip under coolton's replies about a feature you might not know."},
+        "accessory": {
+            "type": "static_select",
+            "action_id": "tips_select",
+            "options": tip_options,
+            "initial_option": tip_options[0 if tips else 1],
         },
     })
 
@@ -228,6 +247,8 @@ def build_app_home_view(
         cache_buttons += [
             {"type": "button", "text": {"type": "plain_text", "text": "Test All Providers", "emoji": True}, "action_id": "test_providers"},
             {"type": "button", "text": {"type": "plain_text", "text": "Test a Provider", "emoji": True}, "action_id": "test_provider_open"},
+            # agent.feature_guide_canvas: re-renders and re-uploads the feature guide canvas.
+            {"type": "button", "text": {"type": "plain_text", "text": "Resync feature guide", "emoji": True}, "action_id": "feature_guide_resync"},
         ]
     blocks.append({"type": "actions", "elements": cache_buttons})
 

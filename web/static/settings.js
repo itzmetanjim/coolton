@@ -31,7 +31,7 @@
     { id: 'account', label: 'Account', group: 0, keywords: 'profile policy consent opt in out channel' },
     { id: 'models', label: 'Models', group: 1, keywords: 'byok endpoint api key openai default text image model' },
     { id: 'instructions', label: 'Instructions', group: 1, keywords: 'custom instructions prompt personal' },
-    { id: 'display', label: 'Display', group: 1, keywords: 'thinking trace steps compact detailed progress usage budget tokens limit sandbox minutes' },
+    { id: 'display', label: 'Display', group: 1, keywords: 'thinking trace steps compact detailed progress usage budget tokens limit sandbox minutes tips guide features' },
     { id: 'connections', label: 'Connections', group: 2, keywords: 'mcp server slack integration notion linear' },
     { id: 'reminders', label: 'Reminders', group: 2, keywords: 'reminder schedule due scheduled task cron recurring pause trigger reaction reply' },
     { id: 'system', label: 'System', group: 3, keywords: 'fallback cache provider test version commit' },
@@ -310,10 +310,29 @@
         h('span', { text: u.token_budget ? `${u.tokens.toLocaleString()} of ${u.token_budget.toLocaleString()}` : u.tokens.toLocaleString() })),
       line('Sandbox minutes', 'Time a sandbox ran for your turns.',
         h('span', { text: u.sandbox_budget_minutes ? `${u.sandbox_minutes} of ${u.sandbox_budget_minutes}` : String(u.sandbox_minutes) }))) : null;
+    const tipsStatus = h('span', { class: 'set-msg', role: 'status' });
+    const tips = h('select', {},
+      h('option', { value: 'on', text: 'On', selected: data.tips !== false }),
+      h('option', { value: 'off', text: 'Off', selected: data.tips === false }));
+    tips.addEventListener('change', async () => {
+      try {
+        await call('/prefs', 'PUT', { tips: tips.value === 'on' });
+        data.tips = tips.value === 'on';
+        message(tipsStatus, 'Saved', 'ok');
+      } catch (err) { message(tipsStatus, "Couldn't save", 'err'); }
+    });
+    const guide = data.guide_url
+      ? h('a', { href: data.guide_url, target: '_blank', rel: 'noopener noreferrer', text: 'Everything coolton can do' })
+      : null;
     return [usage, section('Thinking trace', null,
       line('How turns show their work',
         'Detailed lists every step with what went in and came out. Compact groups them into a few named steps, one line per action. Applies here (past turns too) and in Slack from your next turn.',
-        h('div', { class: 'set-inline' }, sel, status)))];
+        h('div', { class: 'set-inline' }, sel, status))),
+    section('Usage tips', null,
+      line('Tips under replies',
+        "A short tip under coolton's replies in Slack about a feature you might not know, with a link to learn more.",
+        h('div', { class: 'set-inline' }, tips, tipsStatus)),
+      guide)];
   }
 
   function renderConnections() {

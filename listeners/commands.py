@@ -97,7 +97,20 @@ def help_text() -> str:
         "• *Explain with coolton* / *Translate with coolton*: answered privately in your DM",
         "",
         "custom instructions, your own models (BYOK) and MCP servers are in my *Home* tab.",
+        *_guide_line(),
     ])
+
+
+def _guide_line() -> list[str]:
+    """A link to the feature guide canvas (agent.feature_guide_canvas), once it exists."""
+    try:
+        from agent.feature_guide_canvas import canvas_url
+
+        url = canvas_url()
+    except Exception:
+        logger.exception("!help: couldn't read the feature guide canvas link")
+        url = ""
+    return [f"everything i can do, with examples: <{url}|the coolton guide>"] if url else []
 
 
 def connections_text(user_id: str) -> str:

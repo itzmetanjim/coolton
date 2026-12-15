@@ -129,6 +129,10 @@ two things only: bare social replies & one-line factual lookups ("hi", "what is 
   same turn pipeline.
 - **App Home**: settings, custom instructions, BYOK endpoints, and MCP server management.
 - **feedback buttons**: every response carries thumbs up/down feedback.
+- **feature guide and usage tips**: everything coolton can do is written once in
+  `agent/feature_guide.py`, kept in sync with a public canvas ("coolton: everything it can do"),
+  and advertised one random tip at a time under replies, linking to its section (off per person
+  in App Home or web settings). Adding a feature means adding its entry there.
 - **policy consent gate**: first-time users are prompted to opt in before coolton responds.
 
 ### web UI
@@ -285,6 +289,8 @@ everything else in `.env.sample` is optional and additive.
 | `COOLTON_BOT_ID` | coolton's own bot user id, so it recognizes self-mentions. |
 | `HUDDLEFM_USER_ID` | HuddleFM's Slack user id — DJ tools DM it directly (`agent/tools/huddlefm.py`). coolton's bot id must be allowlisted on HuddleFM's side (`INTEGRATION_USER_IDS`). |
 | `KEVINTON_ENABLED` | set to `false` to disable kevinton entirely (default: on). |
+| `COOLTON_GUIDE_CHANNEL_ID` | the public channel the feature guide canvas is shared with, read-only (`agent/feature_guide_canvas.py`). Slack can't open a canvas to the whole workspace through the API, so sharing it into a public channel is what makes it public. Default: #coolton (the policy channel). |
+| `COOLTON_SLACK_DOCS_URL` | the Slack URL canvas links start with (default `https://hackclub.enterprise.slack.com`): `<it>/docs/<team>/<canvas>#<section>`. |
 
 ### 3. python environment
 
