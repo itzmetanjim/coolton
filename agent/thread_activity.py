@@ -237,8 +237,6 @@ def render(snap: Snapshot, now: float | None = None) -> str:
         elif tags.rules:
             rules = ", ".join(f"`{r}`" for r in sorted(tags.rules))
             lines.append(f"• RFC 2i rules here: {rules} (`!rfc` explains them)")
-        else:
-            lines.append("• RFC 2i rules here: none")
 
     if snap.unavailable:
         lines.append(f"_couldn't check {', '.join(snap.unavailable)} right now_")
