@@ -121,6 +121,9 @@ class AgentDeps:
     turn_guard: TurnGuard = field(default_factory=TurnGuard)
     # The near-the-step-limit note was already folded in this run (agent.turn_limits).
     wrap_up_noted: bool = False
+    # A subagent's final reply was already sent back once for missing the report format
+    # (agent.subagent_report.check_report), so the next one is accepted as it is.
+    report_retry_used: bool = False
     # How this turn's progress is shown in Slack: "detailed" or "compact" (agent.user_prefs);
     # the compact trace's steps so far (agent.compact_trace).
     trace_style: str = "detailed"

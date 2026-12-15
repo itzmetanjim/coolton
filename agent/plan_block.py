@@ -444,6 +444,7 @@ TOOL_DISPLAY_NAMES = {
     "delegate_to_subagent": "Running a subagent",
     "delegate_to_subagents": "Running subagents in parallel",
     "start_background_subagent": "Starting a background subagent",
+    "read_subagent_transcript": "Reading a subagent's transcript",
 }
 
 _task_counter = 0
