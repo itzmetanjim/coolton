@@ -47,8 +47,13 @@ def _key(channel_id: str, thread_ts: str) -> str:
 
 def record_start(
     channel_id: str, thread_ts: str, *, message_ts: str, user_id: str, text: str, is_slack: bool,
-    on_behalf_of: str = "",
+    on_behalf_of: str = "", quiet: bool = False, scheduled_task_id: str = "", tips: bool = True,
 ) -> None:
+    """`quiet`, `scheduled_task_id` and `tips` are run_agent_turn's own, kept (only when
+    they aren't the default) so a resumed scheduled or automated turn stays what it was:
+    no plan block on a quiet run, no usage tip where the first try had none."""
+    extra = {k: v for k, v, default in (("quiet", quiet, False), ("scheduled_task_id", scheduled_task_id, ""),
+                                        ("tips", tips, True)) if v != default}
     with _lock:
         data = _load()
         data[_key(channel_id, thread_ts)] = {
@@ -61,17 +66,12 @@ def record_start(
             # who an automated turn acts for (AgentDeps.on_behalf_of), so a resumed
             # one still credits them
             "on_behalf_of": on_behalf_of,
+            **extra,
         }
         _save(data)
         # A new turn starts clean: never resume it from an older turn's checkpoint.
         # (A resumed turn loads its checkpoint before calling this.)
         _checkpoint_path(channel_id, thread_ts).unlink(missing_ok=True)
-
-
-def current(channel_id: str, thread_ts: str) -> dict[str, Any] | None:
-    """The record of the turn running in this thread (its message_ts and user_id), if any."""
-    with _lock:
-        return _load().get(_key(channel_id, thread_ts))
 
 
 def record_finished(channel_id: str, thread_ts: str) -> None:
@@ -119,7 +119,8 @@ def load_checkpoint(channel_id: str, thread_ts: str) -> list | None:
 
 
 def current(channel_id: str, thread_ts: str) -> dict[str, Any] | None:
-    """The record of the turn in flight in this thread (who started it, with what), or None."""
+    """The record of the turn in flight in this thread (who started it, with what: its
+    message_ts, user_id, text), or None."""
     with _lock:
         record = _load().get(_key(channel_id, thread_ts))
     return dict(record) if isinstance(record, dict) else None

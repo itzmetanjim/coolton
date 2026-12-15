@@ -107,7 +107,7 @@ FEATURES: tuple[Feature, ...] = (
     Feature(
         "help-command", "Command list (!help)", "Getting started",
         "`!help` shows every chat command and message tag, privately, without starting a turn.",
-        "- Send `!help` in a DM or in a thread coolton is in (or `@coolton !help` anywhere).\n"
+        "- Send `!help` in a DM or at the top level of a code channel, or `@coolton !help` anywhere else.\n"
         "- Only you see the answer, and it links back to this guide.",
         tip="Forgot a command? `!help` lists them all, and only you see it.",
         commands=("!help",),

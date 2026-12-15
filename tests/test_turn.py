@@ -648,6 +648,67 @@ def test_resume_orphaned_runs_reruns_a_slack_turn(monkeypatch):
     assert "restart" in client.chat_postMessage.call_args.kwargs["text"]
 
 
+def test_a_quiet_scheduled_run_cut_off_by_a_restart_resumes_quiet(mocks, monkeypatch):
+    """A quiet scheduled run killed mid-turn comes back quiet, as its task's run and with no
+    usage tip: no restart notice, no plan block, nothing under a reply it never had."""
+    import time
+
+    from agent import inflight_runs
+    from thread_context import conversation_store
+
+    # The record the run leaves while it's going (the process dies before its finally).
+    seen = {}
+
+    def die_mid_turn(text, deps, **kw):
+        seen.update(inflight_runs.current("C1", "1.1"))
+        return SimpleNamespace(output="ok", all_messages=lambda: [])
+
+    turn.run_agent.side_effect = die_mid_turn
+    turn.run_agent_turn(
+        client=mocks.client, say_stream=mocks.say_stream, say=mocks.say, logger=mocks.logger,
+        channel_id="C1", thread_ts="1.1", message_ts="1.1", user_id="U1", user_token=None,
+        text="check the deploy", history=None, quiet=True, scheduled_task_id="task1",
+    )
+    inflight_runs.record_start(seen.pop("channel_id"), seen.pop("thread_ts"), **seen)
+
+    client = Mock()
+    calls = []
+    monkeypatch.setattr(turn, "run_agent_turn", lambda **kw: calls.append(kw))
+    monkeypatch.setattr(conversation_store, "get_history", lambda c, t: [])
+    turn.resume_orphaned_runs(client, Mock())
+    for _ in range(50):
+        if calls:
+            break
+        time.sleep(0.01)
+
+    assert len(calls) == 1
+    assert calls[0]["quiet"] is True and calls[0]["scheduled_task_id"] == "task1"
+    client.chat_postMessage.assert_not_called()
+
+
+def test_a_turn_without_a_tip_resumes_without_one(monkeypatch):
+    """A code channel's activation turn (tips=False) cut off by a restart gets no tip either."""
+    import time
+
+    from agent.inflight_runs import record_start
+    from thread_context import conversation_store
+
+    record_start("C1", "", message_ts="1.1", user_id="U1", text="set up", is_slack=True, tips=False)
+    record_start("C2", "2.2", message_ts="2.2", user_id="U2", text="hi", is_slack=True)
+    calls = []
+    monkeypatch.setattr(turn, "run_agent_turn", lambda **kw: calls.append(kw))
+    monkeypatch.setattr(conversation_store, "get_history", lambda c, t: [])
+    turn.resume_orphaned_runs(Mock(), Mock())
+    for _ in range(50):
+        if len(calls) == 2:
+            break
+        time.sleep(0.01)
+
+    tips = {c["channel_id"]: c["tips"] for c in calls}
+    assert tips == {"C1": False, "C2": True}
+    assert all(c["quiet"] is False and c["scheduled_task_id"] == "" for c in calls)
+
+
 def test_resume_orphaned_runs_reruns_a_web_turn(monkeypatch):
     import time
 
