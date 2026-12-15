@@ -78,6 +78,16 @@ def _has_content(msg: dict) -> bool:
     return bool(full_text(msg) or msg.get("files"))
 
 
+def _in_context(channel_id: str, msg: dict) -> bool:
+    """Whether a thread message may go into coolton's context: one with content, allowed
+    by RFC 2i (agent.rfc_tags.context_allowed), and not a `!btw` side question, which
+    was answered only to its asker (agent.btw)."""
+    from agent.btw import is_side_question
+
+    return (_has_content(msg) and rfc_tags.context_allowed(channel_id, msg)
+            and not is_side_question(msg.get("text") or ""))
+
+
 def _to_model_message(client, msg: dict, name_cache: dict, coolton_bot_id: str):
     """One Slack thread message as model history (None if it can't be built)."""
     text = full_text(msg) + _attachments_note(msg)
@@ -141,7 +151,7 @@ def build_unseen_messages(
 
     Skips the message being answered, asides ("##", ";;", "aside ##"; and in a channel
     tagged no-agent-reads + no-agent-thread-subscriptions, anything not mentioning
-    coolton, agent.rfc_tags.context_allowed), coolton's own messages
+    coolton, agent.rfc_tags.context_allowed), `!btw` side questions, coolton's own messages
     (the bot and cooltonUser — its replies are already in history as its own
     turns), and anything whose text is already in history.
     """
@@ -164,7 +174,7 @@ def build_unseen_messages(
             continue
         if ts <= after or msg.get("ts") == exclude_ts:
             continue
-        if not _has_content(msg) or not rfc_tags.context_allowed(channel_id, msg) or msg.get("user") in own_ids:
+        if not _in_context(channel_id, msg) or msg.get("user") in own_ids:
             continue
         if text.strip() and text.strip() in seen_text:
             continue
@@ -202,9 +212,10 @@ def build_thread_context(
     # aside dropped into a thread leaks in the moment a real message pulls this
     # thread's history for the first time. In a channel tagged both no-agent-reads
     # and no-agent-thread-subscriptions only messages mentioning coolton go in (RFC 2i).
+    # `!btw` side questions were answered only to their askers (agent.btw), so they stay out.
     prior = [
         m for m in fetched
-        if m.get("ts") != exclude_ts and _has_content(m) and rfc_tags.context_allowed(channel_id, m)
+        if m.get("ts") != exclude_ts and _in_context(channel_id, m)
     ]
     if not prior:
         return None

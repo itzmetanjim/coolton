@@ -112,6 +112,13 @@ def load_checkpoint(channel_id: str, thread_ts: str) -> list | None:
         return None
 
 
+def current(channel_id: str, thread_ts: str) -> dict[str, Any] | None:
+    """The record of the turn in flight in this thread (who started it, with what), or None."""
+    with _lock:
+        record = _load().get(_key(channel_id, thread_ts))
+    return dict(record) if isinstance(record, dict) else None
+
+
 def pop_all() -> list[dict[str, Any]]:
     """Every record still present. A clean run always clears its own record in
     `finally`, so anything left here was orphaned by a crash or restart.
