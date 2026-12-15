@@ -221,57 +221,58 @@ def _sync_cron_jobs():
 _task_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="scheduled-task")
 
 
-def _fire_task(task_id: str):
-    """When cron fires: post a banner announcing the task, then run its prompt
-    as a real agent turn threaded off that banner (or the task's own origin
-    thread, if it had one).
+def _task_prompt(task: dict) -> str:
+    """What a fired task's turn is asked: its prompt, with a note saying how to stay
+    quiet and how to end itself when the task is quiet or has a stop condition."""
+    notes = []
+    if task.get("quiet"):
+        notes.append(
+            "This task is quiet: check what it asks, and if nothing changed since your last report in "
+            "this thread, call skip() without posting, reacting or sending anything first; reply only "
+            "when there's something to report."
+        )
+    if task.get("until"):
+        notes.append(
+            "It has a stop condition, the creator's own words on the \"Stop condition:\" line after this "
+            "note. If it now holds, call complete_scheduled_task_tool (through call_tool, with a one-line "
+            "reason) and then give your final note."
+        )
+    if not notes:
+        return task["prompt"]
+    # The stop condition is its creator's text, like the prompt: it goes after the note,
+    # never inside it, so it can't pass for part of a system note.
+    until = f"Stop condition: {task['until']}\n\n" if task.get("until") else ""
+    return f"[SYSTEM: scheduled task {task['id']} fired. " + " ".join(notes) + "]\n" + until + task["prompt"]
 
-    Previously this only posted the banner via chat.postMessage and stopped —
-    both listeners.events.message and .app_mentioned drop every message with
-    a bot_id, so nothing ever consumed it and the prompt silently never ran,
-    despite create_scheduled_task_tool advertising a working recurring-task
-    feature end to end.
-    """
+
+def _remove_task(task_id: str) -> dict | None:
+    """Delete a stored task and its cron job. Returns the task, or None if it was gone."""
     with scheduled_tasks_lock:
         data = _load_tasks()
         task = next((t for t in data["tasks"] if t["id"] == task_id), None)
-        if not task or task.get("paused"):
-            return
+        if task is None:
+            return None
+        data["tasks"] = [t for t in data["tasks"] if t["id"] != task_id]
+        _save_tasks(data)
+    if _scheduler:
+        try:
+            _scheduler.remove_job(f"scheduled_task:{task_id}")
+        except Exception:
+            pass
+    return task
 
-    from agent.ban_store import is_banned
-    if is_banned(task["user_id"]):
-        logger.warning("Scheduled task %s: owner %s is banned; not firing", task_id, task["user_id"])
-        return
-    from agent.rfc_tags import member_error
-    if member_error(task["channel_id"]):
-        logger.warning("Scheduled task %s: %s is tagged no-agents-as-members; not firing", task_id, task["channel_id"])
-        return
 
-    bot_token = os.environ.get("SLACK_BOT_TOKEN")
-    if not bot_token:
-        logger.error("Scheduled task %s: no bot token", task_id)
-        return
+def _update_task(task_id: str, **fields) -> None:
+    with scheduled_tasks_lock:
+        data = _load_tasks()
+        updated = next((t for t in data["tasks"] if t["id"] == task_id), None)
+        if updated:
+            updated.update(fields)
+            _save_tasks(data)
 
-    client = WebClient(token=bot_token)
-    from agent.attribution import attribute_text
-    from agent.mentions import defuse_mass_mentions
 
-    # The prompt is whatever its creator wrote: credit them, and never let it ping a
-    # group (it's posted again every time the task fires).
-    banner = attribute_text(f":timer_clock: *Scheduled task:* {defuse_mass_mentions(task['prompt'])}", task["user_id"])
-    try:
-        response = client.chat_postMessage(
-            channel=task["channel_id"],
-            text=banner,
-            thread_ts=task["thread_ts"] or None,
-        )
-    except Exception as e:
-        logger.error("Scheduled task %s post failed: %s", task_id, e)
-        return
-
-    thread_ts = task["thread_ts"] or response["ts"]
-    message_ts = response["ts"]
-
+def _advance_task(task_id: str) -> None:
+    """Record a run now and work out the next one."""
     with scheduled_tasks_lock:
         data = _load_tasks()
         updated = next((t for t in data["tasks"] if t["id"] == task_id), None)
@@ -286,14 +287,115 @@ def _fire_task(task_id: str):
                 updated["next_run_at"] = None
             _save_tasks(data)
 
+
+def _fire_task(task_id: str):
+    """When cron fires: post a banner announcing the task, then run its prompt
+    as a real agent turn threaded off that banner (or the task's own origin
+    thread, if it had one).
+
+    A quiet task posts no banner (only once, to start a thread, when it was made
+    at channel level) and its turn shows no plan block, so a run with nothing to
+    report posts nothing at all. A task past its expires_at is deleted instead.
+
+    Previously this only posted the banner via chat.postMessage and stopped —
+    both listeners.events.message and .app_mentioned drop every message with
+    a bot_id, so nothing ever consumed it and the prompt silently never ran,
+    despite create_scheduled_task_tool advertising a working recurring-task
+    feature end to end.
+    """
+    with scheduled_tasks_lock:
+        data = _load_tasks()
+        task = next((t for t in data["tasks"] if t["id"] == task_id), None)
+        if not task or task.get("paused"):
+            return
+
+    from agent.ban_store import is_banned
+    from agent.rfc_tags import member_error
+
+    expired = bool(task.get("expires_at")) and time.time() >= task["expires_at"]
+    if expired:
+        # A stop condition that never came true mustn't keep a task running for months.
+        _remove_task(task_id)
+        logger.info("Scheduled task %s expired and was deleted", task_id)
+
+    if is_banned(task["user_id"]):
+        logger.warning("Scheduled task %s: owner %s is banned; not firing", task_id, task["user_id"])
+        return
+    if member_error(task["channel_id"]):
+        logger.warning("Scheduled task %s: %s is tagged no-agents-as-members; not firing", task_id, task["channel_id"])
+        return
+
+    bot_token = os.environ.get("SLACK_BOT_TOKEN")
+    if not bot_token:
+        logger.error("Scheduled task %s: no bot token", task_id)
+        return
+
+    client = WebClient(token=bot_token)
+    from agent.attribution import attribute_text
+    from agent.code_channel_store import is_code_channel
+    from agent.mentions import defuse_mass_mentions
+
+    if expired:
+        why = f' before "{defuse_mass_mentions(task["until"])}" came true' if task.get("until") else ""
+        note = attribute_text(
+            f":hourglass: Scheduled task `{task_id}` reached its expiry date{why}, so it's been deleted.",
+            task["user_id"],
+        )
+        try:
+            client.chat_postMessage(channel=task["channel_id"], text=note, thread_ts=task["thread_ts"] or None)
+        except Exception as e:
+            logger.error("Scheduled task %s expiry note failed: %s", task_id, e)
+        return
+
+    quiet = bool(task.get("quiet"))
+    # thread_ts "" is either "no thread: start one" or a code channel's one
+    # channel-level conversation, which must stay at channel level (the same rule
+    # agent.background_jobs_poller._wake_slack follows).
+    channel_level = not task["thread_ts"] and is_code_channel(task["channel_id"])
+    known_thread = bool(task["thread_ts"]) or channel_level
+
+    if known_thread:
+        from agent.active_runs import is_run_active
+        if is_run_active(task["channel_id"], task["thread_ts"]):
+            # The last run (or someone's turn) is still going in this thread: don't race it.
+            logger.info("Scheduled task %s: a run is still active in its thread; skipping this run", task_id)
+            _advance_task(task_id)
+            _update_task(task_id, last_outcome="skipped: a run was still going")
+            return
+
+    if quiet and known_thread:
+        thread_ts = message_ts = task["thread_ts"]
+    else:
+        # The prompt is whatever its creator wrote: credit them, and never let it ping a
+        # group (it's posted again every time a loud task fires).
+        banner = attribute_text(f":timer_clock: *Scheduled task:* {defuse_mass_mentions(task['prompt'])}", task["user_id"])
+        try:
+            response = client.chat_postMessage(
+                channel=task["channel_id"],
+                text=banner,
+                thread_ts=task["thread_ts"] or None,
+            )
+        except Exception as e:
+            logger.error("Scheduled task %s post failed: %s", task_id, e)
+            return
+        message_ts = response["ts"]
+        thread_ts = task["thread_ts"] if known_thread else message_ts
+        if quiet:
+            # A quiet task made at channel level gets one thread, started here, and
+            # every later run stays in it instead of posting a new banner.
+            _update_task(task_id, thread_ts=thread_ts)
+
+    _advance_task(task_id)
+
     logger.info("Scheduled task %s fired to %s", task_id, task["channel_id"])
     _task_executor.submit(
         _run_scheduled_turn, client, task["channel_id"], thread_ts, message_ts,
-        task["user_id"], task["prompt"],
+        task["user_id"], _task_prompt(task), quiet, task_id,
     )
 
 
-def _run_scheduled_turn(client: WebClient, channel_id: str, thread_ts: str, message_ts: str, user_id: str, prompt: str) -> None:
+def _run_scheduled_turn(client: WebClient, channel_id: str, thread_ts: str, message_ts: str, user_id: str,
+                        prompt: str, quiet: bool = False, task_id: str = "") -> None:
     """Run a scheduled task's prompt through the exact same turn pipeline a
     real Slack message runs through (listeners.events.turn.run_agent_turn) —
     Say/SayStream are the same helpers Bolt hands a real event listener,
@@ -303,34 +405,76 @@ def _run_scheduled_turn(client: WebClient, channel_id: str, thread_ts: str, mess
     from listeners.events.turn import run_agent_turn
     from thread_context import conversation_store
 
-    say = Say(client=client, channel=channel_id, thread_ts=thread_ts)
-    say_stream = SayStream(client=client, channel=channel_id, thread_ts=thread_ts)
+    say = Say(client=client, channel=channel_id, thread_ts=thread_ts or None)
+    say_stream = SayStream(client=client, channel=channel_id, thread_ts=thread_ts or None)
     try:
-        run_agent_turn(
+        outcome = run_agent_turn(
             client=client, say=say, say_stream=say_stream, logger=logger,
             channel_id=channel_id, thread_ts=thread_ts, message_ts=message_ts,
             user_id=user_id, user_token=os.environ.get("SLACK_USER_TOKEN"),
             text=prompt, history=conversation_store.get_history(channel_id, thread_ts),
+            quiet=quiet, scheduled_task_id=task_id,
         )
     except Exception:
         logger.exception("Scheduled task turn failed for %s/%s", channel_id, thread_ts)
+        outcome = "error: the turn crashed"
+    if task_id:
+        if outcome == "skipped":
+            logger.info("Scheduled task %s: nothing to report", task_id)
+        _update_task(task_id, last_outcome="nothing to report" if outcome == "skipped" else (outcome or "ok"))
+
+
+def complete_scheduled_task(task_id: str, reason: str, channel_id: str, thread_ts: str) -> str:
+    """End a task whose stop condition came true, from that task's own run: only a
+    run in the task's channel (and its thread, when it has one) may end it."""
+    with scheduled_tasks_lock:
+        task = next((t for t in _load_tasks()["tasks"] if t["id"] == task_id), None)
+    if task is None:
+        return f"Error: scheduled task {task_id} no longer exists."
+    if task["channel_id"] != channel_id or (task["thread_ts"] and task["thread_ts"] != thread_ts):
+        return "Error: this run can only end the scheduled task it belongs to."
+    if _remove_task(task_id) is None:
+        return f"Error: scheduled task {task_id} no longer exists."
+    logger.info("Scheduled task %s completed at %s: %s", task_id, time.time(), reason[:300])
+    return f"Scheduled task {task_id} is done and has been deleted. Now give your final note."
+
+
+MAX_UNTIL_CHARS = 300
+DEFAULT_UNTIL_EXPIRY_DAYS = 30
+MAX_EXPIRY_DAYS = 90
 
 
 def create_scheduled_task(
     user_id: str, channel_id: str, thread_ts: str, prompt: str,
-    cron: str, timezone: str = "UTC",
+    cron: str, timezone: str = "UTC", quiet: bool = False, until: str = "", expires_days: int = 0,
 ) -> str:
-    """Create a recurring cron task that posts `prompt` to the origin thread/channel."""
+    """Create a recurring cron task that posts `prompt` to the origin thread/channel.
+
+    `quiet`: post nothing on a run with nothing to report. `until`: a stop condition the
+    run checks; once it holds the task ends itself. `expires_days`: delete the task after
+    this many days (0 means never, or DEFAULT_UNTIL_EXPIRY_DAYS for an `until` task, which
+    always expires)."""
     if not prompt or not prompt.strip():
         return "Error: prompt is required."
     if not cron or not cron.strip():
         return "Error: cron expression is required."
     if len(prompt) > 2000:
         return "Error: prompt too long (max 2000 chars)."
+    # One line: it's quoted back into every run's prompt and shown in task lists.
+    until = " ".join((until or "").split())
+    if len(until) > MAX_UNTIL_CHARS:
+        return f"Error: stop condition too long (max {MAX_UNTIL_CHARS} chars)."
+    if expires_days < 0 or expires_days > MAX_EXPIRY_DAYS:
+        return f"Error: expires_days must be between 0 and {MAX_EXPIRY_DAYS}."
+    if until and not expires_days:
+        expires_days = DEFAULT_UNTIL_EXPIRY_DAYS
     ok, err, next_run = _validate_cron(cron.strip(), timezone)
     if not ok:
         return f"Error: {err}"
+    from agent.mentions import defuse_mass_mentions
+
     task_id = str(uuid.uuid4())[:8]
+    now = time.time()
     task = {
         "id": task_id,
         "user_id": user_id,
@@ -340,9 +484,12 @@ def create_scheduled_task(
         "cron": cron.strip(),
         "timezone": timezone,
         "paused": False,
-        "created_at": time.time(),
+        "created_at": now,
         "last_run_at": None,
         "next_run_at": next_run,
+        "quiet": bool(quiet),
+        "until": defuse_mass_mentions(until),
+        "expires_at": now + expires_days * 86400 if expires_days else None,
     }
     with scheduled_tasks_lock:
         data = _load_tasks()
@@ -352,7 +499,16 @@ def create_scheduled_task(
         data["tasks"].append(task)
         _save_tasks(data)
     _add_cron_job(task)
-    return f"Created scheduled task {task_id} (cron '{task['cron']}' tz {timezone}). Next run: {_format_ts(next_run)}"
+    extras = []
+    if quiet:
+        extras.append("quiet: posts only when there's something to report")
+    if until:
+        extras.append(f"ends itself once: {task['until']}")
+    if task["expires_at"]:
+        extras.append(f"expires {_format_ts(task['expires_at'])}")
+    extra = f" [{'; '.join(extras)}]" if extras else ""
+    return (f"Created scheduled task {task_id} (cron '{task['cron']}' tz {timezone}){extra}. "
+            f"Next run: {_format_ts(next_run)}")
 
 
 def _format_ts(ts: float | None) -> str:
@@ -375,12 +531,16 @@ def list_scheduled_tasks(user_id: str, view_all: bool = False) -> str:
     lines = []
     for t in sorted(tasks, key=lambda x: x.get("created_at", 0)):
         status = "paused" if t.get("paused") else "active"
+        if t.get("quiet"):
+            status += ", quiet"
+        until = f"\n  until: {t['until']}" if t.get("until") else ""
         thread = f" thread {t['thread_ts']}" if t.get("thread_ts") else ""
         lines.append(
             f"- `{t['id']}` [{status}] cron '{t['cron']}' tz {t.get('timezone', 'UTC')} "
             f"→ {t['channel_id']}{thread}\n"
             f"  prompt: {t['prompt'][:120]}\n"
             f"  next: {_format_ts(t.get('next_run_at'))} | last: {_format_ts(t.get('last_run_at'))}"
+            + (f" ({t['last_outcome']})" if t.get("last_outcome") else "") + until
         )
     return "\n".join(lines)
 
@@ -391,7 +551,9 @@ def user_tasks(user_id: str) -> list[dict]:
         tasks = [t for t in _load_tasks()["tasks"] if t.get("user_id") == user_id]
     return [{"id": t["id"], "prompt": t["prompt"], "cron": t["cron"], "timezone": t.get("timezone", "UTC"),
              "paused": bool(t.get("paused")), "next_run_at": t.get("next_run_at"),
-             "channel_id": t.get("channel_id", "")}
+             "channel_id": t.get("channel_id", ""), "quiet": bool(t.get("quiet")),
+             "until": t.get("until", ""), "expires_at": t.get("expires_at"),
+             "last_outcome": t.get("last_outcome", "")}
             for t in sorted(tasks, key=lambda x: x.get("created_at", 0))]
 
 
@@ -459,6 +621,10 @@ def resume_scheduled_task(user_id: str, task_id: str) -> str:
     task, err = _get_owned_task(user_id, task_id)
     if err:
         return err
+    if task.get("expires_at") and time.time() >= task["expires_at"]:
+        # A paused task never fires, so its expiry is only noticed here.
+        _remove_task(task_id)
+        return f"Scheduled task {task_id} passed its expiry date while paused, so it's been deleted instead."
     with scheduled_tasks_lock:
         data = _load_tasks()
         updated_task = None
@@ -482,15 +648,7 @@ def delete_scheduled_task(user_id: str, task_id: str) -> str:
     task, err = _get_owned_task(user_id, task_id)
     if err:
         return err
-    with scheduled_tasks_lock:
-        data = _load_tasks()
-        data["tasks"] = [t for t in data["tasks"] if t["id"] != task_id]
-        _save_tasks(data)
-    if _scheduler:
-        try:
-            _scheduler.remove_job(f"scheduled_task:{task_id}")
-        except Exception:
-            pass
+    _remove_task(task_id)
     return f"Deleted scheduled task {task_id}."
 
 

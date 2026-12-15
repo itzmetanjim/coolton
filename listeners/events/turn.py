@@ -153,8 +153,10 @@ def run_agent_turn(
     surface: object | None = None,
     on_behalf_of: str = "",
     resume_messages: list | None = None,
+    quiet: bool = False,
+    scheduled_task_id: str = "",
     _stranded_recursion_depth: int = 0,
-) -> None:
+) -> str:
     """Run one agent turn: status → plan message → run → stream → history → kevinton.
 
     Exceptions are reported to the thread (mirroring the old per-handler
@@ -170,6 +172,13 @@ def run_agent_turn(
     `on_behalf_of` is set for automated turns (user_id "AUTOMATED"): the person
     who started the background job / wait that woke this conversation up, so
     anything the turn posts is credited to them (agent.attribution).
+
+    `quiet` (a quiet scheduled task) posts no plan block and sets no thread status,
+    so a run that ends in skip() leaves nothing behind. `scheduled_task_id` is the
+    scheduled task this run belongs to (complete_scheduled_task_tool).
+
+    Returns how the turn ended: "ok", "skipped" (skip() threw the turn away),
+    "stopped" (!stop), or "error: <text>". Callers that don't care ignore it.
     """
     from agent.ban_store import is_banned
     if is_banned(user_id):
@@ -182,7 +191,7 @@ def run_agent_turn(
             say(text=refusal, thread_ts=thread_ts)
         elif surface is not None:
             surface.post_error(refusal)
-        return
+        return "error: banned"
 
     # Slack callers either pass an explicit SlackSurface or nothing (the lazy
     # default is also a SlackSurface); a non-Slack caller always passes its own
@@ -191,6 +200,7 @@ def run_agent_turn(
     is_slack = surface is None or getattr(surface, "name", "slack") == "slack"
 
     deps = None
+    outcome = "ok"
     from agent.active_runs import mark_run_finished, mark_run_started
     from agent.inflight_runs import record_finished as _record_inflight_finished, record_start as _record_inflight_start
     turn_started = time.perf_counter()
@@ -214,7 +224,7 @@ def run_agent_turn(
                 say(text=tag_error, thread_ts=thread_ts)
             elif surface is not None:
                 surface.post_error(tag_error)
-            return
+            return f"error: {tag_error}"
 
         if is_slack:
             # Warn the thread if HCAI (coolton's primary provider) is about to
@@ -232,6 +242,8 @@ def run_agent_turn(
             message_ts=message_ts,
             user_token=user_token,
             on_behalf_of=on_behalf_of,
+            quiet=quiet,
+            scheduled_task_id=scheduled_task_id,
             provider_tag_filter=tag_filter,
             surface=surface,
             # A web turn gets the web system prompt and CURRENT CONTEXT, not Slack's
@@ -261,14 +273,14 @@ def run_agent_turn(
         # block); a non-Slack surface shows its own live progress through
         # conv_surface.build_hooks() instead (wired into run_agent via
         # deps.surface), so there's no plan_ts to manage here.
-        plan_ts = send_plan_message(deps) if is_slack else None
+        plan_ts = send_plan_message(deps) if is_slack and not quiet else None
         deps.plan_ts = plan_ts
         # The thread's Slack agent session goes `processing` (loading UI + stop button)
         # only once the thread has a reply in it: on a thread that's just its root
         # message, Slack's stop button is too easy to hit by accident. This message
         # being a reply means the thread already has one; otherwise it's the plan
         # message just posted, and with no plan message there's no status this turn.
-        if is_slack and (plan_ts or message_ts != thread_ts):
+        if is_slack and not quiet and (plan_ts or message_ts != thread_ts):
             thread_status.start(client, channel_id, thread_ts, request_text=text)
 
         if debug_timer:
@@ -283,6 +295,7 @@ def run_agent_turn(
         result = _drop_reply_if_stopped(result, deps)
 
         if deps.should_skip:
+            outcome = "stopped" if "!stop" in deps.halt_reason else ("ok" if deps.skip_preserve else "skipped")
             if "!stop" in deps.halt_reason:
                 # Keep the plan/thinking block and end it in an error state so
                 # the user can see the turn was stopped — don't delete it.
@@ -298,6 +311,7 @@ def run_agent_turn(
             elif plan_ts:
                 delete_plan_message(deps)
         else:
+            outcome = "ok"
             finalize_plan_message(deps, result.output)
 
             output = _redact(result.output, context="final response") + cut_off_note(result)
@@ -391,6 +405,7 @@ def run_agent_turn(
         from agent import turn_errors
 
         error_text = turn_errors.user_text(e)
+        outcome = f"error: {error_text.removeprefix(':warning: ')}"
         turn_errors.report(e, channel_id, thread_ts)
         if turn_errors.is_step_limit(e) and deps is not None and deps.last_attempt_messages:
             # Keep what the turn got done (its last safe checkpoint), so "continue" picks up there.
@@ -464,6 +479,7 @@ def run_agent_turn(
                 history=conversation_store.get_history(channel_id, thread_ts),
                 _stranded_recursion_depth=_stranded_recursion_depth + 1,
             )
+    return outcome
 
 
 _RESUME_NOTICE = "_coolton restarted mid-response, picking up where it left off..._"

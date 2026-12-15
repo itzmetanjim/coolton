@@ -27,6 +27,10 @@ class AgentDeps:
     # user_id is the synthetic "AUTOMATED") acts for — who tool-posted
     # messages are credited to (agent.attribution.attribution_user_id).
     on_behalf_of: str = ""
+    # Set for a scheduled task's run (agent.scheduler): `quiet` shows no plan block or
+    # status, and `scheduled_task_id` is the task complete_scheduled_task_tool may end.
+    quiet: bool = False
+    scheduled_task_id: str = ""
     # Set for kevinton's runs: skill changes it makes always go through
     # maintainer review, whoever's turn it was reading (agent.skill_review).
     skill_review_required: bool = False

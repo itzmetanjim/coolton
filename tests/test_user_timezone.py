@@ -49,7 +49,7 @@ def test_a_scheduled_task_defaults_to_the_requesters_timezone(monkeypatch):
 
     seen = {}
 
-    def fake_create(user_id, channel_id, thread_ts, prompt, cron, timezone):
+    def fake_create(user_id, channel_id, thread_ts, prompt, cron, timezone, **options):
         seen["tz"] = timezone
         return "Created scheduled task abc"
 

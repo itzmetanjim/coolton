@@ -483,6 +483,7 @@ def kill_background_command_tool(ctx: RunContext[AgentDeps], job_id: str) -> str
 # or run-control tools that make no sense from a sandboxed loop.
 CODE_MODE_EXCLUDED_TOOLS = {
     "code_mode",
+    "complete_scheduled_task_tool",
     "run_linux_command",
     "read_sandbox_file_tool",
     "write_sandbox_file_tool",
@@ -1407,19 +1408,27 @@ def schedule_reminder_tool(ctx: RunContext[AgentDeps], text: str, delay_seconds:
 
 
 @agent.tool
-def create_scheduled_task_tool(ctx: RunContext[AgentDeps], prompt: str, cron: str, timezone: str = "") -> str:
+def create_scheduled_task_tool(ctx: RunContext[AgentDeps], prompt: str, cron: str, timezone: str = "",
+                               quiet: bool = False, until: str = "", expires_days: int = 0) -> str:
     """Create a recurring scheduled task that posts `prompt` to this thread/channel on a cron schedule.
 
     The task fires in the exact Slack thread (or channel) where it was created. Only its
     creator (or an admin) can list, pause, resume or delete it, with the *_scheduled_task_tool
     tools; confirm with the user before deleting one.
-    Cron expressions must run at least 30 minutes apart (no more often than every 30 min).
+    Cron expressions must run at least 30 minutes apart (no more often than every 30 min);
+    to watch something more closely than that, use wait_tool instead.
+    For monitoring ("tell me if X changes"), use quiet=True. With `until`, the task ends itself
+    once that condition holds, and it's deleted after `expires_days` either way.
 
     Args:
         prompt: The instruction/message text to post each time the task fires.
         cron: Standard 5-field cron expression (e.g. '0 9 * * *' = daily 9:00).
         timezone: IANA timezone name (e.g. 'Asia/Dhaka'). Leave it empty for the
             requester's own timezone from their Slack profile (UTC if they have none).
+        quiet: Post nothing (no banner, no reply) on a run with nothing new to report.
+        until: Plain-language stop condition checked on every run (e.g. 'the deploy has finished').
+        expires_days: Delete the task after this many days (max 90). 0 means never, except
+            that a task with `until` always expires (30 days by default).
     """
     from agent.scheduler import create_scheduled_task
     from agent.user_timezone import timezone_of
@@ -1427,7 +1436,8 @@ def create_scheduled_task_tool(ctx: RunContext[AgentDeps], prompt: str, cron: st
     if not timezone.strip():
         timezone = timezone_of(ctx.deps.on_behalf_of or ctx.deps.user_id, ctx.deps.client) or "UTC"
     result = create_scheduled_task(
-        ctx.deps.user_id, ctx.deps.channel_id, ctx.deps.thread_ts, prompt, cron, timezone
+        ctx.deps.user_id, ctx.deps.channel_id, ctx.deps.thread_ts, prompt, cron, timezone,
+        quiet=quiet, until=until, expires_days=expires_days,
     )
     return result if result.startswith("Error") else f"{result} (times are in {timezone})"
 
@@ -1474,6 +1484,28 @@ def delete_scheduled_task_tool(ctx: RunContext[AgentDeps], task_id: str) -> str:
     """
     from agent.scheduler import delete_scheduled_task
     return delete_scheduled_task(ctx.deps.user_id, task_id)
+
+
+@agent.tool
+def complete_scheduled_task_tool(ctx: RunContext[AgentDeps], reason: str) -> str:
+    """End the scheduled task this run belongs to, because its stop condition now holds.
+    Only works inside that task's own run; the task is deleted. Give your final note after.
+
+    Args:
+        reason: One line on why the stop condition holds.
+    """
+    if not ctx.deps.scheduled_task_id:
+        return "Error: this isn't a scheduled task's run, so there's no task to complete."
+    from agent.turn_guard import guard_of
+    steered_by = guard_of(ctx.deps).steered_by_other
+    if steered_by:
+        # Only its creator (or an admin) may delete a task: someone else's message folded
+        # into this run mustn't be able to end it by saying the condition holds.
+        return (f"Error: a message from someone else (<@{steered_by}>) was folded into this run, so it "
+                "can't end the scheduled task. Say what you found; the task keeps running, and its "
+                "creator can delete it.")
+    from agent.scheduler import complete_scheduled_task
+    return complete_scheduled_task(ctx.deps.scheduled_task_id, reason, ctx.deps.channel_id, ctx.deps.thread_ts)
 
 
 @agent.tool
@@ -2947,7 +2979,7 @@ DEFERRED_TOOLS = frozenset({
     "create_slack_bot_tool", "check_bot_install_status_tool", "register_bot_tokens_tool",
     "update_slack_bot_manifest_tool", "wrangler_bot_deploy_tool",
     "create_scheduled_task_tool", "list_scheduled_tasks_tool", "pause_scheduled_task_tool",
-    "resume_scheduled_task_tool", "delete_scheduled_task_tool",
+    "resume_scheduled_task_tool", "delete_scheduled_task_tool", "complete_scheduled_task_tool",
     "create_trigger_tool", "list_triggers_tool", "cancel_trigger_tool",
     "create_poll_tool", "poll_results_tool", "close_poll_tool",
     "ysws_lookup_tool",
