@@ -11,6 +11,10 @@ lowercase a reply's first sentence and then go back to capitalizing the rest.
 lift_tables keeps Markdown tables renderable: Slack turns a markdown_text reply into
 blocks, and a table only becomes one at the top level with a blank line around it.
 Nested in a list item (seen live) it shows as raw pipes.
+
+html_to_markdown turns the HTML formatting tags models sometimes write (<i>, <b>, <em>,
+<strong>, <s>, <code>, <br>; seen live as "<i>also: ...</i>") into the Markdown Slack
+renders, outside code.
 """
 import re
 
@@ -117,3 +121,26 @@ def lowercase_sentence_starts(text: str) -> str:
 
     parts = _KEEP.split(text)
     return "".join(part if i % 2 else _SENTENCE_START.sub(fix, part) for i, part in enumerate(parts))
+
+
+_HTML_TAGS = [
+    (re.compile(r"<(i|em)>(.+?)</\1>", re.I | re.S), r"_\2_"),
+    (re.compile(r"<(b|strong)>(.+?)</\1>", re.I | re.S), r"**\2**"),
+    (re.compile(r"<(s|del|strike)>(.+?)</\1>", re.I | re.S), r"~~\2~~"),
+    (re.compile(r"<code>([^<`\n]+?)</code>", re.I), r"`\1`"),
+    (re.compile(r"<br\s*/?>", re.I), "\n"),
+]
+
+
+def html_to_markdown(text: str) -> str:
+    if "<" not in text:
+        return text
+
+    def fix(part: str) -> str:
+        for pattern, replacement in _HTML_TAGS:
+            part = pattern.sub(replacement, part)
+        return part
+
+    parts = _CODE.split(text)
+    return "".join(part if i % 2 else fix(part) for i, part in enumerate(parts))
+

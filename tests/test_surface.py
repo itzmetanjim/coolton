@@ -136,6 +136,16 @@ def test_slack_surface_react_finds_slacks_name_for_an_emoji_or_falls_back_quietl
     assert [c.kwargs["name"] for c in client.reactions_add.call_args_list][-2:] == ["sulk", "eyes"]
 
 
+def test_slack_surface_react_accepts_the_emoji_character_itself():
+    client = Mock()
+    surface = SlackSurface(client, "C1", "1.1", "1.2")
+    assert surface.react("🧮") == "Reacted with :abacus:"
+    assert surface.react("👍🏽") == "Reacted with :thumbsup::skin-tone-4:"
+    assert surface.react("+1::skin-tone-2") == "Reacted with :+1::skin-tone-2:"
+    assert [c.kwargs["name"] for c in client.reactions_add.call_args_list] == [
+        "abacus", "thumbsup::skin-tone-4", "+1::skin-tone-2"]
+
+
 def test_slack_surface_react_still_reports_other_slack_errors():
     from slack_sdk.errors import SlackApiError
 

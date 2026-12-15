@@ -13,7 +13,8 @@ async def add_emoji_reaction(
 ) -> str:
     """Add an emoji reaction to the user's current message to acknowledge the topic.
 
-    Use any standard Slack emoji that matches the topic or tone of the message.
+    Use any standard Slack emoji that matches the topic or tone of the message, by name
+    (`abacus`) or as the emoji character itself (🧮).
     Be creative and specific, if someone mentions a dog, use `dog`; if they sound
     frustrated, use `sweat_smile`. The examples below are common picks, not the full set:
     - Gratitude/praise: pray, bow, blush, sparkles, star-struck, heart

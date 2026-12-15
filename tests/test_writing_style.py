@@ -2,7 +2,7 @@
 import importlib
 from pathlib import Path
 
-from agent.writing_style import lift_tables, strip_em_dashes
+from agent.writing_style import html_to_markdown, lift_tables, strip_em_dashes
 
 
 def test_em_dashes_become_commas_outside_code():
@@ -57,3 +57,10 @@ def test_a_lowercase_reply_stays_lowercase_but_names_and_drafts_keep_their_capit
         "- one thing.\n- i checked `The Code` and <https://x.y|The Docs>."
     draft = "Hi team,\n\nThe launch is tomorrow. Please review the doc."
     assert fix(draft) == draft  # a reply that starts capitalized is a deliberate draft
+
+
+def test_html_formatting_tags_become_markdown_outside_code():
+    text = "<i>also: x</i>, <B>bold</B>, <em>e</em>, <s>gone</s><br>next <code>ls -la</code> `<i>kept</i>`"
+    assert html_to_markdown(text) == "_also: x_, **bold**, _e_, ~~gone~~\nnext `ls -la` `<i>kept</i>`"
+    assert html_to_markdown("a <@U123> mention and <https://x.y|link>") == "a <@U123> mention and <https://x.y|link>"
+

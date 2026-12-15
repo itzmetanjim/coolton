@@ -325,11 +325,14 @@ def remove_emoji_reaction(channel_id: str, timestamp: str, name: str) -> str:
     Args:
         channel_id: Channel the message is in.
         timestamp: The message timestamp (ts) to remove the reaction from.
-        name: Emoji name without colons (e.g. 'tada').
+        name: Emoji name without colons (e.g. 'tada'), or the emoji character itself.
     """
+    from agent.emoji_names import normalize
+
     token = os.environ.get("SLACK_BOT_TOKEN")
     if not token:
         return "Error: SLACK_BOT_TOKEN not configured"
+    name = normalize(name) if name else name
     if not name or not timestamp:
         return "Error: name and timestamp are required"
     try:
