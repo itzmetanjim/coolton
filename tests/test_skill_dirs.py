@@ -21,4 +21,4 @@ def test_skills_the_system_prompt_names_are_found():
     found = set()
     for path in skills._skill_dirs():
         found |= {os.path.basename(uri) for uri in SkillsDirectory(path=path).get_skills()}
-    assert {"code-channels", "block-kit", "pr-and-notify", "manage-skills"} <= found
+    assert {"code-channels", "block-kit", "pr-and-notify", "manage-skills", "review-pr"} <= found
