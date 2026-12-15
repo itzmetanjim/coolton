@@ -315,6 +315,9 @@ third (`oauth-server.service`, `oauth_server.py`).
   recurring work (a morning digest, a weekly report) that it runs on its own.
 - **`!stop`**: mention the bot with exactly `!stop` (or just `!stop` in a DM) to halt every
   coolton run in that thread immediately.
+- **`!status`**: mention the bot with `!status` (or just `!status` in a DM) to see, privately,
+  what coolton has going in that thread (a reply, background subagents and commands, waits,
+  schedules, triggers) without steering the run.
 - **`!rfc`**: mention the bot with `!rfc` to see the RFC 2i agent rule tags in the channel's
   topic and description, which field each came from, the rules in force and anything ignored.
 
