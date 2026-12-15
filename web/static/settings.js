@@ -432,12 +432,14 @@
       triggerList.append(h('div', { class: 'set-item' },
         h('div', { class: 'set-item-main' },
           h('div', { class: 'set-item-title', text: t.prompt }),
-          h('div', { class: 'set-item-sub' }, 'when ', h('a', { href: t.link, target: '_blank', rel: 'noopener noreferrer', text: 'this message' }), ` reaches ${t.description}`)),
+          t.watch
+            ? h('div', { class: 'set-item-sub' }, `on ${t.description} in `, h('a', { href: t.link, target: '_blank', rel: 'noopener noreferrer', text: 'this channel' }))
+            : h('div', { class: 'set-item-sub' }, 'when ', h('a', { href: t.link, target: '_blank', rel: 'noopener noreferrer', text: 'this message' }), ` reaches ${t.description}`)),
         actionButton('Cancel', 'btn-small', () => callWithDetail(`/triggers/${encodeURIComponent(t.id)}`, 'DELETE'))));
     }
     return [section('Reminders', 'One-off messages coolton sends you.', list),
       section('Scheduled tasks', 'Prompts coolton runs on a schedule, in the channel they were made in.', tasks),
-      section('Triggers', 'Prompts coolton runs once when a message gets enough replies or reactions.', triggerList)];
+      section('Triggers', 'Prompts coolton runs once when a message gets enough replies or reactions, or each time a channel watch matches.', triggerList)];
   }
 
   function renderSystem() {
