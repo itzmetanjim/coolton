@@ -34,6 +34,10 @@ def wrap_up_note(ctx) -> str | None:
     if requests < limit - WRAP_UP_MARGIN or getattr(deps, "wrap_up_noted", False):
         return None
     deps.wrap_up_noted = True
+    if is_subagent:
+        return (f"[SYSTEM: you've used {requests} of the {limit} steps you're allowed. Stop starting new "
+                "work and write your report now, with what you have: say plainly what's done and what "
+                "isn't under Open questions.]")
     return (f"[SYSTEM: you've used {requests} of the {limit} steps this turn allows. Stop starting new "
             "work: finish with what you have now, say plainly what's done and what isn't, and tell "
             "them that saying \"continue\" picks the rest up in a new turn.]")

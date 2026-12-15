@@ -2608,7 +2608,9 @@ def delegate_to_subagent(
     target: str,
     task: str,
 ) -> str:
-    """Hand one focused, self-contained task to a subagent and get its result back.
+    """Hand one focused, self-contained task to a subagent and get its result back: a
+    report (Summary first) with coolton's own record of what it changed and the id of its
+    full transcript.
 
     For several independent tasks, use delegate_to_subagents instead: it runs them in
     parallel. Subagents:
@@ -2669,6 +2671,23 @@ def start_background_subagent(ctx: RunContext[AgentDeps], target: str, task: str
     from agent.background_subagents import start
 
     return start(target, task, ctx.deps)
+
+
+@agent.tool
+def read_subagent_transcript(ctx: RunContext[AgentDeps], transcript_id: str, offset: int = 0) -> str:
+    """Read the full transcript of a subagent run from this thread (one started for the
+    person you're answering): its task, what it wrote, every tool call it made and
+    (clipped) results. Use it only when the subagent's report leaves out a detail you
+    need; the id is in the report's "Full transcript" line.
+
+    Args:
+        transcript_id: The id from the report's "Full transcript" line.
+        offset: Where to start reading, in characters; a long transcript comes in pages
+            and each page says the offset of the next.
+    """
+    from agent.subagent_transcripts import read, requester_of
+
+    return read(ctx.deps.channel_id, ctx.deps.thread_ts, transcript_id, offset, requester_of(ctx.deps))
 
 
 _register(
@@ -2943,6 +2962,7 @@ DEFERRED_TOOLS = frozenset({
     "ask_human_for_challenge_tool",
     "invite_coolton_user_to_channel", "remove_reaction_tool", "leave_channel_tool",
     "slack_api_call_as_bot_tool",
+    "read_subagent_transcript",
 })
 
 

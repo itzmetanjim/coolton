@@ -17,8 +17,12 @@ is its own pydantic-ai run through the same provider fallback chain as the turn
   subagent (a keepalive countdown) is copied back when it finishes.
 - the turn's tool hooks (secret redaction, the abuse stop, the Slack budget), plus its
   own: `!stop` stops it at its next tool call, past SUBAGENT_TOOL_CALL_LIMIT every
-  tool call is refused so it writes up what it has, and a checkpoint so a provider
+  tool call is refused so it writes its report, and a checkpoint so a provider
   fallback mid-run resumes instead of starting over.
+- a report in a fixed format (agent.subagent_report), which delegate() hands back with
+  coolton's own record of what the subagent did and the id of its stored transcript
+  (agent.subagent_transcripts). A run that fails or is stopped still hands back what
+  it had, from that checkpoint, instead of a bare error.
 
 Parallel subagents share the thread's sandbox: agent.sandbox_helpers keeps them from
 creating two or pausing it under each other, and code_mode runs one at a time.
@@ -36,12 +40,14 @@ from pydantic_ai.capabilities import Hooks, PrepareTools, ProcessHistory
 from pydantic_ai.toolsets import FunctionToolset
 
 from agent.deps import AgentDeps
+from agent.subagent_report import REPORT_FORMAT
 
 logger = logging.getLogger(__name__)
 
 MAX_PARALLEL = 6
 SUBAGENT_TOOL_CALL_LIMIT = 200
-# A result longer than this is cut, so a few subagents can't flood the turn's context.
+# A result longer than this is cut (from the middle, keeping its Summary and coolton's
+# footer), so a few subagents can't flood the turn's context.
 SUBAGENT_OUTPUT_CHARS = 30_000
 
 _KNOWLEDGE_CUTOFF_NOTE = (
@@ -90,24 +96,24 @@ docs) are found with `search_tools` and called with `call_tool(name, arguments)`
 as one JSON object string. Tools in your list are called directly.
 
 Keep total tool calls under {SUBAGENT_TOOL_CALL_LIMIT}; past that, tools are refused and you \
-must write up what you have. Write plainly and never use em dashes. {_KNOWLEDGE_CUTOFF_NOTE}"""
+must write your report with what you have. Write plainly and never use em dashes. {_KNOWLEDGE_CUTOFF_NOTE}"""
 
 SUBAGENT_PROMPTS = {
     "general": _SUBAGENT_BASE + (
         "\n\nYou have all of coolton's tools: the sandbox, the web, Slack, files, email, and "
         "everything else, so you can do the work, not just look into it."
-    ),
+    ) + "\n\n" + REPORT_FORMAT,
     "research": _SUBAGENT_BASE + (
         "\n\nYou are Research: gather facts from Slack, the web, users, channels, threads, "
         "canvases, library docs and git repos (cloned into the sandbox). Don't change anything "
         "outside the sandbox: you only have reading tools there. Prefer compact sourced "
         "findings over raw dumps."
-    ),
+    ) + "\n\n" + REPORT_FORMAT,
     "explore": _SUBAGENT_BASE + (
         "\n\nYou are Explore: inspect the sandbox workspace (read, list, grep, read-only "
         "commands) and gather context, plus Slack and web lookups. Don't modify or delete "
         "files, install anything, or run risky commands. Return findings with file paths."
-    ),
+    ) + "\n\n" + REPORT_FORMAT,
     "summarizer": (
         "You summarize Slack conversations. Be clear and concise. Preserve decisions, open "
         "questions, and action items when present. Output only the summary, no preamble."
@@ -120,6 +126,7 @@ SUBAGENT_EXCLUDED_TOOLS = frozenset({
     "add_emoji_reaction", "send_message",
     "skip", "wait_tool", "leave_thread_tool", "join_thread_tool",
     "report_abuse_tool", "join_huddle_tool", "leave_huddle_tool",
+    "read_subagent_transcript",
 })
 
 _READ_TOOLS = (
@@ -171,6 +178,7 @@ def subagent_deps(deps: AgentDeps) -> AgentDeps:
     sub.plan_tasks = {}
     sub.should_skip = False
     sub.wrap_up_noted = False
+    sub.report_retry_used = False
     sub.excluded_tools = SUBAGENT_EXCLUDED_TOOLS
     return sub
 
@@ -195,7 +203,7 @@ def _subagent_hooks(deps: AgentDeps) -> Hooks:
         calls["n"] += 1
         if calls["n"] > SUBAGENT_TOOL_CALL_LIMIT:
             return (f"Refused: you've used your {SUBAGENT_TOOL_CALL_LIMIT} tool calls. Stop calling "
-                    "tools and write up what you have now.")
+                    "tools and write your report now, with what you have.")
         return await handler(args)
 
     @hooks.on.model_request
@@ -259,14 +267,18 @@ def _task_with_context(task: str, deps: AgentDeps) -> str:
     )
 
 
-def run_subagent(target: str, task: str, deps: AgentDeps) -> str:
-    """Run one subagent and return its final reply. Raises if every provider fails;
-    see delegate() for the tools' never-raising wrapper."""
+def _run(target: str, task: str, deps: AgentDeps) -> tuple[str, list, AgentDeps]:
+    """Run one subagent: (its final reply, its messages, its deps). Raises if every provider
+    fails or it's stopped; the exception then carries the messages it got through as
+    `partial_messages`, so delegate() can still report what it did."""
     if target not in SUBAGENT_PROMPTS:
         raise ValueError(f"Unknown subagent target: {target}")
 
+    from pydantic_ai import TextOutput
+
     from agent import provider_config
     from agent.agent import _hooks, _resolve_provider_order, _run_with_provider_chain, disable_strict_for_all_tools
+    from agent.subagent_report import check_report
 
     sub = subagent_deps(deps)
     is_vision = False
@@ -285,7 +297,12 @@ def run_subagent(target: str, task: str, deps: AgentDeps) -> str:
 
         capabilities += [build_skills_capability(), ProcessHistory(cap_images)]
 
-    agent_dynamic = Agent(deps_type=AgentDeps, system_prompt=SUBAGENT_PROMPTS[target], tools=tools)
+    # The summarizer's plain text feeds observational memory and summaries as it is; every
+    # other subagent ends with a report (agent.subagent_report).
+    # Two output retries, not pydantic-ai's one: the report check's retry comes on top of the
+    # one an empty reply (thinking only) can spend, which alone used to be survivable.
+    output = {} if target == "summarizer" else {"output_type": TextOutput(check_report), "retries": {"output": 2}}
+    agent_dynamic = Agent(deps_type=AgentDeps, system_prompt=SUBAGENT_PROMPTS[target], tools=tools, **output)
     run_kwargs = dict(
         user_prompt=task if target == "summarizer" else _task_with_context(task, sub),
         deps=sub,
@@ -307,15 +324,31 @@ def run_subagent(target: str, task: str, deps: AgentDeps) -> str:
     logger.info("Running subagent: %s", target)
     try:
         result, provider = _run_with_provider_chain(agent_dynamic, run_kwargs, sub, run_label=f"{target} subagent")
+    except Exception as e:
+        e.partial_messages = list(sub.last_attempt_messages or [])
+        raise
     finally:
         _merge_back(deps, sub)
-    output = (result.output or "").strip()
-    logger.info("Subagent %s done (provider: %s, %d chars)", target, provider, len(output))
-    return output
+    output_text = (result.output or "").strip()
+    try:
+        messages = list(result.all_messages())
+    except Exception:
+        messages = []
+    logger.info("Subagent %s done (provider: %s, %d chars)", target, provider, len(output_text))
+    return output_text, messages, sub
+
+
+def run_subagent(target: str, task: str, deps: AgentDeps) -> str:
+    """Run one subagent and return its final reply. Raises if every provider fails;
+    see delegate() for the tools' never-raising wrapper."""
+    return _run(target, task, deps)[0]
 
 
 def delegate(target: str, task: str, deps: AgentDeps) -> str:
-    """run_subagent for the delegate tools: never raises, and caps the result's length."""
+    """A subagent run for the delegate tools: never raises, and returns its report with
+    coolton's record of what it did and its transcript id (agent.subagent_report). A run
+    that's stopped or fails still reports what it got done before that."""
+    from agent import subagent_report, subagent_transcripts
     from agent.redact import redact
     from agent.stop_store import HaltRun
 
@@ -324,18 +357,42 @@ def delegate(target: str, task: str, deps: AgentDeps) -> str:
         return f"Error: unknown subagent {target!r}. Use one of: {', '.join(SUBAGENT_PROMPTS)}."
     if not (task or "").strip():
         return "Error: the subagent needs a task."
+    channel_id, thread_ts = deps.channel_id, deps.thread_ts
+    jobs_before = subagent_report.jobs_snapshot(channel_id, thread_ts)
+
+    def finish(messages, outcome: str, reason: str | None = None, output: str = "") -> str:
+        found = subagent_report.facts(messages, jobs_before, channel_id, thread_ts)
+        transcript_id = subagent_transcripts.save(channel_id, thread_ts, target, task, messages, outcome,
+                                                  subagent_transcripts.requester_of(deps))
+        if reason is not None:
+            return subagent_report.salvage(messages, reason, found, transcript_id, SUBAGENT_OUTPUT_CHARS)
+        return subagent_report.render(output, found, transcript_id, SUBAGENT_OUTPUT_CHARS)
+
     try:
-        output = run_subagent(target, task, deps)
-    except HaltRun:
-        return "Stopped: the user sent !stop before this subagent finished."
+        output, messages, _sub = _run(target, task, deps)
+    except HaltRun as e:
+        messages = getattr(e, "partial_messages", None)
+        if not messages:
+            return "Stopped: the user sent !stop before this subagent finished."
+        return "Stopped: the user sent !stop before this subagent finished.\n\n" + finish(
+            messages, "stopped", "the user sent !stop")
     except Exception as e:
         logger.exception("Subagent %s failed", target)
-        return f"Error: the {target} subagent failed: {redact(str(e), context='subagent error')[:500]}"
+        error = f"Error: the {target} subagent failed: {redact(str(e), context='subagent error')[:500]}"
+        messages = getattr(e, "partial_messages", None)
+        if not messages:
+            return error
+        reason = "it ran out of steps" if type(e).__name__ == "UsageLimitExceeded" else "it failed"
+        return error + "\n\n" + finish(messages, "failed", reason)
+    if target == "summarizer":
+        if not output:
+            return f"The {target} subagent finished without a reply."
+        if len(output) > SUBAGENT_OUTPUT_CHARS:
+            output = output[:SUBAGENT_OUTPUT_CHARS] + f"\n\n[cut at {SUBAGENT_OUTPUT_CHARS} characters]"
+        return output
     if not output:
-        return f"The {target} subagent finished without a reply."
-    if len(output) > SUBAGENT_OUTPUT_CHARS:
-        output = output[:SUBAGENT_OUTPUT_CHARS] + f"\n\n[cut at {SUBAGENT_OUTPUT_CHARS} characters]"
-    return output
+        return finish(messages, "finished", "it ended without writing a reply")
+    return finish(messages, "finished", output=output)
 
 
 def parse_tasks(tasks) -> tuple[list[tuple[str, str]] | None, str | None]:

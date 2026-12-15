@@ -88,9 +88,9 @@ def test_subagents_run_in_parallel_and_come_back_in_order(monkeypatch):
 
     def run(target, task, deps):
         both_running.wait()  # would time out if they ran one after another
-        return f"{task} done"
+        return f"## Summary\n{task} done", [], None
 
-    monkeypatch.setattr(subagents, "run_subagent", run)
+    monkeypatch.setattr(subagents, "_run", run)
     out = subagents.delegate_many([("research", "first"), ("general", "second")], _deps())
     assert out.index("first done") < out.index("second done")
     assert "## Subagent 2 (general)" in out
@@ -103,9 +103,9 @@ def test_a_failed_or_stopped_subagent_reports_instead_of_raising(monkeypatch):
     def stop(target, task, deps):
         raise HaltRun("!stop requested")
 
-    monkeypatch.setattr(subagents, "run_subagent", fail)
+    monkeypatch.setattr(subagents, "_run", fail)
     assert subagents.delegate("general", "x", _deps()).startswith("Error: the general subagent failed")
-    monkeypatch.setattr(subagents, "run_subagent", stop)
+    monkeypatch.setattr(subagents, "_run", stop)
     assert subagents.delegate("general", "x", _deps()).startswith("Stopped")
 
 
