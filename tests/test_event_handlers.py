@@ -1081,3 +1081,13 @@ def test_dont_flag_marker_skips_private_hooks_only_for_admins(monkeypatch, admin
     event = {"user": "U1", "text": "hi coolton [!dontflagthis]"}
     assert shared.held_by_private_hooks(Mock(), event, "C1", "1.1") is held
     assert shared.strip_dont_flag(event["text"]) == "hi coolton"
+
+
+def test_commands_parse_with_the_dont_flag_marker():
+    from listeners.commands import parse_btw, parse_command, parse_handoff
+
+    assert parse_command("[!DONTFLAGTHIS] <@B1> !status", "B1") == "!status"
+    assert parse_command("<@B1> [!DONTFLAGTHIS] !help", "B1") == "!help"
+    assert parse_btw("[!DONTFLAGTHIS] <@B1> !btw what's running?", "B1") == "what's running?"
+    assert parse_handoff("[!DONTFLAGTHIS] <@B1> !fork dm keep going", "B1") == ("fork", "dm", "keep going")
+    assert parse_command("<@B1> what does !status do?", "B1") is None
