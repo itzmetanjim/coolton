@@ -24,7 +24,10 @@ def _save(data: dict) -> None:
     save_json(BACKGROUND_JOBS_FILE, data)
 
 
-def register_job(job_id: str, channel_id: str, thread_ts: str, user_id: str, command: str) -> None:
+def register_job(job_id: str, channel_id: str, thread_ts: str, user_id: str, command: str,
+                 started_at: float | None = None) -> None:
+    """started_at: when the command started, if before now (run_linux_command registers a
+    job only once it has waited on it)."""
     with _lock:
         data = _load()
         data["jobs"].append({
@@ -33,7 +36,7 @@ def register_job(job_id: str, channel_id: str, thread_ts: str, user_id: str, com
             "thread_ts": thread_ts,
             "user_id": user_id,
             "command": command,
-            "started_at": time.time(),
+            "started_at": started_at or time.time(),
         })
         _save(data)
 

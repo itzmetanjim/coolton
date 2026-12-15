@@ -142,8 +142,15 @@ def handle_message(
     # Answered ephemerally without starting a turn.
     command = parse_command(text, bot_id)
     if command:
+        # RFC 2i no-agents-as-members: no action there, a command's answer included (a
+        # mention is stopped the same way in handle_app_mentioned).
+        if at_channel_level and rfc_tags.enforce(channel_id):
+            return
         if is_dm or at_channel_level:
-            respond(client, command, channel_id, user_id, None if is_dm else thread_ts)
+            # Answered in the DM thread it was sent in; at a DM's top level (each message
+            # there starts its own thread) None, which !status takes as the whole DM.
+            respond(client, command, channel_id, user_id,
+                    None if is_dm and not event.get("thread_ts") else thread_ts)
         return
 
     # !ban / !unban: only handled in a DM, same reasoning as !stop above — a

@@ -395,6 +395,13 @@ def user_tasks(user_id: str) -> list[dict]:
             for t in sorted(tasks, key=lambda x: x.get("created_at", 0))]
 
 
+def tasks_in(channel_id: str, thread_ts: str | None) -> list[dict]:
+    """Scheduled tasks that post to this thread (thread_ts None: anywhere in the channel), for !status."""
+    with scheduled_tasks_lock:
+        return [dict(t) for t in _load_tasks()["tasks"] if t.get("channel_id") == channel_id
+                and (thread_ts is None or t.get("thread_ts", "") == thread_ts)]
+
+
 def user_reminders(user_id: str) -> list[dict]:
     """`user_id`'s pending reminders, soonest first."""
     with reminders_lock:
@@ -620,6 +627,13 @@ def end_waits_early(channel_id: str, thread_ts: str, because: str) -> bool:
                 pass
         _fire_wait(wait_id, early_because=because)
     return bool(ids)
+
+
+def waits_in(channel_id: str, thread_ts: str | None) -> list[dict]:
+    """This conversation's pending waits (thread_ts None: anywhere in the channel), for !status."""
+    with wait_tasks_lock:
+        return [dict(w) for w in _load_waits()["waits"] if not w.get("fired") and w["channel_id"] == channel_id
+                and (thread_ts is None or w["thread_ts"] == (thread_ts or ""))]
 
 
 def create_wait(user_id: str, channel_id: str, thread_ts: str, reason: str, seconds: int) -> str:
