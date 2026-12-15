@@ -17,6 +17,7 @@ from .fallback_cache_actions import handle_fallback_cache_clear
 from .test_providers import handle_test_provider_open, handle_test_providers
 from .policy_actions import handle_policy_opt_in, handle_policy_opt_out
 from .mcp_server_actions import handle_mcp_server_add, mcp_server_delete_pattern
+from .handoff_actions import handle_handoff_cancel, handle_handoff_edit, handle_handoff_start
 from .huddle_actions import handle_huddle_join_approve, handle_huddle_join_decline
 from .human_control_actions import handle_human_control_done
 from .card_prompt_actions import handle_card_prompt
@@ -60,6 +61,9 @@ def register(app: App):
     app.action("skill_review_reject")(handle_skill_review_reject)
     app.action("huddle_join_approve")(handle_huddle_join_approve)
     app.action("huddle_join_decline")(handle_huddle_join_decline)
+    app.action("handoff_start")(handle_handoff_start)
+    app.action("handoff_edit")(handle_handoff_edit)
+    app.action("handoff_cancel")(handle_handoff_cancel)
     app.action("human_control_done")(handle_human_control_done)
     app.action(re.compile(r"^card_prompt_\d+$"))(handle_card_prompt)
     app.action("edit_reanswer")(handle_edit_reanswer)
