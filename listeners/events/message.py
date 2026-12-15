@@ -139,7 +139,8 @@ def handle_message(
         return
 
     # !help / !connections: same addressing rule as !stop (a DM or a code
-    # channel's channel level; mentions go through handle_app_mentioned).
+    # channel's channel level; mentions go through handle_app_mentioned); the pin
+    # commands also in a thread coolton follows.
     # Answered ephemerally without starting a turn.
     command = parse_command(text, bot_id)
     if command:
@@ -147,11 +148,15 @@ def handle_message(
         # mention is stopped the same way in handle_app_mentioned).
         if at_channel_level and rfc_tags.enforce(channel_id):
             return
-        if is_dm or at_channel_level:
+        # Pins are for the thread coolton follows, so they need no mention there either,
+        # by the same RFC 2i rules as any message there (see below): not where coolton must
+        # leave, and not in a thread it no longer follows (no-agent-thread-subscriptions).
+        pin_here = (command.startswith(("!pin", "!unpin")) and is_thread_engaged(channel_id, thread_ts, is_dm)
+                    and (is_dm or not (rfc_tags.enforce(channel_id) or rfc_tags.subscription_error(channel_id))))
+        if is_dm or at_channel_level or pin_here:
             # Answered in the DM thread it was sent in; at a DM's top level (each message
             # there starts its own thread) None, which !status takes as the whole DM.
-            respond(client, command, channel_id, user_id,
-                    None if is_dm and not event.get("thread_ts") else thread_ts)
+            respond(client, command, channel_id, user_id, event.get("thread_ts") if is_dm else thread_ts)
         return
 
     # !ban / !unban: only handled in a DM, same reasoning as !stop above — a

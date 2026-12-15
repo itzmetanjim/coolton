@@ -2761,6 +2761,8 @@ def run_agent(text, deps, message_history=None, images=None, resume_from=None):
     dynamic_context = platform.build_context_prompt(deps).strip() + "\n\n"
     if custom_instructions:
         dynamic_context += f"## USER'S CUSTOM INSTRUCTIONS\n{custom_instructions}\n\n"
+    from agent.thread_pins import render as render_thread_pins
+    dynamic_context += render_thread_pins(deps.channel_id, deps.thread_ts)
 
     deps.user_token = deps.user_token or os.environ.get("SLACK_USER_TOKEN")
     from agent.tool_preload import collect_preloads

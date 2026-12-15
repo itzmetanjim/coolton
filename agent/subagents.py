@@ -256,6 +256,8 @@ def _build_tools(target: str, sub: AgentDeps, is_vision: bool) -> tuple[list, li
 def _task_with_context(task: str, deps: AgentDeps) -> str:
     from datetime import datetime, timezone
 
+    from agent.thread_pins import render as render_thread_pins
+
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     return (
         f"## CONTEXT\n- Requested by Slack user `{deps.user_id}`\n"
@@ -263,7 +265,8 @@ def _task_with_context(task: str, deps: AgentDeps) -> str:
         f"- Current time: {now}\n"
         + ("- Fast mode: the user asked for speed over thoroughness, so work quickly with the few "
            "tool calls clearly needed instead of researching exhaustively.\n" if deps.fast else "")
-        + f"\n## TASK\n{task}"
+        + "\n" + render_thread_pins(deps.channel_id, deps.thread_ts)
+        + f"## TASK\n{task}"
     )
 
 
