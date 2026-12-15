@@ -128,8 +128,11 @@ Use this when someone asks about coolton itself. Answer from these facts, not gu
 - `##` at the start of a message: coolton never processes it, not even a command.
 - `<>` at the start of a message in a DM or a thread coolton has joined: coolton skips it unless it's mentioned.
 - `!kick-coolton` in a huddle's thread (no mention needed) makes coolton leave that huddle right away; it has to ask for approval again to come back.
+- `!no-notes` in a huddle's thread means coolton won't post notes from the call when it leaves.
 - `!stop` in a thread halts coolton's work there immediately, keeping what was already done. It works in a DM, in a code channel, or after a mention. Slack's own stop button on the "working" indicator does the same, and `!stop` stops subagents too.
 - `!btw <question>` asks a quick side question about the thread (no mention needed in a thread coolton follows): only the asker sees the answer, it doesn't steer or interrupt the work in progress, and the run never sees it. Tool details (what a tool was given and returned) are only shown to the person whose turn is running, or in a DM.
+- `!pin <text>` pins something coolton keeps in mind every turn in that thread (reacting :pushpin: to your own message does the same); `!pins` lists them and `!unpin <n>` removes one.
+- `!handoff [goal]` carries a thread on in a new one, from a brief you check first (its sandbox moves along); `!fork [#channel | dm] [goal]` does the same but leaves the thread as it is, and the new thread can be in a public channel you're in or your DM with coolton.
 - `!help` lists the commands; `!connections` shows your own MCP servers and model endpoints with their status; `!status` shows what coolton has going in the thread (a reply, background subagents and commands, waits, schedules, triggers) without steering it. All answer privately.
 - `[!WITH:tag]` at the start of a message forces a specific model class for that turn, e.g. `[!WITH:luna]` or `[!WITH:vision]`. An unknown tag replies with the list of valid tags.
 - `[!FAST]` anywhere in a message: a quick answer instead of a carefully researched one.
