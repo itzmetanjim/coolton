@@ -11,13 +11,22 @@ logger = logging.getLogger(__name__)
 COMMANDS = ("!help", "!connections", "!rfc", "!usage", "!status")
 
 
+def _command_body(text: str, bot_id: str) -> str:
+    """`text` without a leading @mention of the bot or an admin's [!DONTFLAGTHIS] marker
+    (listeners.events.shared), in either order, so a command still parses with them."""
+    from listeners.events.shared import strip_dont_flag
+
+    stripped = strip_dont_flag(text or "")
+    mention = f"<@{bot_id}>" if bot_id else ""
+    if mention and stripped.startswith(mention):
+        stripped = strip_dont_flag(stripped[len(mention):])
+    return stripped
+
+
 def parse_command(text: str, bot_id: str = "") -> str | None:
     """The command if `text` is exactly one (optionally after an @mention of
     the bot), else None — a message merely mentioning "!help" isn't one."""
-    stripped = (text or "").strip()
-    mention = f"<@{bot_id}>" if bot_id else ""
-    if mention and stripped.startswith(mention):
-        stripped = stripped[len(mention):].strip()
+    stripped = _command_body(text, bot_id)
     if stripped in COMMANDS:
         return stripped
     from agent.thread_pins import parse as parse_pin_command
@@ -28,10 +37,7 @@ def parse_command(text: str, bot_id: str = "") -> str | None:
 def parse_btw(text: str, bot_id: str = "") -> str | None:
     """The question in a `!btw <question>` (optionally after an @mention of the bot), ""
     for a bare `!btw`, else None. Answered by agent.btw, never as steering."""
-    stripped = (text or "").strip()
-    mention = f"<@{bot_id}>" if bot_id else ""
-    if mention and stripped.startswith(mention):
-        stripped = stripped[len(mention):].strip()
+    stripped = _command_body(text, bot_id)
     match = re.match(r"!btw(?:\s+(.*))?$", stripped, re.IGNORECASE | re.DOTALL)
     return (match.group(1) or "").strip() if match else None
 
@@ -44,10 +50,7 @@ def parse_handoff(text: str, bot_id: str = "") -> tuple[str, str | None, str] | 
     """`!handoff [goal]` / `!fork [#channel | dm] [goal]` (optionally after an @mention of
     the bot) as (kind, target, goal): target is a channel id, "dm", or None for a new
     thread in the same channel (agent.handoff). None if `text` isn't one."""
-    stripped = (text or "").strip()
-    mention = f"<@{bot_id}>" if bot_id else ""
-    if mention and stripped.startswith(mention):
-        stripped = stripped[len(mention):].strip()
+    stripped = _command_body(text, bot_id)
     match = _HANDOFF.match(stripped)
     if not match:
         return None
