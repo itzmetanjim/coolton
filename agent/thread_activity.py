@@ -18,6 +18,7 @@ each message starts its own thread and only the asker and coolton are in it).
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 
@@ -126,12 +127,16 @@ def snapshot(channel_id: str, thread_ts: str | None, viewer: str) -> Snapshot:
         ]
 
     def triggers():
-        from agent.triggers import in_thread
+        from agent.triggers import WATCH_KINDS, in_thread
 
         snap.triggers = [
             # A reaction trigger's emoji is stored as given: no `<` to start a link or mention.
             {"owner": _person(t["user_id"]), "description": t["description"].replace("<", "").replace(">", ""),
              "link": _link(t.get("link", "")),
+             # A channel watch (agent.triggers WATCH_KINDS) fires on the whole channel, not
+             # one message; its channel id was checked when it was made.
+             "watch_channel": t.get("channel_id", "") if t.get("kind") in WATCH_KINDS
+             and re.fullmatch(r"[CG][A-Z0-9]+", t.get("channel_id", "")) else "",
              "prompt": _own_text(t["user_id"], viewer, t.get("prompt", ""))}
             for t in in_thread(channel_id, thread_ts)
         ]
@@ -210,8 +215,11 @@ def render(snap: Snapshot, now: float | None = None) -> str:
         what = f": {t['prompt']}" if t["prompt"] else (f", <@{t['owner']}>'s" if t["owner"] else "")
         lines.append(f"• scheduled task `{t['cron']}` ({t['timezone']}), {state}{what}")
     for t in snap.triggers:
-        target = f"<{t['link']}|that message>" if t["link"] else "a message"
         what = f": {t['prompt']}" if t["prompt"] else (f", <@{t['owner']}>'s" if t["owner"] else "")
+        if t.get("watch_channel"):
+            lines.append(f"• channel watch: in <#{t['watch_channel']}>, on {t['description']}{what}")
+            continue
+        target = f"<{t['link']}|that message>" if t["link"] else "a message"
         lines.append(f"• trigger: when {target} gets {t['description']}{what}")
 
     if snap.following is True:

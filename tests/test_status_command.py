@@ -268,3 +268,16 @@ def test_a_scheduled_task_whose_run_was_missed_doesnt_claim_its_next_run_is_now(
     data["tasks"][0]["next_run_at"] = NOW - 3600
     save_json(scheduler.SCHEDULED_TASKS_FILE, data)
     assert "scheduled task `0 9 * * 1` (UTC), scheduled: post the weekly summary" in status_text("C1", "5.5", "U1")
+
+
+def test_a_channel_watch_is_listed_as_watching_its_channel_not_one_message():
+    save_json(triggers.TRIGGERS_FILE, {"triggers": [{
+        "id": "w1", "user_id": "U1", "channel_id": "C9", "message_ts": "", "kind": "channel_emoji",
+        "emoji": "ticket", "count": 0, "prompt": "open a ticket for it", "filter": {}, "hourly_cap": 5,
+        "reply_in_thread": True, "seen_ts": [], "fired_at": [], "origin_channel": "C1", "origin_thread": "5.5",
+        "link": "https://slack.com/app_redirect?channel=C9", "created_at": NOW, "expires_at": NOW + 86400}]})
+
+    text = status_text("C1", "5.5", "U1")
+
+    assert "• channel watch: in <#C9>, on a :ticket: reaction on any message: open a ticket for it" in text
+    assert "that message" not in text
