@@ -418,8 +418,10 @@
       tasks.append(h('div', { class: 'set-item' },
         h('div', { class: 'set-item-main' },
           h('div', { class: 'set-item-title', text: t.prompt }),
-          h('div', { class: 'set-item-sub', text: `${t.cron} (${t.timezone}) · ${state}` })),
+          h('div', { class: 'set-item-sub', text: `${t.cron} (${t.timezone}) · ${state}` }),
+          t.consecutive_failures ? h('div', { class: 'set-item-sub', text: `${t.consecutive_failures} failed in a row: ${t.last_error || 'unknown error'}` }) : null),
         h('div', { class: 'set-inline' },
+          actionButton('Run now', 'btn-small', () => callWithDetail(`/scheduled-tasks/${id}/run`, 'POST')),
           actionButton(t.paused ? 'Resume' : 'Pause', 'btn-small', () => callWithDetail(`/scheduled-tasks/${id}/${t.paused ? 'resume' : 'pause'}`, 'POST')),
           actionButton('Delete', 'btn-small btn-danger', () => callWithDetail(`/scheduled-tasks/${id}`, 'DELETE'), 'Delete this scheduled task? It stops running, and this can\'t be undone.'))));
     }

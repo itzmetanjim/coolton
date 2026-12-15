@@ -160,7 +160,12 @@ def run_agent_turn(
     """Run one agent turn: status → plan message → run → stream → history → kevinton.
 
     Exceptions are reported to the thread (mirroring the old per-handler
-    error handling) and never propagate.
+    error handling) and never propagate. Returns how the turn ended, for callers
+    that care (agent.scheduler counts a scheduled task's failures and shows the
+    last run): "ok", "skipped" (skip() threw the turn away), "stopped" (!stop),
+    "refused" (banned), "over_budget" (the person's daily budget ran out, not a fault),
+    "unavailable" (no AI model answered: an outage, not the request's fault) or
+    "error:<what the thread was told>" (a bad directive, or the turn failed).
 
     Slack callers pass `say_stream`/`say` (Bolt's own response helpers) and leave
     `surface` unset — a SlackSurface is built lazily from `client`/`channel_id`/
@@ -176,9 +181,6 @@ def run_agent_turn(
     `quiet` (a quiet scheduled task) posts no plan block and sets no thread status,
     so a run that ends in skip() leaves nothing behind. `scheduled_task_id` is the
     scheduled task this run belongs to (complete_scheduled_task_tool).
-
-    Returns how the turn ended: "ok", "skipped" (skip() threw the turn away),
-    "stopped" (!stop), or "error: <text>". Callers that don't care ignore it.
     """
     from agent.ban_store import is_banned
     if is_banned(user_id):
@@ -191,7 +193,7 @@ def run_agent_turn(
             say(text=refusal, thread_ts=thread_ts)
         elif surface is not None:
             surface.post_error(refusal)
-        return "error: banned"
+        return "refused"
 
     # Slack callers either pass an explicit SlackSurface or nothing (the lazy
     # default is also a SlackSurface); a non-Slack caller always passes its own
@@ -224,7 +226,7 @@ def run_agent_turn(
                 say(text=tag_error, thread_ts=thread_ts)
             elif surface is not None:
                 surface.post_error(tag_error)
-            return f"error: {tag_error}"
+            return f"error:{tag_error}"
 
         if is_slack:
             # Warn the thread if HCAI (coolton's primary provider) is about to
@@ -405,7 +407,13 @@ def run_agent_turn(
         from agent import turn_errors
 
         error_text = turn_errors.user_text(e)
-        outcome = f"error: {error_text.removeprefix(':warning: ')}"
+        from agent.usage_budget import OverBudget
+        if isinstance(e, OverBudget):
+            outcome = "over_budget"
+        elif turn_errors.ALL_FAILED in str(e):
+            outcome = "unavailable"
+        else:
+            outcome = f"error:{error_text}"
         turn_errors.report(e, channel_id, thread_ts)
         if turn_errors.is_step_limit(e) and deps is not None and deps.last_attempt_messages:
             # Keep what the turn got done (its last safe checkpoint), so "continue" picks up there.
