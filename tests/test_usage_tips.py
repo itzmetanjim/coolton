@@ -114,8 +114,10 @@ def test_a_persons_reply_gets_a_tip_right_under_the_done_line(monkeypatch):
     _synced()
     blocks, _ = _turn(monkeypatch)
     texts = _context_texts(blocks)
-    assert len(texts) == 2 and texts[0].startswith("_done in ")
-    assert texts[1].startswith(":bulb: ") and "|learn more>" in texts[1]
+    assert len(texts) == 1  # one line: "done in" · tip
+    done, tip = texts[0].split(" · ", 1)
+    assert done.startswith("_done in ") and done.endswith("s_")
+    assert tip.startswith(":bulb: ") and "|learn more>" in tip
     assert blocks[-1]["type"] == "context_actions"  # the feedback buttons stay last
 
 
@@ -125,14 +127,14 @@ def test_automated_scheduled_and_quiet_turns_get_no_tip(monkeypatch):
                    {"scheduled_task_id": "t1", "quiet": True},
                    {"tips": False}):
         blocks, _ = _turn(monkeypatch, **kwargs)
-        assert len(_context_texts(blocks)) == 1, kwargs
+        assert ":bulb:" not in " ".join(_context_texts(blocks)), kwargs
 
 
 def test_a_person_who_turned_tips_off_gets_none(monkeypatch):
     user_prefs.set_pref("U1", "tips", "off")
     blocks, _ = _turn(monkeypatch)
     texts = _context_texts(blocks)
-    assert len(texts) == 1 and texts[0].startswith("_done in ")
+    assert len(texts) == 1 and texts[0].startswith("_done in ") and ":bulb:" not in texts[0]
 
 
 def test_an_error_reply_has_no_tip(monkeypatch):

@@ -69,6 +69,20 @@ def section_url(feature_id: str, state: dict | None = None) -> str:
     return f"{url}#{section}" if url and section else url
 
 
+def _workspace_id(client, canvas_id: str) -> str:
+    """The workspace id in the canvas's own permalink (/docs/T.../F...). On an org-wide
+    install auth.test gives the enterprise id (E...), which makes links that don't open."""
+    import re
+
+    try:
+        permalink = (client.files_info(file=canvas_id).get("file") or {}).get("permalink") or ""
+    except Exception:
+        logger.warning("Couldn't read the guide canvas's permalink", exc_info=True)
+        return ""
+    match = re.search(r"/docs/([A-Z0-9]+)/", permalink)
+    return match.group(1) if match else ""
+
+
 def _call(client, method: str, **params) -> dict:
     """One Slack call, waiting out a `ratelimited` answer once."""
     from slack_sdk.errors import SlackApiError
@@ -159,9 +173,8 @@ def sync(client, *, force: bool = False, sleep=time.sleep) -> str:
             return f"synced less than {MIN_SYNC_INTERVAL // 60} minutes ago, try again in a bit"
         _last_started = now
 
-        team_id = state.get("team_id") or _call(client, "auth.test").get("team_id") or ""
-        state = {**state, "team_id": team_id}
         canvas_id = _write_canvas(client, state, markdown)
+        team_id = _workspace_id(client, canvas_id) or state.get("team_id") or ""
         state = {**load_state(), "team_id": team_id, "canvas_id": canvas_id}
         shared_with = _share(client, canvas_id, state)
         sections = _lookup_sections(client, canvas_id, sleep=sleep)
