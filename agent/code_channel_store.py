@@ -189,12 +189,14 @@ def watched_prs() -> list[tuple[str, str, str, dict]]:
 
 
 def update_pr(channel_id: str, key: str, pr: dict) -> None:
-    """Save a followed pull request's state, unless it stopped being followed meanwhile."""
+    """Save a followed pull request's state, unless it stopped being followed meanwhile.
+    The tab it belongs to (view_key) is kept as stored: set_view may have moved it to
+    another tab while the poll ran, and the poll's older copy would undo that."""
     with _lock:
         data = _load()
         prs = (data.get(channel_id) or {}).get("prs") or {}
-        if key in prs:
-            prs[key] = pr
+        if isinstance(prs.get(key), dict):
+            prs[key] = {**pr, "view_key": prs[key].get("view_key") or pr.get("view_key") or key}
             _save(data)
 
 
