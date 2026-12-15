@@ -225,7 +225,7 @@ def run_agent_turn(
     mark_run_started(channel_id, thread_ts, run_started_at)
     _record_inflight_start(
         channel_id, thread_ts, message_ts=message_ts, user_id=user_id, text=text, is_slack=is_slack,
-        on_behalf_of=on_behalf_of,
+        on_behalf_of=on_behalf_of, quiet=quiet, scheduled_task_id=scheduled_task_id, tips=tips,
     )
     try:
         from agent.debug_timing import TurnTimer, extract_debug_directive
@@ -542,6 +542,9 @@ def resume_orphaned_runs(client: WebClient, logger: Logger) -> set[str]:
         text = entry["text"]
         is_slack = entry["is_slack"]
         on_behalf_of = entry.get("on_behalf_of", "")
+        # A quiet scheduled run, or one that had no usage tip, resumes the same way.
+        resume_kwargs = {"quiet": bool(entry.get("quiet")), "scheduled_task_id": entry.get("scheduled_task_id", ""),
+                         "tips": entry.get("tips", True)}
         # Where the turn had got to (agent.inflight_runs): continue from there rather than
         # redoing the work. No checkpoint means it died before its first model request.
         checkpoint = load_checkpoint(channel_id, thread_ts)
@@ -551,16 +554,18 @@ def resume_orphaned_runs(client: WebClient, logger: Logger) -> set[str]:
         if is_slack:
 
             def _resume(channel_id=channel_id, thread_ts=thread_ts, message_ts=message_ts, user_id=user_id, text=text,
-                        checkpoint=checkpoint, on_behalf_of=on_behalf_of):
-                try:
-                    client.chat_postMessage(channel=channel_id, thread_ts=thread_ts or None, text=_RESUME_NOTICE)
-                except Exception:
-                    logger.exception("Resume: failed to post the restart notice to %s/%s", channel_id, thread_ts)
+                        checkpoint=checkpoint, on_behalf_of=on_behalf_of, resume_kwargs=resume_kwargs):
+                # A quiet run posts nothing unless it has something to report, a notice included.
+                if not resume_kwargs["quiet"]:
+                    try:
+                        client.chat_postMessage(channel=channel_id, thread_ts=thread_ts or None, text=_RESUME_NOTICE)
+                    except Exception:
+                        logger.exception("Resume: failed to post the restart notice to %s/%s", channel_id, thread_ts)
                 run_agent_turn(
                     client=client, logger=logger, channel_id=channel_id, thread_ts=thread_ts,
                     message_ts=message_ts, user_id=user_id, user_token=None, text=text,
                     history=conversation_store.get_history(channel_id, thread_ts),
-                    on_behalf_of=on_behalf_of, resume_messages=checkpoint,
+                    on_behalf_of=on_behalf_of, resume_messages=checkpoint, **resume_kwargs,
                 )
 
             threading.Thread(target=_resume, daemon=True, name="resume-orphaned-turn").start()
