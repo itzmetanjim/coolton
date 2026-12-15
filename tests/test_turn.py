@@ -788,7 +788,7 @@ def test_debug_report_is_still_posted_when_the_run_fails(mocks):
 
 def _footer_text(mocks):
     blocks = mocks.say_stream.return_value.stop.call_args.kwargs["blocks"]
-    return blocks[0].to_dict()["elements"][0]["text"]
+    return blocks[0].to_dict()["elements"][0]["text"].split(" · ")[0]  # the usage tip follows " · "
 
 
 def test_reply_footer_says_how_long_the_turn_took(mocks, monkeypatch):

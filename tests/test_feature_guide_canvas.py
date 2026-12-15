@@ -34,7 +34,7 @@ class FakeSlack:
             raise queued.pop(0)
         data: dict = {"ok": True}
         if method == "auth.test":
-            data["team_id"] = "T0266FRGM"
+            data["team_id"] = "E09V59WQY1E"  # an org-wide install answers with the enterprise id
         elif method == "canvases.create":
             canvas_id = f"F{len(self.canvases) + 1:03d}"
             self.canvases[canvas_id] = params["document_content"]["markdown"]
@@ -50,6 +50,10 @@ class FakeSlack:
             headers = [line[3:] for line in self.canvases[params["canvas_id"]].splitlines() if line.startswith("## ")]
             data["sections"] = [{"id": f"temp:C:v{self.version}-{i}"} for i, h in enumerate(headers) if text in h]
         return type("Response", (), {"data": data})()
+
+    def files_info(self, file):
+        self.calls.append(("files.info", {"file": file}))
+        return {"file": {"permalink": f"https://hackclub.enterprise.slack.com/docs/T0266FRGM/{file}"}}
 
     def methods(self):
         return [m for m, _ in self.calls]
@@ -140,7 +144,7 @@ def test_a_rate_limited_call_waits_out_retry_after_once(slack, monkeypatch):
     assert _sync(slack) == "synced"
     assert waited == [7]
     slack2 = FakeSlack()
-    slack2.fail["auth.test"] = [_error("ratelimited", {"Retry-After": "1"}), _error("ratelimited", {"Retry-After": "1"})]
+    slack2.fail["canvases.create"] = [_error("ratelimited", {"Retry-After": "1"}), _error("ratelimited", {"Retry-After": "1"})]
     monkeypatch.setattr(fgc, "_last_started", 0.0)
     monkeypatch.setattr(fgc, "STATE_FILE", fgc.STATE_FILE + ".2")
     with pytest.raises(SlackApiError):
