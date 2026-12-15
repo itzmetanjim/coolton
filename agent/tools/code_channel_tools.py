@@ -11,8 +11,8 @@ import re
 
 from agent.code_channel_api import call, error_text
 from agent.code_channel_store import (
-    canvas_views, forget_canvas_view, forget_view, is_code_channel, remember_canvas_view, remember_view,
-    views as stored_views,
+    canvas_views, forget_canvas_view, forget_view, is_code_channel, pr_key, remember_canvas_view, remember_view,
+    unwatch_view, views as stored_views, watch_pr,
 )
 from agent.keyed_locks import KeyedLocks
 from agent import thread_status
@@ -30,15 +30,10 @@ _view_locks = KeyedLocks()
 
 _COMMAND_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,30}$")
 
-# github.com pull request URLs, for the PR tab's view_key: Slack requires one on every view
-# type but diff, and names it owner/repo#number.
-_PR_URL_RE = re.compile(r"^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)(?:[/?#].*)?$")
-
-
 def _pr_view_key(pr_url: str) -> str:
-    """owner/repo#number when pr_url is a github.com pull request, else the bare url."""
-    match = _PR_URL_RE.match((pr_url or "").strip())
-    return f"{match.group(1)}/{match.group(2)}#{match.group(3)}" if match else (pr_url or "").strip()
+    """The PR tab's view_key (Slack requires one on every view type but diff):
+    owner/repo#number when pr_url is a github.com pull request, else the bare url."""
+    return pr_key(pr_url) or (pr_url or "").strip()
 
 
 def not_a_code_channel(channel_id: str) -> str | None:
@@ -142,9 +137,13 @@ def set_view(channel_id: str, view_type: str, view_key: str = "", name: str = ""
         remember_canvas_view(channel_id, view_key, params["canvas_id"], response.get("view_id", ""), name)
     remember_view(channel_id, view_key or view_type, view_type, response.get("view_id", ""),
                   response.get("file_id") or params.get("canvas_id", ""), name)
+    watching = view_type == "pull_request" and watch_pr(channel_id, pr_url, view_key)
     added = (f"Tab {'updated' if (response.get('content_version') or 1) > 1 else 'added'}: view_key "
              f"{view_key or view_type}, view_id {response.get('view_id')} (link to it in a message with a "
              f"rich_text channel element whose tab_id is that view_id).")
+    if watching:  # agent.pr_watch
+        added += (" coolton now follows this PR: failing checks and reviews or comments from its collaborators "
+                  "come back here by themselves, and pr_status follows it.")
     return added + _warning_note(response)
 
 
@@ -296,6 +295,7 @@ def remove_view(client, channel_id: str, view_key: str = "", view_id: str = "") 
     if tab.get("view_key"):
         forget_view(channel_id, tab["view_key"])
         forget_canvas_view(channel_id, tab["view_key"])
+        unwatch_view(channel_id, tab["view_key"])  # a removed PR tab's PR isn't followed any more
     return "Tab deleted." + (" Its canvas was deleted with it." if tab.get("type") == "canvas" else "")
 
 
