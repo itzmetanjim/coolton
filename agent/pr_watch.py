@@ -12,19 +12,25 @@ What happens:
 - pr_status (draft, open, blocked, merged, closed) is set when it changes; with several
   PRs in a channel they're rolled up the way the code-channels skill says.
 - A failing check on the head commit wakes coolton once per head commit, with the
-  failing job's log tail.
+  failing job's log tail, when coolton herself or a collaborator opened the PR. Anyone
+  else's PR runs CI from their own branch, so its check names and logs are theirs to
+  write: the failure is only posted in the channel.
 - A review or comment wakes coolton only when its author is an owner, member or
-  collaborator of the repo, or wrote the PR. On a public repo anyone can comment, and
-  the woken turn can push through the proxy, so anything else is only listed in the
-  channel by name and link; its text never reaches the model.
+  collaborator of the repo. On a public repo anyone can comment (or open a PR a
+  channel then follows), and the woken turn can push through the proxy, so anything
+  else is only listed in the channel by name and link; its text never reaches the
+  model. Neither does the title of a PR a non-collaborator opened.
+- When GitHub says the shared account is out of rate limit, polling pauses until it
+  resets instead of spending the rest of the round on failures.
 - Wakes are capped per channel per day, and need the channel's owner to be unbanned and
   under their daily budget; otherwise the news is posted without a turn. A turn already
   running in the channel gets it as a steering note instead.
 - Only reviews and comments made after following began are news, and only trusted
   reviewers' "changes requested" makes the PR blocked.
-- Following stops when the PR is merged or closed, after MAX_WATCH_SECONDS, when its tab
-  is removed, or when the channel is archived (its store entry goes). Nothing happens in
-  a channel tagged no-agents-as-members (RFC 2i).
+- Following stops when the PR is merged or closed, after MAX_WATCH_SECONDS, when GitHub
+  no longer finds it (404), when its tab is removed, or when the channel is archived
+  (its store entry goes). Nothing happens in a channel tagged no-agents-as-members
+  (RFC 2i).
 """
 from __future__ import annotations
 
@@ -59,6 +65,37 @@ _token_lock = threading.Lock()
 _token = ""
 _token_issued_at = 0.0
 _self_login = ""
+_paused_until = 0.0  # rate limit: no polling before this (time.time())
+
+
+class RateLimited(Exception):
+    """GitHub refused a request for rate limit; `until` is when to try again."""
+
+    def __init__(self, until: float):
+        super().__init__(f"rate limited until {until:.0f}")
+        self.until = until
+
+
+class Gone(Exception):
+    """GitHub doesn't find the pull request (deleted, or a repo coolton can't see)."""
+
+
+def _rate_limit_until(response) -> float:
+    """When a rate-limited response says to try again, or 0 if it isn't one. GitHub
+    answers 429, or 403 with X-RateLimit-Remaining 0 (primary) or Retry-After (secondary)."""
+    headers = response.headers
+    remaining, retry_after = headers.get("X-RateLimit-Remaining"), headers.get("Retry-After")
+    if response.status_code not in (403, 429) or (
+            response.status_code == 403 and remaining != "0" and not retry_after):
+        return 0.0
+    now = time.time()
+    try:
+        if retry_after:
+            return now + max(float(retry_after), 60.0)
+        reset = float(headers.get("X-RateLimit-Reset") or 0)
+        return min(max(reset, now + 60.0), now + 3600.0)
+    except ValueError:
+        return now + POLL_INTERVAL_SECONDS
 
 
 # --- GitHub, through the proxy ----------------------------------------------------
@@ -104,6 +141,9 @@ def _login(token: str) -> str:
     global _self_login
     if not _self_login:
         response = _get("/user", token)
+        until = _rate_limit_until(response)
+        if until:
+            raise RateLimited(until)
         response.raise_for_status()
         _self_login = response.json().get("login") or ""
         if not _self_login:
@@ -122,15 +162,16 @@ def _log_tail(repo: str, job_id, token: str) -> str:
             if parsed.scheme != "https" or not host.endswith(_LOG_HOST_SUFFIXES):
                 logger.warning("PR watch: not following a log redirect to %s", host or "?")
                 return ""
-            response = requests.get(location, timeout=30, stream=True)
-        if response.status_code != 200:
-            return ""
-        tail, read = b"", 0
-        for chunk in response.iter_content(65536):
-            read += len(chunk)
-            tail = (tail + chunk)[-LOG_TAIL_BYTES:]
-            if read > _MAX_LOG_BYTES_READ:
-                break
+            response = requests.get(location, timeout=30, stream=True, allow_redirects=False)
+        with response:
+            if response.status_code != 200:
+                return ""
+            tail, read = b"", 0
+            for chunk in response.iter_content(65536):
+                read += len(chunk)
+                tail = (tail + chunk)[-LOG_TAIL_BYTES:]
+                if read > _MAX_LOG_BYTES_READ:
+                    break
         return tail.decode("utf-8", errors="replace")
     except Exception:
         logger.warning("PR watch: couldn't fetch the log of job %s in %s", job_id, repo, exc_info=True)
@@ -181,18 +222,37 @@ def _poll_one(channel_id: str, owner_id: str, key: str, pr: dict, token: str) ->
         if response.status_code == 304:
             fresh[path] = etags[path]
             return None
+        until = _rate_limit_until(response)
+        if until:
+            raise RateLimited(until)
         if response.status_code in (401, 403) and "X-GitHub-Request-Id" not in response.headers:
             _forget_token(token)  # the proxy's own refusal, not GitHub's
-        response.raise_for_status()
+        if response.status_code in (404, 410) and path == pr_path:
+            raise Gone(path)
+        if response.status_code != 200:
+            # A 301 (renamed repo) or other answer isn't the resource; reading it as one
+            # would set pr_status from an error body.
+            raise RuntimeError(f"GitHub answered {response.status_code} for {path}")
         if response.headers.get("ETag"):
             fresh[path] = response.headers["ETag"]
         return response.json()
 
-    data = fetch(f"/repos/{repo}/pulls/{number}")
+    pr_path = f"/repos/{repo}/pulls/{number}"
+    try:
+        data = fetch(pr_path)
+    except Gone:
+        logger.info("PR watch: GitHub doesn't find %s any more; %s stops following it", key, channel_id)
+        unwatch_pr(channel_id, key)
+        return ""
+    me = _login(token)
     if data is not None:
+        author = (data.get("user") or {}).get("login") or ""
         pr.update(state=data.get("state") or "", merged=bool(data.get("merged")), draft=bool(data.get("draft")),
                   mergeable_state=data.get("mergeable_state") or "", title=data.get("title") or "",
-                  head_sha=(data.get("head") or {}).get("sha") or "", author=(data.get("user") or {}).get("login") or "")
+                  head_sha=(data.get("head") or {}).get("sha") or "", author=author,
+                  # Whether the PR's own text (title, CI names and logs) may reach the model.
+                  author_trusted=bool(author) and (
+                      author == me or (data.get("author_association") or "NONE") in TRUSTED_ASSOCIATIONS))
     if pr.get("state") == "closed":
         status = _status(pr)
         unwatch_pr(channel_id, key)
@@ -208,7 +268,6 @@ def _poll_one(channel_id: str, owner_id: str, key: str, pr: dict, token: str) ->
                               "actions": (c.get("app") or {}).get("slug") == "github-actions"}
                              for c in checks.get("check_runs") or [] if c.get("conclusion") in FAILING_CONCLUSIONS]
 
-    me = _login(token)
     # What was already there when the PR started being followed isn't news. GitHub's
     # timestamps are ISO 8601 in UTC, so they compare as strings.
     followed_since = _iso(pr.get("started_at") or time.time())
@@ -219,7 +278,7 @@ def _poll_one(channel_id: str, owner_id: str, key: str, pr: dict, token: str) ->
         latest = {}
         for review in reviews:
             # Anyone can request changes on a public repo; only collaborators' reviews block.
-            if review.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED") and _is_trusted(review, pr):
+            if review.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED") and _is_trusted(review):
                 latest[(review.get("user") or {}).get("login")] = review["state"]
         pr["changes_requested"] = "CHANGES_REQUESTED" in latest.values()
         for review in reviews:
@@ -257,13 +316,11 @@ def _poll_one(channel_id: str, owner_id: str, key: str, pr: dict, token: str) ->
     return status
 
 
-def _is_trusted(item: dict, pr: dict) -> bool:
+def _is_trusted(item: dict) -> bool:
     """Whether a review's or comment's author is an owner, member or collaborator of the
-    repo, or wrote the PR: the only people whose words may reach the model."""
-    login = (item.get("user") or {}).get("login") or ""
-    if (item.get("author_association") or "NONE") in TRUSTED_ASSOCIATIONS:
-        return True
-    return bool(login) and login == pr.get("author")
+    repo: the only people whose words may reach the model. Writing the PR isn't enough: a
+    channel can follow a stranger's PR on a public repo."""
+    return (item.get("author_association") or "NONE") in TRUSTED_ASSOCIATIONS
 
 
 def _sort(item: dict, kind: str, pr: dict, me: str, trusted: list, untrusted: list) -> None:
@@ -274,7 +331,7 @@ def _sort(item: dict, kind: str, pr: dict, me: str, trusted: list, untrusted: li
     entry = {"kind": kind, "login": login, "association": item.get("author_association") or "NONE",
              "url": item.get("html_url") or pr.get("url"), "state": item.get("state") or "",
              "body": item.get("body") or ""}
-    (trusted if _is_trusted(item, pr) else untrusted).append(entry)
+    (trusted if _is_trusted(item) else untrusted).append(entry)
 
 
 def _slack_text(text: str) -> str:
@@ -298,6 +355,13 @@ def _tell(channel_id: str, owner_id: str, key: str, pr: dict, token: str,
         more = f" and {len(untrusted) - _ITEMS_SHOWN} more" if len(untrusted) > _ITEMS_SHOWN else ""
         untrusted_line = (f"\nalso new on {link} from people who aren't collaborators on the repo, which coolton "
                           f"doesn't read on her own: {names}{more}")
+    if failing_news and not pr.get("author_trusted"):
+        # Someone else's PR runs CI from their branch: its check names and logs are theirs to write.
+        names = ", ".join(f"`{_slack_text(f['name'])}`" for f in (pr.get("failing") or [])[:8])
+        untrusted_line = (f"\n:x: CI failed on {link} ({names}). It was opened by someone who isn't a collaborator "
+                          f"on the repo, so coolton doesn't read its logs on her own; mention her to."
+                          f"{untrusted_line}")
+        failing_news = False
     if not failing_news and not trusted:
         _post(channel_id, untrusted_line.strip())
         return
@@ -340,7 +404,9 @@ def _tell(channel_id: str, owner_id: str, key: str, pr: dict, token: str,
 def _prompt(pr: dict, token: str, failing: list, trusted: list) -> str:
     """The note coolton gets: failing checks with a job's log tail, and collaborators'
     reviews and comments. Only built once she'll get it (the log costs a request)."""
-    parts = [f"[SYSTEM: automatic update on {pr.get('url')} (\"{pr.get('title', '')}\"), the pull request this "
+    # The title is the PR author's text: only shown when coolton or a collaborator opened it.
+    title = f" (\"{pr.get('title', '')}\")" if pr.get("author_trusted") and pr.get("title") else ""
+    parts = [f"[SYSTEM: automatic update on {pr.get('url')}{title}, the pull request this "
              "code channel follows. Nobody here sent this.]"]
     if failing:
         parts.append(f"Checks failed on the head commit `{(pr.get('head_sha') or '')[:7]}`: "
@@ -384,7 +450,8 @@ def _post(channel_id: str, text: str) -> None:
     if not token:
         return
     try:
-        WebClient(token=token).chat_postMessage(channel=channel_id, text=text)
+        # No unfurls: a GitHub link would otherwise grow a preview of the PR on every note.
+        WebClient(token=token).chat_postMessage(channel=channel_id, text=text, unfurl_links=False, unfurl_media=False)
     except Exception:
         logger.exception("PR watch: couldn't post in %s", channel_id)
 
@@ -393,9 +460,12 @@ def _post(channel_id: str, text: str) -> None:
 
 def poll_prs() -> None:
     """Poll every followed pull request once (agent.scheduler, every POLL_INTERVAL_SECONDS)."""
+    global _paused_until
     from agent.code_channel_store import pr_rollup, save_pr_rollup, watched_prs
     from agent.rfc_tags import member_error
 
+    if time.time() < _paused_until:
+        return
     by_channel: dict[str, list] = defaultdict(list)
     for channel_id, owner_id, key, pr in watched_prs():
         by_channel[channel_id].append((owner_id, key, pr))
@@ -413,6 +483,13 @@ def poll_prs() -> None:
         for owner_id, key, pr in prs:
             try:
                 after.append(_poll_one(channel_id, owner_id, key, pr, token))
+            except RateLimited as limited:
+                # Every further request would fail the same way and dig the hole deeper
+                # for the sandboxes sharing the account.
+                _paused_until = limited.until
+                logger.warning("PR watch: GitHub rate limit; pausing for %.0f s",
+                               limited.until - time.time())
+                return
             except Exception:
                 logger.exception("PR watch: polling %s for %s failed", key, channel_id)
                 after.append(pr.get("pr_status") or "")
