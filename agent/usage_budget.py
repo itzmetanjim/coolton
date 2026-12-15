@@ -8,6 +8,9 @@ Each person (the requester, or whoever a scheduled task runs for) gets, per UTC 
   else in full. Turns on a person's own model (BYOK) don't count.
 - a sandbox budget in minutes (COOLTON_DAILY_SANDBOX_MINUTES, default 180): the time a
   sandbox runs between being resumed and paused, charged to the turn's requester.
+- a voice clip budget in minutes (COOLTON_DAILY_TRANSCRIBE_MINUTES, default 30): the length
+  of voice and video clips coolton has Deepgram transcribe (agent.voice_clips), charged to
+  whoever posted the clip. Clips Slack already transcribed cost nothing.
 
 0 turns a budget off. Admins (COOLTON_ADMIN_USER_IDS) and runs with no person behind
 them have none. A turn that starts over its token budget is refused (OverBudget, its
@@ -32,6 +35,7 @@ from agent.json_file import load_json, save_json
 BUDGET_FILE = "usage_budget.json"
 DEFAULT_TOKEN_BUDGET = 3_000_000
 DEFAULT_SANDBOX_MINUTES = 180
+DEFAULT_TRANSCRIBE_MINUTES = 30
 CACHE_READ_WEIGHT = 0.1
 
 _lock = threading.Lock()
@@ -57,6 +61,10 @@ def sandbox_budget_seconds() -> int:
     return _limit("COOLTON_DAILY_SANDBOX_MINUTES", DEFAULT_SANDBOX_MINUTES) * 60
 
 
+def transcribe_budget_seconds() -> int:
+    return _limit("COOLTON_DAILY_TRANSCRIBE_MINUTES", DEFAULT_TRANSCRIBE_MINUTES) * 60
+
+
 def person_of(deps) -> str:
     """Whose budget a run uses: the person a scheduled task runs for, else the requester."""
     return getattr(deps, "on_behalf_of", "") or getattr(deps, "user_id", "") or ""
@@ -76,6 +84,7 @@ def _entry(data: dict, user_id: str) -> dict:
     entry = data.get(user_id)
     if not isinstance(entry, dict) or entry.get("day") != _today():
         entry = {"day": _today(), "tokens": 0, "sandbox_seconds": 0.0}
+    entry.setdefault("transcribe_seconds", 0.0)
     return entry
 
 
@@ -86,14 +95,15 @@ def weighted_tokens(usage) -> int:
     return int(fresh_input + cache_read * CACHE_READ_WEIGHT + (getattr(usage, "output_tokens", 0) or 0))
 
 
-def _add(user_id: str, tokens: int = 0, sandbox_seconds: float = 0.0) -> None:
-    if not user_id or (tokens <= 0 and sandbox_seconds <= 0):
+def _add(user_id: str, tokens: int = 0, sandbox_seconds: float = 0.0, transcribe_seconds: float = 0.0) -> None:
+    if not user_id or (tokens <= 0 and sandbox_seconds <= 0 and transcribe_seconds <= 0):
         return
     with _lock:
         data = load_json(BUDGET_FILE)
         entry = _entry(data, user_id)
         entry["tokens"] += tokens
         entry["sandbox_seconds"] = round(entry["sandbox_seconds"] + sandbox_seconds, 1)
+        entry["transcribe_seconds"] = round(entry["transcribe_seconds"] + transcribe_seconds, 1)
         data[user_id] = entry
         today = _today()
         data = {uid: e for uid, e in data.items() if isinstance(e, dict) and e.get("day") == today}
@@ -120,6 +130,20 @@ def over_token_budget(user_id: str) -> bool:
 
 def record_sandbox(user_id: str, seconds: float) -> None:
     _add(user_id, sandbox_seconds=seconds)
+
+
+def record_transcribe(user_id: str, seconds: float) -> None:
+    _add(user_id, transcribe_seconds=seconds)
+
+
+def transcribe_refusal(user_id: str, seconds: float) -> str:
+    """Why a clip of `seconds` posted by `user_id` can't be transcribed now, or ""."""
+    budget = transcribe_budget_seconds()
+    if not budget or not is_limited(user_id):
+        return ""
+    if used(user_id)["transcribe_seconds"] + seconds > budget:
+        return f"today's voice clip budget for this person ({budget // 60} min) is used up"
+    return ""
 
 
 def used(user_id: str) -> dict:
@@ -173,6 +197,8 @@ def summary(user_id: str) -> dict:
         "token_budget": token_budget() if limited else 0,
         "sandbox_minutes": round(entry["sandbox_seconds"] / 60, 1),
         "sandbox_budget_minutes": sandbox_budget_seconds() // 60 if limited else 0,
+        "transcribe_minutes": round(entry["transcribe_seconds"] / 60, 1),
+        "transcribe_budget_minutes": transcribe_budget_seconds() // 60 if limited else 0,
         "resets_in": _resets_in(),
     }
 
@@ -181,7 +207,10 @@ def summary_text(user_id: str) -> str:
     s = summary(user_id)
     tokens = f"{s['tokens']:,}" + (f" of {s['token_budget']:,}" if s["token_budget"] else "")
     sandbox = f"{s['sandbox_minutes']:g}" + (f" of {s['sandbox_budget_minutes']}" if s["sandbox_budget_minutes"] else "")
-    lines = ["*your coolton usage today*", f"• model tokens: {tokens}", f"• sandbox minutes: {sandbox}"]
+    clips = f"{s['transcribe_minutes']:g}" + (
+        f" of {s['transcribe_budget_minutes']}" if s["transcribe_budget_minutes"] else "")
+    lines = ["*your coolton usage today*", f"• model tokens: {tokens}", f"• sandbox minutes: {sandbox}",
+             f"• voice clip minutes: {clips}"]
     if s["limited"]:
         lines.append(f"resets at midnight UTC, in {s['resets_in']}. turns on your own model (BYOK) don't count.")
     else:
