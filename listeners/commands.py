@@ -81,6 +81,8 @@ def help_text() -> str:
         "and what they stop me doing",
         "• `!pin <text>`: pin something i'll keep in mind every turn in this thread (or react "
         ":pushpin: to your message); `!pins` lists them, `!unpin <n>` removes one",
+        "• in the thread of a huddle i'm in: `!kick-coolton` makes me leave, `!no-notes` means i won't "
+        "post notes from the call when i leave",
         "",
         "*in a message*",
         "• `[!WITH:tag]`: force a class of model for that turn, e.g. `[!WITH:vision]`",

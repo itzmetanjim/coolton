@@ -59,6 +59,7 @@ _APPROVAL_TTL = 15 * 60
 # Join requests waiting for someone in the huddle to approve them, by id (the buttons' value).
 _pending: dict[str, dict] = {}
 KICK_RE = re.compile(r"^\s*(?:<@[A-Z0-9]+>\s*)?!kick-coolton\s*$", re.IGNORECASE)
+NO_NOTES_RE = re.compile(r"^\s*(?:<@[A-Z0-9]+>\s*)?!no-notes\s*$", re.IGNORECASE)
 
 
 def request_join(client, *, channel_id: str, thread_ts: str | None, requester_id: str, request_text: str,
@@ -94,9 +95,10 @@ def request_join(client, *, channel_id: str, thread_ts: str | None, requester_id
                 "request_text": request_text, "message_ts": None, "asked_at": time.time(),
             }
         text = (f"<@{requester_id}> asked coolton to join this huddle. Everything said, typed or shown in it "
-                f"while coolton is there is processed under the <{POLICY_URL}|coolton policy>. Anyone can type "
-                "`!kick-coolton` in this thread to make coolton leave right away, and it has to ask again "
-                "before coming back. Let coolton join?")
+                f"while coolton is there is processed under the <{POLICY_URL}|coolton policy>, and when it "
+                "leaves it posts notes from the call (a canvas) in this thread; type `!no-notes` here to skip "
+                "them. Anyone can type `!kick-coolton` in this thread to make coolton leave right away (with "
+                "no notes), and it has to ask again before coming back. Let coolton join?")
         posted = client.chat_postMessage(channel=channel_id, thread_ts=huddle_ts, text=text, blocks=[
             {"type": "section", "text": {"type": "mrkdwn", "text": text}},
             {"type": "actions", "elements": [
@@ -152,7 +154,8 @@ def _announce_start(client, channel_id: str, requester_id: str) -> str | None:
     ensure_coolton_user_in_channel(client, channel_id)
     try:
         WebClient(token=token).chat_postMessage(
-            channel=channel_id, text=f"<@{requester_id}> asked coolton to start a huddle",
+            channel=channel_id, text=(f"<@{requester_id}> asked coolton to start a huddle. When it leaves, it "
+                                      "posts notes from the call in the huddle's thread."),
         )
     except Exception as e:
         error = getattr(getattr(e, "response", None), "get", lambda *_: None)("error") or str(e)
@@ -333,13 +336,19 @@ def _connect(client, pending: dict, key: tuple[str, str], start: bool) -> str | 
     with _lock:
         kicked = _joining.get(key) or _joining.get((session.channel_id, session.thread_ts))
     if kicked:  # someone kicked coolton while it was still connecting
-        asyncio.run_coroutine_threadsafe(session.stop("kicked while it was joining"), loop)
+        asyncio.run_coroutine_threadsafe(session.stop("kicked while it was joining", kicked=True), loop)
     return None
 
 
 def kick(client, channel_id: str, thread_ts: str, user_id: str, text: str) -> bool:
-    """`!kick-coolton` in a huddle's thread: leave that huddle right away, or drop a join
-    request still waiting there. Returns whether the message was one that did either."""
+    """`!kick-coolton` in a huddle's thread: leave that huddle right away (posting no notes,
+    and calling off notes still being written from a call it just left), or drop a join
+    request still waiting there. Returns whether the message was one that did any of that,
+    or a `!no-notes` that was handled (no_notes)."""
+    from agent.huddle import notes
+
+    if no_notes(client, channel_id, thread_ts, user_id, text):
+        return True
     if not KICK_RE.match(text or ""):
         return False
     with _lock:
@@ -352,8 +361,38 @@ def kick(client, channel_id: str, thread_ts: str, user_id: str, text: str) -> bo
         _settle(client, pending, f"<@{user_id}> kicked coolton, so it won't join this huddle.")
     session = session_for(channel_id, thread_ts)
     if session is not None:
-        asyncio.run_coroutine_threadsafe(session.stop(f"<@{user_id}> kicked it"), session.loop)
-    return bool(dropped) or joining or session is not None
+        asyncio.run_coroutine_threadsafe(session.stop(f"<@{user_id}> kicked it", kicked=True), session.loop)
+    called_off = notes.cancel(channel_id, thread_ts)
+    if called_off and session is None:
+        _confirm_no_notes(client, channel_id, thread_ts, user_id)
+    return bool(dropped) or joining or session is not None or called_off
+
+
+def no_notes(client, channel_id: str, thread_ts: str, user_id: str, text: str) -> bool:
+    """`!no-notes` in the thread of a huddle coolton is in: post no notes from it when it
+    leaves (agent.huddle.notes), or call off the notes still being written from a call it
+    just left. Anyone in the thread can, like !kick-coolton. Returns whether it did."""
+    from agent.huddle import notes
+
+    if not NO_NOTES_RE.match(text or ""):
+        return False
+    session = session_for(channel_id, thread_ts)
+    if session is not None:
+        session.notes_off = True
+    # A session that already left (or is leaving) may be writing its notes: call them off.
+    called_off = notes.cancel(channel_id, thread_ts)
+    if session is None and not called_off:
+        return False
+    _confirm_no_notes(client, channel_id, thread_ts, user_id)
+    return True
+
+
+def _confirm_no_notes(client, channel_id: str, thread_ts: str, user_id: str) -> None:
+    try:
+        client.chat_postMessage(channel=channel_id, thread_ts=thread_ts,
+                                text=f"<@{user_id}> turned notes off: coolton won't post notes from this call.")
+    except Exception as e:
+        logger.warning("Couldn't confirm !no-notes in the huddle thread: %s", e)
 
 
 def route_chat(channel_id: str, thread_ts: str, user_id: str, text: str) -> bool:
@@ -390,6 +429,7 @@ def _leave_all() -> None:
     if _loop is None:
         return
     for session in sessions:
+        session.notes_off = True  # the process ends before notes could be written
         try:
             asyncio.run_coroutine_threadsafe(session.stop("coolton is restarting"), _loop).result(timeout=10)
         except Exception:
