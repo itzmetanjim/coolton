@@ -137,6 +137,8 @@ def test_following_and_rfc_rules_are_reported():
     text = status_text("C1", "5.5", "U1")
     assert "i'm following this thread" in text
     assert "RFC 2i rules here: `no-agent-reads`" in text
+    rfc_tags.TEST_CHANNELS["C2"] = {"topic": {"value": "just a channel"}}
+    assert "RFC 2i" not in status_text("C2", "5.5", "U1")  # no rules, no line
 
 
 def test_a_store_that_fails_is_named_and_the_rest_still_shows(monkeypatch):
