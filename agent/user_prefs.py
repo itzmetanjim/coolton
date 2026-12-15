@@ -5,6 +5,9 @@ trace_style: how a turn's progress is shown.
   input and output.
 - "compact": a few named steps, each listing one line per action (repeats shown as ×N),
   no inputs, outputs or reasoning (agent.compact_trace).
+
+tips: "on" (the default) or "off": the usage tip under coolton's replies in Slack
+(agent.usage_tips).
 """
 
 from __future__ import annotations
@@ -15,7 +18,9 @@ from agent.json_file import load_json, save_json
 
 PREFS_FILE = "user_prefs.json"
 TRACE_STYLES = ("detailed", "compact")
-_DEFAULTS = {"trace_style": "detailed"}
+TIPS = ("on", "off")
+_CHOICES = {"trace_style": TRACE_STYLES, "tips": TIPS}
+_DEFAULTS = {"trace_style": "detailed", "tips": "on"}
 _lock = threading.Lock()
 
 
@@ -25,8 +30,8 @@ def get_pref(user_id: str, key: str) -> str:
 
 
 def set_pref(user_id: str, key: str, value: str) -> None:
-    if key == "trace_style" and value not in TRACE_STYLES:
-        raise ValueError(f"trace_style must be one of {', '.join(TRACE_STYLES)}")
+    if key in _CHOICES and value not in _CHOICES[key]:
+        raise ValueError(f"{key} must be one of {', '.join(_CHOICES[key])}")
     with _lock:
         data = load_json(PREFS_FILE)
         prefs = data.setdefault(user_id, {})
@@ -42,3 +47,7 @@ def set_pref(user_id: str, key: str, value: str) -> None:
 def trace_style(user_id: str) -> str:
     style = get_pref(user_id, "trace_style") if user_id else "detailed"
     return style if style in TRACE_STYLES else "detailed"
+
+
+def tips_enabled(user_id: str) -> bool:
+    return get_pref(user_id, "tips") != "off" if user_id else True

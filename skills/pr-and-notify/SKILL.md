@@ -25,6 +25,21 @@ read the token.
 ## KitKat's Slack user id
 - `U0B2VTYER33` — repo owner. Every PR must be announced to them via DM.
 
+## If the change adds or changes something people can use
+coolton's features are documented in one place, `agent/feature_guide.py`, which feeds the public
+feature guide canvas, the usage tips under replies, and the about-coolton skill. In the SAME PR as
+a new or changed feature (a tool, a `!command`, a `[!TAG]`, a message shortcut, a setting, a new
+behaviour):
+1. Add or update its `Feature` entry in `agent/feature_guide.py`: `summary`, `body` (why and how,
+   with an example), a one-line `tip` that says what it's for, and the `tools` / `commands` /
+   `shortcuts` it covers. Admin-only things get `admin_only=True` and no tip. Pure plumbing tools go
+   in `INTERNAL_TOOLS` instead.
+2. Regenerate the skill: `python -m agent.feature_guide --write-skill` (updates
+   `skills/about-coolton/SKILL.md`), and fix any other part of that skill the change makes wrong.
+3. Run `python -m pytest -q tests/test_feature_guide.py`: it fails when something people can use
+   has no entry or the skill is stale.
+The canvas updates itself when the bot restarts with the new guide; don't edit the canvas by hand.
+
 ## Steps (run in the sandbox via run_linux_command)
 
 1. **Branch off the latest origin/main.** Don't trust your local `main` — it can be stale.

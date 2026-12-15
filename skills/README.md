@@ -17,7 +17,7 @@ kevinton writes new skills into `skills/` after real conversation turns.
 | `computer-use` | The XFCE desktop and live agent-browser sessions. The system prompt keeps only when to use which. |
 | `huddlefm-dj` | DJing a HuddleFM session. Moved out of the system prompt. |
 | `block-kit` | Building Block Kit for code channel tabs and messages, with condensed references for every block, element and composition object (`references/`, from Slack's docs) and recipes checked with `blocks.validate`. |
-| `about-coolton` | Facts about coolton itself (identities, kevinton, models, sandbox, user controls, the rules, the "i'm not a robot" check), for when someone asks what coolton is or how it works. |
+| `about-coolton` | Facts about coolton itself (identities, kevinton, models, sandbox, user controls, the rules, the "i'm not a robot" check), for when someone asks what coolton is or how it works. Its feature list is generated from `agent/feature_guide.py`. |
 | `macondo-review` | Reviewing a Hack Club Macondo YSWS project from its macondo.hackclub.com link (auto-captured by kevinton). |
 | `ysws-project-review` | An evidence-backed YSWS submission review with an override-hours justification (auto-captured by kevinton). |
 | `review-pr` | A read-only review of a GitHub pull request: parallel finder subagents (correctness, security, edge cases), a verifier pass, and only verified high and medium findings posted as a card with file:line links. Never approves, comments on GitHub or merges. |

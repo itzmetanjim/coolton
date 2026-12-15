@@ -1,3 +1,4 @@
+import logging
 import os
 from logging import Logger
 from urllib.parse import urljoin
@@ -10,8 +11,10 @@ from agent.byok_store import get_user_endpoints, get_text_endpoint_id, get_image
 from listeners.actions.instructions_actions import get_user_instructions
 from agent.scheduler import _load_reminders, user_tasks
 from agent.admin_alerts import is_admin
-from agent.user_prefs import trace_style
+from agent.user_prefs import tips_enabled, trace_style
 from agent.policy_consent import has_consent, user_is_in_policy_channel, record_consent
+
+logger = logging.getLogger(__name__)
 
 
 def handle_app_home_opened(client: WebClient, context: BoltContext, event: dict, logger: Logger):
@@ -59,6 +62,8 @@ def handle_app_home_opened(client: WebClient, context: BoltContext, event: dict,
             mcp_servers=mcp_servers,
             is_admin=is_admin(user_id),
             trace_style=trace_style(user_id),
+            tips=tips_enabled(user_id),
+            guide_url=_guide_url(),
             usage_text=_usage_text(user_id),
             scheduled_tasks=user_tasks(user_id),
             triggers=_triggers(user_id),
@@ -66,6 +71,16 @@ def handle_app_home_opened(client: WebClient, context: BoltContext, event: dict,
         client.views_publish(user_id=user_id, view=view)
     except Exception as e:
         logger.exception(f"Failed to publish App Home: {e}")
+
+
+def _guide_url() -> str:
+    try:
+        from agent.feature_guide_canvas import canvas_url
+
+        return canvas_url()
+    except Exception:
+        logger.exception("Couldn't read the feature guide canvas link")
+        return ""
 
 
 def _usage_text(user_id: str) -> str:

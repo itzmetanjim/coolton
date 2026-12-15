@@ -98,6 +98,10 @@ langfuse_tracing.setup()  # before any agent runs, resumed ones included
 _resume_orphaned_runs()
 _start_web_ui()
 
+from agent.feature_guide_canvas import start_background_sync  # noqa: E402
+
+start_background_sync(app.client)  # the public feature guide canvas, only when the guide changed
+
 if __name__ == "__main__":
     from agent import huddle, shutdown  # noqa: F401  (huddle registers its own shutdown cleanup)
 

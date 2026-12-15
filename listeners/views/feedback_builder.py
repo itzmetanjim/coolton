@@ -8,10 +8,13 @@ from slack_sdk.models.blocks import (
 )
 
 
-def build_feedback_blocks(footer: str = "") -> list[Block]:
+def build_feedback_blocks(footer: str = "", tip: str = "") -> list[Block]:
     """Build feedback blocks with thumbs up/down buttons, preceded by a small
-    `footer` line (e.g. "_done in 12.3s_") when one is given."""
-    footer_blocks: list[Block] = [ContextBlock(elements=[MarkdownTextObject(text=footer)])] if footer else []
+    `footer` line (e.g. "_done in 12.3s_") and a usage `tip` under it (agent.usage_tips)
+    when they're given."""
+    footer_blocks: list[Block] = [
+        ContextBlock(elements=[MarkdownTextObject(text=line)]) for line in (footer, tip) if line
+    ]
     return [
         *footer_blocks,
         ContextActionsBlock(
