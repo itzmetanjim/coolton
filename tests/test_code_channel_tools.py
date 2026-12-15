@@ -30,6 +30,8 @@ def slack(monkeypatch):
     monkeypatch.setattr(tools, "remember_view", lambda c, key, kind, view_id, file_id, name="": views.update(
         {key: {"type": kind, "view_id": view_id, "file_id": file_id, "name": name}}))
     monkeypatch.setattr(tools, "forget_view", lambda c, key: views.pop(key, None))
+    monkeypatch.setattr(tools, "watch_pr", lambda c, url, view_key="": False)
+    monkeypatch.setattr(tools, "unwatch_view", lambda c, key: None)
     return calls, responses
 
 
@@ -65,6 +67,50 @@ def test_a_pull_request_tab_sends_the_view_key_slack_requires(slack):
         "channel_id": "CCODE", "type": "pull_request", "name": "PR 16",
         "pr_url": "https://github.com/itzmetanjim/coolton/pull/16",
         "view_key": "itzmetanjim/coolton#16"})]
+
+
+def test_a_pull_request_tab_makes_the_channel_follow_that_pr(slack, monkeypatch, tmp_path):
+    """agent.pr_watch polls the PRs recorded here; only a tab Slack actually saved counts."""
+    from agent import code_channel_store as store
+
+    monkeypatch.setattr(store, "CODE_CHANNEL_STORE_FILE", str(tmp_path / "code_channels.json"))
+    store.register_code_channel("CCODE", "x", "UOWNER", "C0", "1.1")
+    monkeypatch.setattr(tools, "watch_pr", store.watch_pr)
+    _, responses = slack
+    responses["agents.conversations.setView"] = {"ok": False, "error": "view_creation_failed"}
+    tools.set_view("CCODE", "pull_request", pr_url="https://github.com/o/r/pull/3")
+    assert store.watched_prs() == []
+
+    responses["agents.conversations.setView"] = {"ok": True, "view_id": "Ct3"}
+    result = tools.set_view("CCODE", "pull_request", pr_url="https://github.com/o/r/pull/3")
+
+    assert [(c, owner, key) for c, owner, key, _ in store.watched_prs()] == [("CCODE", "UOWNER", "o/r#3")]
+    assert "follows this PR" in result
+
+
+def test_removing_or_repointing_a_pull_request_tab_stops_following_its_pr(slack, monkeypatch, tmp_path):
+    """A tab that's gone, or now shows another PR, mustn't keep waking coolton about the old one."""
+    from agent import code_channel_store as store
+
+    monkeypatch.setattr(store, "CODE_CHANNEL_STORE_FILE", str(tmp_path / "code_channels.json"))
+    store.register_code_channel("CCODE", "x", "UOWNER", "C0", "1.1")
+    monkeypatch.setattr(tools, "watch_pr", store.watch_pr)
+    monkeypatch.setattr(tools, "unwatch_view", store.unwatch_view)
+    _, responses = slack
+    responses["agents.conversations.setView"] = {"ok": True, "view_id": "Ct3"}
+
+    tools.set_view("CCODE", "pull_request", view_key="pr", pr_url="https://github.com/o/r/pull/3")
+    tools.set_view("CCODE", "pull_request", view_key="pr", pr_url="https://github.com/o/r/pull/4")
+    tools.set_view("CCODE", "pull_request", pr_url="https://github.com/o/r/pull/5")
+    assert sorted(key for _, _, key, _ in store.watched_prs()) == ["o/r#4", "o/r#5"]
+
+    client = Mock()
+    client.conversations_info.return_value = {"channel": {"properties": {"tabs": [
+        {"id": "Ct3", "label": "PR", "type": "agent_view", "data": {}}]}}}
+    responses["agents.conversations.listViews"] = {"ok": True, "views": [{"view_id": "Ct3", "view_key": "pr"}]}
+    assert tools.remove_view(client, "CCODE", view_key="pr") == "Tab deleted."
+
+    assert [key for _, _, key, _ in store.watched_prs()] == ["o/r#5"]
 
 
 def test_a_saved_tab_slack_warns_about_says_so(slack):

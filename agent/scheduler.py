@@ -1055,6 +1055,14 @@ def start_scheduler(app):
         except Exception:
             logger.exception("Background job polling failed")
 
+    def poll_pr_watch_job():
+        try:
+            from agent.pr_watch import poll_prs
+
+            poll_prs()
+        except Exception:
+            logger.exception("Pull request polling failed")
+
     def poll_rfc_tags_job():
         # RFC 2i: refresh the agent rule tags of every channel coolton is in (Slack sends no
         # topic events for channels the bot itself isn't in) and leave any tagged
@@ -1071,6 +1079,8 @@ def start_scheduler(app):
     _scheduler.add_job(check_reminders, "interval", seconds=30, id="check_reminders")
     _scheduler.add_job(poll_background_jobs_job, "interval", seconds=5, id="poll_background_jobs")
     _scheduler.add_job(check_token_rotation, "interval", seconds=15 * 60, id="check_token_rotation")
+    from agent.pr_watch import POLL_INTERVAL_SECONDS as PR_POLL_SECONDS
+    _scheduler.add_job(poll_pr_watch_job, "interval", seconds=PR_POLL_SECONDS, id="poll_pr_watch")
     # Runs once immediately (next_run_time=now) so the cache is warm from
     # process start, then every REFRESH_INTERVAL_SECONDS after that — see
     # agent/fallback_cache.py and agent/provider_probe.py for why.
