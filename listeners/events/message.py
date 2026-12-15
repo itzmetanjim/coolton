@@ -11,7 +11,7 @@ from agent import rfc_tags
 from agent.code_channel_store import CODE_CHANNEL_THREAD_TS, is_code_channel
 from agent.leave_thread_store import is_thread_engaged
 from agent.stop_store import is_stop_command
-from listeners.commands import parse_btw, parse_command, respond
+from listeners.commands import parse_btw, parse_command, parse_handoff, respond
 from listeners.events.shared import (
     handle_btw,
     handled_ban_command,
@@ -163,6 +163,12 @@ def handle_message(
             # Answered in the DM thread it was sent in; at a DM's top level (each message
             # there starts its own thread) None, which !status takes as the whole DM.
             respond(client, command, channel_id, user_id, event.get("thread_ts") if is_dm else thread_ts)
+        return
+    handoff = parse_handoff(text, bot_id)
+    if handoff:
+        if is_dm or at_channel_level:
+            from agent.handoff import request as request_handoff
+            request_handoff(client, *handoff, channel_id, thread_ts, user_id, event["ts"])
         return
 
     # !ban / !unban: only handled in a DM, same reasoning as !stop above — a

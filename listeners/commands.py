@@ -36,6 +36,29 @@ def parse_btw(text: str, bot_id: str = "") -> str | None:
     return (match.group(1) or "").strip() if match else None
 
 
+_HANDOFF = re.compile(r"^!(handoff|fork)(?:\s+(.*))?$", re.DOTALL)
+_TARGET = re.compile(r"^(?:<#([CG][A-Z0-9]+)(?:\|[^>]*)?>|(dm))(?=\s|$)\s*(.*)$", re.DOTALL | re.IGNORECASE)
+
+
+def parse_handoff(text: str, bot_id: str = "") -> tuple[str, str | None, str] | None:
+    """`!handoff [goal]` / `!fork [#channel | dm] [goal]` (optionally after an @mention of
+    the bot) as (kind, target, goal): target is a channel id, "dm", or None for a new
+    thread in the same channel (agent.handoff). None if `text` isn't one."""
+    stripped = (text or "").strip()
+    mention = f"<@{bot_id}>" if bot_id else ""
+    if mention and stripped.startswith(mention):
+        stripped = stripped[len(mention):].strip()
+    match = _HANDOFF.match(stripped)
+    if not match:
+        return None
+    kind, rest = match.group(1), (match.group(2) or "").strip()
+    target_match = _TARGET.match(rest)
+    if not target_match:
+        return kind, None, rest
+    channel, dm, goal = target_match.groups()
+    return kind, channel or ("dm" if dm else None), goal.strip()
+
+
 def help_text() -> str:
     return "\n".join([
         "*hey, i'm coolton.* mention me in a thread or DM me with anything: questions, code, research, "
@@ -50,6 +73,10 @@ def help_text() -> str:
         "without interrupting what i'm doing",
         "• `!connections`: your MCP servers and model endpoints, with their status",
         "• `!usage`: how much of today's model and sandbox budget you've used",
+        "• `!handoff [goal]`: carry this thread on in a new one, from a brief you check first (its sandbox "
+        "moves along)",
+        "• `!fork [#channel | dm] [goal]`: the same, but this thread stays as it is; the new thread can be "
+        "in a public channel you're in, or our DM",
         "• `!rfc`: the RFC 2i agent rule tags i found in this channel's topic and description, "
         "and what they stop me doing",
         "• `!pin <text>`: pin something i'll keep in mind every turn in this thread (or react "
