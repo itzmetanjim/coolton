@@ -54,11 +54,11 @@ def never_taken(text: str) -> bool:
     from agent.ban_store import parse_ban_command
     from agent.stop_store import is_stop_command
     from agent.thread_rip import parse_threadrip
-    from listeners.commands import parse_command
+    from listeners.commands import parse_btw, parse_command
     from listeners.events.message import PING_GROUP_MENTION_RE
 
     bot_id = os.environ.get("COOLTON_BOT_ID", "")
-    if is_stop_command(text, bot_id) or parse_command(text, bot_id) \
+    if is_stop_command(text, bot_id) or parse_command(text, bot_id) or parse_btw(text, bot_id) is not None \
             or parse_ban_command(text, bot_id) or parse_threadrip(text, bot_id)[0]:
         return True
     mentioned = bool(bot_id) and f"<@{bot_id}>" in text

@@ -128,7 +128,8 @@ def test_the_requesters_edit_to_another_of_their_messages_steers_only_in_a_follo
 
 
 @pytest.mark.parametrize("old, new", [("## private aside", "hello"), ("hello", "## now an aside"),
-                                      ("helo", "!stop")])
+                                      ("helo", "!stop"), ("helo", "!btw what did i miss?"),
+                                      ("helo", "!pin use metric")])
 def test_asides_and_commands_are_never_steered(old, new):
     _running_turn(message_ts=MSG)
     client = _handle(_edit(old=old, new=new))
