@@ -1,5 +1,5 @@
 """App Home buttons for reminders and scheduled tasks (agent.scheduler) and triggers
-(agent.triggers): cancel a reminder or trigger, pause, resume or delete a task. Each refreshes the Home tab after."""
+(agent.triggers): cancel a reminder or trigger, run now, pause, resume or delete a task. Each refreshes the Home tab after."""
 
 import logging
 
@@ -36,6 +36,11 @@ def handle_sched_task_pause(ack, body, client, context):
 def handle_sched_task_resume(ack, body, client, context):
     from agent.scheduler import resume_scheduled_task
     _act(ack, body, client, context, resume_scheduled_task)
+
+
+def handle_sched_task_run_now(ack, body, client, context):
+    from agent.scheduler import run_scheduled_task_now
+    _act(ack, body, client, context, run_scheduled_task_now)
 
 
 def handle_trigger_cancel(ack, body, client, context):

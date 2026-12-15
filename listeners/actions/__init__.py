@@ -26,7 +26,7 @@ from .prefs_actions import handle_trace_style_select
 from .poll_actions import handle_poll_close, handle_poll_vote
 from .schedule_actions import (
     handle_reminder_cancel, handle_sched_task_delete, handle_sched_task_pause, handle_sched_task_resume,
-    handle_trigger_cancel,
+    handle_sched_task_run_now, handle_trigger_cancel,
 )
 
 
@@ -44,6 +44,7 @@ def register(app: App):
     app.action("sched_task_pause")(handle_sched_task_pause)
     app.action("sched_task_resume")(handle_sched_task_resume)
     app.action("sched_task_delete")(handle_sched_task_delete)
+    app.action("sched_task_run_now")(handle_sched_task_run_now)
     app.action("trigger_cancel")(handle_trigger_cancel)
     app.action(re.compile(r"^poll_vote_\d+$"))(handle_poll_vote)
     app.action("poll_close")(handle_poll_close)
