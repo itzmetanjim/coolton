@@ -90,7 +90,10 @@ def _in_context(channel_id: str, msg: dict) -> bool:
 
 def _to_model_message(client, msg: dict, name_cache: dict, coolton_bot_id: str):
     """One Slack thread message as model history (None if it can't be built)."""
-    text = full_text(msg) + _attachments_note(msg)
+    from agent.voice_clips import notes_for as clip_notes
+
+    # What its voice or video clips say (agent.voice_clips): only ever this thread's messages.
+    text = full_text(msg) + _attachments_note(msg) + clip_notes(client, msg)
     try:
         is_bot_message = bool(msg.get("bot_id")) or msg.get("subtype") == "bot_message"
         if is_bot_message and coolton_bot_id and msg.get("user") == coolton_bot_id:
