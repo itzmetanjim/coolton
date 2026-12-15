@@ -125,7 +125,7 @@ SUBAGENT_EXCLUDED_TOOLS = frozenset({
     "delegate_to_subagent", "delegate_to_subagents", "start_background_subagent",
     "add_emoji_reaction", "send_message",
     "skip", "wait_tool", "leave_thread_tool", "join_thread_tool",
-    "report_abuse_tool", "join_huddle_tool", "leave_huddle_tool",
+    "report_abuse_tool", "join_huddle_tool", "leave_huddle_tool", "complete_scheduled_task_tool",
     "read_subagent_transcript",
 })
 
