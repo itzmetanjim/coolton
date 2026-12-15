@@ -117,6 +117,8 @@ two things only: bare social replies & one-line factual lookups ("hi", "what is 
   run in progress instead of racing a second, separate turn.
 - **`!stop`**: halts every coolton run in a thread immediately, keeping context of what was
   already done.
+- **`!btw <question>`**: a quick side question about the thread, answered only to the asker by a
+  small model with no tools, without steering the run in progress (`agent/btw.py`).
 - **agent rule tags (RFC 2i)**: a channel's topic or description can carry
   `!--no-agents-as-members--!` (coolton leaves and never rejoins), `!--no-agent-reads--!`
   (no reading its messages beyond the thread it was asked in), `!--no-agent-thread-subscriptions--!`
