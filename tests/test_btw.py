@@ -357,3 +357,27 @@ def test_a_top_level_mention_btw_is_answered_at_the_top_level(ctx):
                           channel_type="channel")
 
     start.assert_called_once_with(client, CHANNEL, "2.2", OTHER, "what's up?", is_dm=False, in_thread=False)
+
+
+@pytest.mark.parametrize("as_method", [True, False])
+def test_ask_reads_usage_as_a_method_or_a_property(monkeypatch, as_method):
+    """pydantic-ai made run usage a method; the server's 2.2 has it as a property."""
+    import pydantic_ai
+
+    used = RunUsage(input_tokens=7)
+
+    class Result:
+        output = "an answer"
+        usage = (lambda self: used) if as_method else used
+
+    class FakeAgent:
+        def __init__(self, *a, **k):
+            pass
+
+        def run_sync(self, *a, **k):
+            return Result()
+
+    monkeypatch.setattr("agent.tool_preload._usable_llm", lambda: ("m", {"model": "x:y"}))
+    monkeypatch.setattr("agent.provider_config.build_model", lambda *a: object())
+    monkeypatch.setattr(pydantic_ai, "Agent", FakeAgent)
+    assert btw._ask("q") == ("an answer", used)
