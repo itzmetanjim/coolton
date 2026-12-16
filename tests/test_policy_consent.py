@@ -126,3 +126,20 @@ def test_clear_pending_for_user_only_removes_that_users_requests(tmp_path, monke
     pending = json.loads((tmp_path / "consents.json").read_text())["pending"]
     assert pending
     assert all(p["user_id"] == "U2" for p in pending.values())
+
+
+def test_opt_in_prompt_goes_to_a_dm_when_the_channel_is_read_only(tmp_path, monkeypatch):
+    """Seen live: say() in a read-only channel raised restricted_action_read_only_channel
+    and the whole message handler crashed, so the person never saw the prompt."""
+    from unittest.mock import Mock
+
+    from slack_sdk.errors import SlackApiError
+
+    monkeypatch.setattr(policy, "_STORE_PATH", tmp_path / "consents.json")
+    monkeypatch.setattr(policy, "user_is_in_policy_channel", lambda client, user_id: False)
+    say = Mock(side_effect=SlackApiError("x", {"ok": False, "error": "restricted_action_read_only_channel"}))
+    client = Mock()
+
+    assert policy.ensure_consent(client, say, user_id="U9", channel_id="C1", thread_ts="1.1", message_ts="1.1") is False
+    dm = client.chat_postMessage.call_args.kwargs
+    assert dm["channel"] == "U9" and dm["blocks"][1]["elements"][0]["action_id"] == "policy_opt_in_join"
