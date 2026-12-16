@@ -1,11 +1,14 @@
 """Persist policy consent and pending first-use requests."""
 from __future__ import annotations
 
+import logging
 import threading
 import time
 import uuid
 from pathlib import Path
 from agent.json_file import load_json, save_json
+
+logger = logging.getLogger(__name__)
 
 POLICY_CHANNEL_ID = "C0BCNM6SQA0"
 POLICY_URL = "https://hackclub.enterprise.slack.com/docs/T0266FRGM/F0BQMKLK5MJ"
@@ -127,8 +130,15 @@ def ensure_consent(
         "user_id": user_id, "channel_id": channel_id, "thread_ts": thread_ts,
         "message_ts": message_ts,
     })
-    say(text=f"you need to opt in to the Coolton policy: {POLICY_URL}",
-        blocks=build_opt_in_blocks(pending_id), thread_ts=thread_ts or None)
+    text, blocks = f"you need to opt in to the Coolton policy: {POLICY_URL}", build_opt_in_blocks(pending_id)
+    try:
+        say(text=text, blocks=blocks, thread_ts=thread_ts or None)
+    except Exception as e:  # e.g. restricted_action_read_only_channel: ask in a DM instead
+        logger.warning("Couldn't post the opt-in prompt in %s (%s); sending it as a DM", channel_id, e)
+        try:
+            client.chat_postMessage(channel=user_id, text=text, blocks=blocks)
+        except Exception:
+            logger.exception("Couldn't DM the opt-in prompt to %s either", user_id)
     return False
 
 
