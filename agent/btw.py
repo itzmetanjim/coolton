@@ -164,7 +164,8 @@ def _ask(prompt: str):
     agent = Agent(build_model(config["model"], config.get("api_key") or None), instructions=BTW_INSTRUCTIONS,
                   retries=0)
     result = agent.run_sync(prompt, model_settings={"temperature": 0.2, "timeout": TIMEOUT_SECONDS})
-    return str(result.output), result.usage()
+    usage = result.usage  # a method on newer pydantic-ai, a property on the server's 2.2
+    return str(result.output), usage() if callable(usage) else usage
 
 
 def answer_text(channel_id: str, thread_ts: str, user_id: str, question: str, *, is_dm: bool = False) -> str:
