@@ -269,3 +269,30 @@ def test_get_slack_file_tool_starts_a_sandbox_when_the_thread_has_none(monkeypat
     assert agent_mod.get_slack_file_tool(ctx, file="F0BQMKLK5MJ") == "Downloaded x.png"
     assert started == [("C1", "1.1")]
     assert seen["sandbox"] is not None
+
+
+def test_attachments_in_a_dm_with_the_bot_are_read_with_the_bot_token(monkeypatch):
+    """Seen live: cooltonUser isn't in a person's DM with the bot, so listing the DM with
+    its user token failed with channel_not_found. The bot token lists and downloads them."""
+    import requests
+
+    from agent.agent import download_slack_attachments
+
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-bot")
+    doc = {"name": "notes.txt", "url_private_download": "https://files.slack.com/files-pri/T1-F1/notes.txt"}
+    used = []
+
+    def fake_get(url, headers=None, **kwargs):
+        token = headers["Authorization"].split()[1]
+        used.append((url.split("/")[-1], token))
+        if "conversations.replies" in url:
+            if token != "xoxb-bot":
+                return Mock(json=lambda: {"ok": False, "error": "channel_not_found"})
+            return Mock(json=lambda: {"ok": True, "messages": [{"files": [doc]}]})
+        return Mock(status_code=200, content=b"hello")
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    result = download_slack_attachments("D1", "1.1", Mock(), user_token="xoxp-user")
+    assert "channel_not_found" not in result and "notes.txt" in result
+    assert used == [("conversations.replies", "xoxp-user"), ("conversations.replies", "xoxb-bot"),
+                    ("notes.txt", "xoxb-bot")]

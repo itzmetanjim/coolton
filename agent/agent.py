@@ -630,9 +630,11 @@ def download_slack_attachments(
     falls back to conversations.history (the channel's own top-level
     messages) instead.
     """
-    token = user_token or os.environ.get("SLACK_USER_TOKEN")
-    if not token:
+    tokens = [t for t in dict.fromkeys([user_token or os.environ.get("SLACK_USER_TOKEN"),
+                                        os.environ.get("SLACK_BOT_TOKEN")]) if t]
+    if not tokens:
         return "Error: SLACK_USER_TOKEN not configured"
+    token = tokens[0]
     sandbox.commands.run("mkdir -p ~/attachments")
     url = (
         "https://slack.com/api/conversations.history" if not thread_ts
@@ -651,6 +653,12 @@ def download_slack_attachments(
                 params["cursor"] = cursor
             response = requests.get(url, headers=headers, params=params, timeout=30)
             res_json = response.json()
+            if (not res_json.get("ok") and res_json.get("error") in ("channel_not_found", "not_in_channel")
+                    and not files and not cursor and token != tokens[-1]):
+                # cooltonUser isn't in a DM between someone and the bot: read it as the bot
+                token = tokens[tokens.index(token) + 1]
+                headers = {"Authorization": f"Bearer {token}"}
+                continue
             if not res_json.get("ok"):
                 return f"Slack API error: {res_json}"
             messages = res_json.get("messages", [])
