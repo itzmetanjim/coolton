@@ -86,15 +86,21 @@ echo "$code" > "$d/exit_code.tmp" && mv "$d/exit_code.tmp" "$d/exit_code"
 _WAITER = r'''
 pid=$(cat "$d/pid" 2>/dev/null)
 waiting_for_input() {
-  local child in0 feeder p
+  local child in0 feeder p sc
   child=$(cat "$d/child.pid" 2>/dev/null) || return 1
   in0=$(readlink "/proc/$child/fd/0" 2>/dev/null) || return 1
   feeder=$(cat "$d/stdin.pid" 2>/dev/null)
   for p in $(pgrep -g "$pid" 2>/dev/null); do
     [ "$p" = "$feeder" ] && continue
+    # Only a process holding the job's stdin as fd 0 can be waiting for input...
     [ "$(readlink "/proc/$p/fd/0" 2>/dev/null)" = "$in0" ] || continue
-    [ "$(cut -d' ' -f1-2 "/proc/$p/syscall" 2>/dev/null)" = "0 0x0" ] && return 0
-    case "$(cat "/proc/$p/wchan" 2>/dev/null)" in pipe_read*|pipe_wait*) return 0;; esac
+    # ...and only while it's actually blocked in a read of that fd 0: read(0, ...)
+    # shows up as "0 0x0", readv(0, ...) as "19 0x0". wchan is not evidence on its
+    # own: a process can inherit the stdin pipe as fd 0 and block on a different
+    # pipe (git does exactly this on its sideband pipe during a quiet clone/fetch),
+    # which shows pipe_read and used to flag every silent `git clone` as a prompt.
+    sc=$(cut -d' ' -f1-2 "/proc/$p/syscall" 2>/dev/null) || continue
+    case "$sc" in "0 0x0"|"19 0x0") return 0 ;; esac
   done
   return 1
 }
