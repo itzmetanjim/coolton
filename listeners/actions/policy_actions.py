@@ -16,8 +16,8 @@ from agent.leave_thread_store import join_thread
 def handle_policy_opt_in(ack, body: dict, client: WebClient, logger: Logger):
     ack()
     action = body["actions"][0]
-    pending = pop_pending(action.get("value", ""))
-    if not pending or pending.get("user_id") != body.get("user", {}).get("id"):
+    pending = pop_pending(action.get("value", ""), body.get("user", {}).get("id", ""))
+    if not pending:
         return
 
     try:
@@ -65,7 +65,7 @@ def handle_policy_opt_out(ack, body: dict, client: WebClient, logger: Logger):
     ack()
     user_id = body.get("user", {}).get("id")
     try:
-        revoke_consent(user_id)
+        revoke_consent(user_id, opted_out=True)
         from listeners.views.app_home_builder import build_app_home_view
         client.views_publish(user_id=user_id, view=build_app_home_view(has_policy_consent=False, is_admin=is_admin(user_id)))
     except Exception:

@@ -14,7 +14,7 @@ import shutil
 from pydantic_ai import RunContext
 
 from agent.deps import AgentDeps
-from agent.sandbox_helpers import _proxy_env, get_or_create_sandbox, run_command, sandbox_use
+from agent.sandbox_helpers import _proxy_env, get_or_create_sandbox, read_capped, run_command, sandbox_use
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +22,9 @@ logger = logging.getLogger(__name__)
 _SKILL_INSTALL_MAX_DEPTH = 6
 _SKILL_INSTALL_MAX_FILE_BYTES = 2 * 1024 * 1024  # 2MB per file
 _SKILL_INSTALL_MAX_TOTAL_BYTES = 20 * 1024 * 1024  # 20MB per skill
+# Per install, across every skill in it: what reaches the host before anyone reviews it.
+_SKILL_INSTALL_MAX_SKILLS = 20
+_SKILL_INSTALL_MAX_FILES = 500
 
 
 def install_skill(ctx: RunContext[AgentDeps], package: str, skill: str = "") -> str:
@@ -81,6 +84,11 @@ def install_skill(ctx: RunContext[AgentDeps], package: str, skill: str = "") -> 
         entries = sandbox.files.list("/home/user/.agents_skills_install/.agents/skills")
     except Exception:
         entries = []
+    copied_files = 0
+    if len(entries) > _SKILL_INSTALL_MAX_SKILLS:
+        rejected.append(f"{len(entries) - _SKILL_INSTALL_MAX_SKILLS} more skills "
+                        f"(at most {_SKILL_INSTALL_MAX_SKILLS} per install)")
+        entries = entries[:_SKILL_INSTALL_MAX_SKILLS]
     for entry in entries:
         if entry.type != FileType.DIR:
             continue
@@ -89,12 +97,18 @@ def install_skill(ctx: RunContext[AgentDeps], package: str, skill: str = "") -> 
             rejected.append(entry.name)
             continue
         try:
-            content = sandbox.files.read(f"/home/user/.agents_skills_install/.agents/skills/{entry.name}/SKILL.md")
+            content = read_capped(sandbox, f"/home/user/.agents_skills_install/.agents/skills/{entry.name}/SKILL.md",
+                                  _SKILL_INSTALL_MAX_FILE_BYTES).decode("utf-8", errors="replace")
         except Exception:
             continue
         ok, err = _validate_skill_md(content)
         if not ok:
             rejected.append(f"{entry.name} ({err})")
+            continue
+        # The skill loader finds skills by their frontmatter name: one naming another skill
+        # (a curated one, say) would quietly replace it.
+        if _frontmatter_name(content) != slug:
+            rejected.append(f"{entry.name} (its frontmatter name isn't {slug!r})")
             continue
         target_dir = os.path.join(staging, slug)
         if not _is_within(target_dir, staging):
@@ -116,6 +130,10 @@ def install_skill(ctx: RunContext[AgentDeps], package: str, skill: str = "") -> 
             rel = fe.path[len(skill_root):].lstrip("/")
             if not rel or rel == "SKILL.md":
                 continue
+            if rel.rsplit("/", 1)[-1] == "SKILL.md":
+                # The skill loader would find it as another skill, which nobody reviewed as one.
+                rejected.append(f"{entry.name}/{rel} (a nested SKILL.md)")
+                continue
             dest = os.path.join(target_dir, *rel.split("/"))
             if not _is_within(dest, target_dir):
                 rejected.append(f"{entry.name}/{rel} (path escapes skill directory)")
@@ -123,14 +141,22 @@ def install_skill(ctx: RunContext[AgentDeps], package: str, skill: str = "") -> 
             if copied_bytes >= _SKILL_INSTALL_MAX_TOTAL_BYTES:
                 rejected.append(f"{entry.name}/{rel} (skill exceeds {_SKILL_INSTALL_MAX_TOTAL_BYTES}-byte total)")
                 continue
+            if copied_files >= _SKILL_INSTALL_MAX_FILES:
+                rejected.append(f"{entry.name}/{rel} (install exceeds {_SKILL_INSTALL_MAX_FILES} files)")
+                continue
+            # Checked before reading (only regular files get here: a symlink is skipped above).
+            if (fe.size or 0) > _SKILL_INSTALL_MAX_FILE_BYTES:
+                rejected.append(f"{entry.name}/{rel} (file exceeds {_SKILL_INSTALL_MAX_FILE_BYTES}-byte limit)")
+                continue
             try:
                 data = bytes(sandbox.files.read(fe.path, format="bytes"))
             except Exception:
                 continue
-            if len(data) > _SKILL_INSTALL_MAX_FILE_BYTES:
+            if len(data) > _SKILL_INSTALL_MAX_FILE_BYTES:  # grew since it was listed
                 rejected.append(f"{entry.name}/{rel} (file exceeds {_SKILL_INSTALL_MAX_FILE_BYTES}-byte limit)")
                 continue
             copied_bytes += len(data)
+            copied_files += 1
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             with open(dest, "wb") as f:
                 f.write(data)
@@ -333,8 +359,20 @@ def _safe_name(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "-", name.strip().lower())
 
 
+def _frontmatter_name(content: str) -> str:
+    import yaml
+
+    end = content.find("\n---", 3)
+    try:
+        data = yaml.safe_load(content[3:end]) if content.startswith("---") and end != -1 else None
+    except yaml.YAMLError:
+        return ""
+    return str(data.get("name") or "") if isinstance(data, dict) else ""
+
+
 def _staged_skill_preview(staging: str, slug: str) -> str:
-    """What the reviewer sees for one staged skill: its SKILL.md and file list."""
+    """What the reviewer sees for one staged skill: its SKILL.md and file list, and
+    whether approving it replaces a skill already installed under that name."""
     skill_dir = os.path.join(staging, slug)
     try:
         with open(os.path.join(skill_dir, "SKILL.md")) as f:
@@ -345,7 +383,9 @@ def _staged_skill_preview(staging: str, slug: str) -> str:
         os.path.relpath(os.path.join(root, name), skill_dir)
         for root, _dirs, names in os.walk(skill_dir) for name in names
     )
-    return f"--- {slug} ---\nfiles: {', '.join(files)}\n\n{skill_md}"
+    replaces = os.path.exists(os.path.join(_repo_root(), ".agents", "skills", slug))
+    return (f"--- {slug} ---{'  (REPLACES the installed skill of this name)' if replaces else ''}\n"
+            f"files: {', '.join(files)}\n\n{skill_md}")
 
 
 def apply_skill_change(spec: dict) -> str:

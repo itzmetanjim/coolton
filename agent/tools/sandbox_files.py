@@ -196,10 +196,14 @@ def edit_sandbox_file(
     sandbox, err = _get_sandbox(channel_id, thread_ts)
     if err:
         return err
+    from agent.sandbox_helpers import read_capped
+
     try:
-        content = sandbox.files.read(path)
+        content = read_capped(sandbox, path, _READ_WHOLE_MAX_BYTES * 5)
     except FileNotFoundException:
         return f"Error: File not found at {path}. Use write_sandbox_file to create a new file."
+    except ValueError as e:
+        return f"Error: {e} Edit it with run_linux_command (sed, python) instead."
     except Exception as e:
         return f"Error reading file: {str(e)}"
 

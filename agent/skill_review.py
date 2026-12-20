@@ -22,12 +22,14 @@ import threading
 import time
 import uuid
 
-from agent.admin_alerts import is_admin, notify_admin
+from agent.admin_alerts import notify_admin
 from agent.json_file import load_json, save_json
 
 PROPOSALS_FILE = "skill_proposals.json"
 STAGING_DIR = "skill_proposals"
-_PREVIEW_CHARS = 2500
+_PREVIEW_CHARS = 2900
+# Sections of preview one review DM holds: Slack refuses a message past ~40,000 characters.
+_PREVIEW_SECTIONS = 12
 
 _lock = threading.Lock()
 
@@ -41,7 +43,9 @@ def auto_accept_enabled() -> bool:
 
 
 def _review_policy_applies(deps) -> bool:
-    return bool(getattr(deps, "skill_review_required", False)) or not is_admin(getattr(deps, "user_id", ""))
+    from agent.turn_guard import admin_rights
+
+    return bool(getattr(deps, "skill_review_required", False)) or not admin_rights(deps, getattr(deps, "user_id", ""))()
 
 
 def needs_review(deps) -> bool:
@@ -77,10 +81,17 @@ def _save(data: dict) -> None:
 
 
 def _review_blocks(proposal_id: str, summary: str, preview: str) -> list[dict]:
+    """The review DM: the whole preview, in as many sections as it takes (a section holds
+    3,000 characters), so what's approved is what was shown. A preview past what one
+    message holds says so: the maintainer then reads the staged files before approving."""
     blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": summary}}]
-    if preview:
-        clipped = preview if len(preview) <= _PREVIEW_CHARS else preview[:_PREVIEW_CHARS] + "\n…(truncated)"
-        blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": f"```{clipped.replace('```', 'ʼʼʼ')}```"}})
+    text = preview.replace("```", "ʼʼʼ")
+    chunks = [text[i:i + _PREVIEW_CHARS] for i in range(0, len(text), _PREVIEW_CHARS)]
+    if len(chunks) > _PREVIEW_SECTIONS:
+        chunks = chunks[:_PREVIEW_SECTIONS]
+        chunks[-1] += (f"\n…(cut: {len(text):,} characters in all. Read the staged files before approving: "
+                       "the rest is part of what Approve applies)")
+    blocks += [{"type": "section", "text": {"type": "mrkdwn", "text": f"```{chunk}```"}} for chunk in chunks]
     blocks.append({"type": "actions", "elements": [
         {"type": "button", "action_id": "skill_review_approve", "value": proposal_id, "style": "primary",
          "text": {"type": "plain_text", "text": "Approve"}},

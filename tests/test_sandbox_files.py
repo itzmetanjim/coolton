@@ -17,17 +17,18 @@ class _FakeFiles:
     def __init__(self, initial=None):
         self.store = dict(initial or {})
 
-    def read(self, path):
+    def read(self, path, format="text"):
         if path not in self.store:
             raise FileNotFoundException(path)
         if path in self.sizes:
             raise AssertionError("a big file must not be read whole")
-        return self.store[path]
+        return self.store[path].encode() if format == "bytes" else self.store[path]
 
     def get_info(self, path):
+        from e2b import FileType
         if path not in self.store:
             raise FileNotFoundException(path)
-        return SimpleNamespace(size=self.sizes.get(path, len(self.store[path])))
+        return SimpleNamespace(size=self.sizes.get(path, len(self.store[path])), type=FileType.FILE, symlink_target=None)
 
     def write(self, path, content):
         self.store[path] = content.decode() if isinstance(content, bytes) else content

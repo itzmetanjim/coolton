@@ -107,7 +107,7 @@ def set_policy(body: PolicyBody, request: Request):
     from agent.policy_consent import POLICY_CHANNEL_ID, clear_pending_for_user, record_consent, revoke_consent
 
     if not body.opt_in:
-        revoke_consent(user_id)
+        revoke_consent(user_id, opted_out=True)
         return {"consented": False}
     joined = False
     if body.join_channel:
@@ -337,7 +337,11 @@ def _schedule_result(result: str) -> dict:
 
 @router.post("/fallback-cache/clear")
 def clear_fallback_cache(request: Request):
-    _user(request)
+    """Admin only: it's global, and the re-probe makes a real model call to every provider."""
+    from agent.admin_alerts import is_admin
+
+    if not is_admin(_user(request)):
+        raise HTTPException(403, "Only the coolton maintainer can clear the fallback cache.")
     from agent.fallback_cache import clear_cache
     from listeners.actions.fallback_cache_actions import _refresh_now
 

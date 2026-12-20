@@ -86,7 +86,8 @@ def _resolve_channel_id(channel_id: str) -> str:
     if not token or not name:
         return channel_id
     try:
-        params = {"limit": 200, "types": "public_channel,private_channel,mpim,im"}
+        # Only public names: a private channel's or group DM's name isn't for everyone.
+        params = {"limit": 200, "types": "public_channel"}
         team_id = _team_id()
         if team_id:
             params["team_id"] = team_id
@@ -232,10 +233,11 @@ def get_channel_info(channel_id: str) -> str:
                 )
             return f"Slack API error: {res_json}"
         channel = res_json.get("channel", {})
-        channel_type = channel.get("id", "")[0] if channel.get("id") else ""
-        if channel_type == "D":
+        if channel.get("is_im"):
             kind = "DM"
-        elif channel_type == "G":
+        elif channel.get("is_mpim"):
+            kind = "group DM"
+        elif channel.get("is_private"):
             kind = "private channel"
         else:
             kind = "public channel"

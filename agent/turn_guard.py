@@ -12,13 +12,18 @@ accounts. Now, per turn (not per thread):
 - a turn that has called a personal MCP tool folds in no one else's messages: they stay
   queued and get their own turn once this one ends (listeners.events.turn).
 
+An admin's rights (managing anyone's tasks, skills going live unreviewed...) are kept the
+same way: a turn that someone else's message has been folded into acts as a non-admin
+(coolton is told, and stops to ask the admin for a new message if it needs them), and a
+turn that has used them folds in no one else's messages. See admin_rights.
+
 TurnGuard lives on AgentDeps (turn_guard). A subagent's deps are a shallow copy, so the
 subagent shares its turn's guard: it is refused the same way, and its use counts.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 from pydantic_ai.toolsets import WrapperToolset
 
@@ -27,6 +32,8 @@ from pydantic_ai.toolsets import WrapperToolset
 class TurnGuard:
     steered_by_other: str = ""         # who else's message was folded in first (a user id)
     used_personal_tools: bool = False  # a personal MCP tool was called this turn
+    used_admin_rights: bool = False    # an admin-only check let this turn past (admin_rights)
+    personal_call_ids: set = field(default_factory=set)  # those calls' tool_call_ids
 
 
 def guard_of(deps) -> TurnGuard:
@@ -47,6 +54,28 @@ def refusal(steered_by: str) -> str:
             "a new message in this thread, which starts a new turn that can use them.")
 
 
+def admin_rights(deps, user_id: str):
+    """For a check that lets an admin past (managing someone else's task, say): a callable
+    asked only when that check needs it. True when `user_id` is an admin and no one else's
+    message has been folded into this turn; a True answer counts as using them."""
+    def use() -> bool:
+        from agent.admin_alerts import is_admin
+
+        guard = guard_of(deps)
+        if guard.steered_by_other or not is_admin(user_id):
+            return False
+        guard.used_admin_rights = True
+        return True
+    return use
+
+
+def admin_rights_dropped_note(admin: str, steered_by: str) -> str:
+    return (f"[This turn no longer has <@{admin}>'s coolton admin rights: a message from someone else "
+            f"(<@{steered_by}>) was folded into it. Carry on as a regular user would; if what's asked "
+            f"needs admin rights, stop and tell <@{admin}> to send a new message in this thread, which "
+            "starts a new turn that has them.]")
+
+
 class PersonalToolset(WrapperToolset):
     """One person's own MCP server's tools, guarded per turn (see the module docstring)."""
 
@@ -55,4 +84,40 @@ class PersonalToolset(WrapperToolset):
         if guard.steered_by_other:
             return refusal(guard.steered_by_other)
         guard.used_personal_tools = True
+        if getattr(ctx, "tool_call_id", None):
+            guard.personal_call_ids.add(ctx.tool_call_id)
         return await super().call_tool(name, tool_args, ctx, tool)
+
+
+def kept_from_others(messages: list, deps) -> list:
+    """This turn's messages as the thread stores them, for whoever speaks next: the
+    sender's custom instructions taken out of their prompt, and their personal MCP
+    tools' results replaced with a note."""
+    from pydantic_ai.messages import ModelRequest, ToolReturnPart, UserPromptPart
+
+    calls = guard_of(deps).personal_call_ids
+    block = getattr(deps, "custom_instructions_block", "")
+    who = getattr(deps, "on_behalf_of", "") or getattr(deps, "user_id", "")
+    if not calls and not block:
+        return messages
+
+    def scrub(content):
+        if isinstance(content, str):
+            return content.replace(block, "") if block else content
+        if isinstance(content, list):
+            return [scrub(c) if isinstance(c, str) else c for c in content]
+        return content
+
+    out = []
+    for message in messages:
+        if isinstance(message, ModelRequest):
+            parts = []
+            for part in message.parts:
+                if isinstance(part, UserPromptPart):
+                    part = replace(part, content=scrub(part.content))
+                elif isinstance(part, ToolReturnPart) and part.tool_call_id in calls:
+                    part = replace(part, content=f"[result kept private to <@{who}>: it came from their own account]")
+                parts.append(part)
+            message = replace(message, parts=parts)
+        out.append(message)
+    return out

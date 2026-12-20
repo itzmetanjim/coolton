@@ -9,13 +9,15 @@ import logging
 import mimetypes
 import os
 import re
+from urllib.parse import urlparse
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
+from starlette.datastructures import UploadFile
 
 from web import conversation_log as log
-from web.auth import require_slack_id
+from web.auth import _request_host, require_slack_id
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -196,6 +198,12 @@ async def stream_events(conversation_id: str, request: Request, after: int = 0):
 @router.websocket("/ws/conversations/{conversation_id}")
 async def stream_events_ws(websocket: WebSocket, conversation_id: str, after: int = 0):
     """Live conversation events over WebSocket. Cookies authenticate the socket."""
+    # WebSockets skip CORS and the write middleware, and a *.tanjim.org page sends the
+    # SameSite=Lax cookie: only a page on this host may read the stream.
+    origin = websocket.headers.get("origin")
+    if not origin or urlparse(origin).hostname != _request_host(websocket):
+        await websocket.close(code=4403)
+        return
     owner_id = require_slack_id(websocket)
     if not owner_id:
         await websocket.close(code=4401)
@@ -259,20 +267,38 @@ def _load_attachment_meta(asset_id: str) -> dict | None:
         return None
     try:
         with open(_attachment_meta_path(asset_id)) as f:
-            return json.load(f)
+            meta = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         return None
+    # An upload named "x.json" lands at "<digest>.json", the same path as the metadata
+    # record for asset "<digest>", so its bytes can pose as a record. A real record names
+    # its own asset; a forged one pointing anywhere else (e.g. "id": "../../.env") is refused.
+    if not isinstance(meta, dict) or meta.get("id") != asset_id:
+        return None
+    return meta
 
 
 @router.post("/api/conversations/{conversation_id}/attachments")
-async def upload_attachment_route(conversation_id: str, request: Request, file: UploadFile = File(...)):
+async def upload_attachment_route(conversation_id: str, request: Request):
     _require_owner(request, conversation_id)
 
+    # Refuse an oversized body before parsing it: the form parser spools it to disk, and
+    # reading the file into memory is what the size check below guards.
+    try:
+        length = int(request.headers.get("content-length", ""))
+    except ValueError:
+        raise HTTPException(411, "Content-Length required")
+    if length > MAX_ATTACHMENT_BYTES + 64 * 1024:
+        raise HTTPException(413, "File too large (25MB max)")
+    form = await request.form(max_files=1, max_fields=1)
+    file = form.get("file")
+    if not isinstance(file, UploadFile):
+        raise HTTPException(422, "Missing file")
+    if (file.size or 0) > MAX_ATTACHMENT_BYTES:
+        raise HTTPException(413, "File too large (25MB max)")
     content = await file.read()
     if not content:
         raise HTTPException(400, "Empty file")
-    if len(content) > MAX_ATTACHMENT_BYTES:
-        raise HTTPException(413, "File too large (25MB max)")
 
     os.makedirs(ATTACHMENTS_DIR, exist_ok=True)
     # Salted with conversation_id so two conversations uploading identical

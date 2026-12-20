@@ -232,25 +232,23 @@ def build_app_home_view(
                          "confirm": {"type": "plain_text", "text": "Delete"}, "deny": {"type": "plain_text", "text": "Cancel"}}},
         ]})
 
-    # Fallback cache section
-    blocks.append({"type": "divider"})
-    blocks.append({
-        "type": "section",
-        "text": {"type": "mrkdwn", "text": "*AI Fallback Cache*\nEvery 30 minutes coolton re-tests every provider in the background and updates which one to use first, so it never has to wait or retry to find a working one. Clearing wipes that and re-probes immediately."},
-    })
-    cache_buttons = [
-        {"type": "button", "text": {"type": "plain_text", "text": "Clear Fallback Cache", "emoji": True}, "action_id": "fallback_cache_clear", "style": "danger"},
-    ]
-    # Provider tests spend real model calls — maintainer-only (see
-    # listeners/actions/test_providers.py, which re-checks on click).
+    # Fallback cache section. Clearing it and provider tests spend real model calls —
+    # maintainer-only (listeners/actions/fallback_cache_actions.py and test_providers.py
+    # re-check on click).
     if is_admin:
-        cache_buttons += [
+        blocks.append({"type": "divider"})
+        blocks.append({
+            "type": "section",
+            "text": {"type": "mrkdwn", "text": "*AI Fallback Cache*\nEvery 30 minutes coolton re-tests every provider in the background and updates which one to use first, so it never has to wait or retry to find a working one. Clearing wipes that and re-probes immediately."},
+        })
+        cache_buttons = [
+            {"type": "button", "text": {"type": "plain_text", "text": "Clear Fallback Cache", "emoji": True}, "action_id": "fallback_cache_clear", "style": "danger"},
             {"type": "button", "text": {"type": "plain_text", "text": "Test All Providers", "emoji": True}, "action_id": "test_providers"},
             {"type": "button", "text": {"type": "plain_text", "text": "Test a Provider", "emoji": True}, "action_id": "test_provider_open"},
             # agent.feature_guide_canvas: re-renders and re-uploads the feature guide canvas.
             {"type": "button", "text": {"type": "plain_text", "text": "Resync feature guide", "emoji": True}, "action_id": "feature_guide_resync"},
         ]
-    blocks.append({"type": "actions", "elements": cache_buttons})
+        blocks.append({"type": "actions", "elements": cache_buttons})
 
     # MCP section
     if is_connected:

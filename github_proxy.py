@@ -290,6 +290,11 @@ _FORBIDDEN_REPO_FIELDS = ("private", "visibility", "archived")
 def _forbidden_reason(method: str, upstream: str, body: bytes | None) -> str | None:
     """Why this API call is refused, or None if it may go through."""
     parsed = urlparse(upstream)
+    # requests resolves "." and ".." segments before it sends the request, so
+    # /repos/o/x/../r would be checked as one path and reach GitHub as another.
+    # Nothing legitimate sends them, on any host.
+    if any(seg in (".", "..") for seg in unquote(parsed.path).replace("\\", "/").split("/")):
+        return "a path with . or .. segments"
     if parsed.netloc.split(":")[0].lower() != "api.github.com":
         return None
     # Match the path the way GitHub routes it: percent-decoded (%2F is a slash), repeated
@@ -629,7 +634,7 @@ class _Handler(BaseHTTPRequestHandler):
         # original bytes with their encoding. Any other encoding can't be checked: refuse it.
         encoding = (self.headers.get("Content-Encoding") or "").strip().lower()
         try:
-            body = self._read_body() if self.command in ("POST", "PUT", "PATCH") else None
+            body = self._read_body() if self.command in ("POST", "PUT", "PATCH", "DELETE") else None
             inspected = _gunzip_capped(body) if body and encoding in ("gzip", "x-gzip") else body
         except _BodyError as e:
             logger.warning("deny: request body refused (%s)", e.code)

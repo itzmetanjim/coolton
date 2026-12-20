@@ -53,6 +53,10 @@ class _FakeFiles:
     def read(self, path, format="text"):
         return self._content if format == "bytes" else self._content.decode("utf-8", errors="replace")
 
+    def get_info(self, path):
+        from e2b import FileType
+        return SimpleNamespace(type=FileType.FILE, symlink_target=None, size=len(self._content))
+
 
 class _FakeSandbox:
     def __init__(self, content):
@@ -123,14 +127,25 @@ def _file(**kw):
     return base
 
 
+class _Resp(SimpleNamespace):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def iter_content(self, chunk_size):
+        yield from (self.content[i:i + chunk_size] for i in range(0, len(self.content), chunk_size))
+
+
 def test_download_attached_images_filters_and_fetches(monkeypatch):
     from agent.tools import vision as vision_mod
 
     captured = []
 
-    def fake_get(url, headers, timeout):
+    def fake_get(url, headers, timeout, stream):
         captured.append((url, headers["Authorization"]))
-        return SimpleNamespace(status_code=200, content=b"img-bytes")
+        return _Resp(status_code=200, content=b"img-bytes")
 
     monkeypatch.setattr(vision_mod.requests, "get", fake_get)
     files = [
@@ -150,9 +165,18 @@ def test_download_attached_images_filters_and_fetches(monkeypatch):
 def test_download_attached_images_skips_non_200(monkeypatch):
     from agent.tools import vision as vision_mod
 
-    def fake_get(url, headers, timeout):
-        return SimpleNamespace(status_code=403, content=b"nope")
+    def fake_get(url, headers, timeout, stream):
+        return _Resp(status_code=403, content=b"nope")
 
     monkeypatch.setattr(vision_mod.requests, "get", fake_get)
     images = vision_mod.download_attached_images(_fake_client(), [_file()])
     assert images == []
+
+
+def test_download_attached_images_stops_at_the_size_cap(monkeypatch):
+    from agent.tools import vision as vision_mod
+
+    monkeypatch.setattr(vision_mod.requests, "get",
+                        lambda url, headers, timeout, stream: _Resp(status_code=200, content=b"x" * 300_000))
+    files = [_file(id="F1"), _file(id="F2", size=10_000_000)]
+    assert vision_mod.download_attached_images(_fake_client(), files, max_bytes=100_000) == []

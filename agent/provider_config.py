@@ -114,7 +114,7 @@ def get_min_context_window(tag: str | None = None, default: int = 128_000) -> in
     pmap = _provider_map()
     windows: list[int] = []
     for model_entry in _get_models():
-        if not _is_chat_model(model_entry):
+        if not _is_chat_model(model_entry) or not _may_use(model_entry, None):
             continue
         if not _matches_tag(model_entry, tag):
             continue
@@ -364,7 +364,8 @@ def build_vision_chain() -> list[tuple[str, str, str, str]]:
     chain: list[tuple[str, str, str, str]] = []
 
     for entry in _get_models():
-        if "vision" not in (entry.get("tags") or []) or entry.get("tag_only"):
+        # Serves whoever sent the image, admin or not: never an owner_only model.
+        if "vision" not in (entry.get("tags") or []) or entry.get("tag_only") or not _may_use(entry, None):
             continue
         pid = entry["provider"]
         pconf = pmap.get(pid)
@@ -418,7 +419,7 @@ def get_model_from_config(user_id: str | None = None):
     """The first viable model in the config, ready to run: an OpenAIChatModel for
     base_url providers (HCAI/BYOK), otherwise the provider's own model class."""
     for model_entry in _get_models():
-        if not _is_chat_model(model_entry) or model_entry.get("tag_only"):
+        if not _is_chat_model(model_entry) or model_entry.get("tag_only") or not _may_use(model_entry, user_id):
             continue
         pid = model_entry["provider"]
         pconf = _provider_map().get(pid, {})

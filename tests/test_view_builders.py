@@ -142,10 +142,9 @@ def test_reminders_section_limits_preview():
     assert "...and 3 more" in context
 
 
-def test_fallback_cache_actions_present():
-    view = build_app_home_view()
-    buttons = _button_ids(view)
-    assert "fallback_cache_clear" in buttons
+def test_fallback_cache_clear_is_shown_only_to_the_maintainer():
+    assert "fallback_cache_clear" not in _button_ids(build_app_home_view())
+    assert "fallback_cache_clear" in _button_ids(build_app_home_view(is_admin=True))
 
 
 def test_provider_test_buttons_are_shown_only_to_the_maintainer():

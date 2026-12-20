@@ -4,6 +4,7 @@ the person asking, so reads outside the current conversation are limited to
 public channels, and the generic API tools only reach allowlisted methods."""
 import asyncio
 import importlib
+import json
 from dataclasses import dataclass
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -116,6 +117,28 @@ def test_deleting_messages_is_not_allowed_even_in_the_current_conversation():
     assert "allowlist" in check_api_call("chat.delete", {"channel": "C1", "ts": "1.1"}, "C1")
 
 
+def test_acting_on_a_message_only_works_in_the_current_conversation():
+    """Elsewhere it would rewrite coolton's answer to someone else, or unpin in a channel
+    the requester can't see."""
+    for method in ("chat.update", "pins.add", "pins.remove", "reactions.remove"):
+        assert "only works in the conversation" in check_api_call(method, {"channel": "C2", "ts": "1.1"}, "C1")
+        assert check_api_call(method, {"channel": "C1", "ts": "1.1", "name": "x"}, "C1") is None
+
+
+def test_posted_blocks_cant_carry_buttons_coolton_would_handle():
+    """A button with coolton's own action_id (a poll vote, "I'm done") would be handled as
+    coolton's when clicked. A link button is fine."""
+    vote = [{"type": "actions", "elements": [{"type": "button", "action_id": "poll_vote_0", "value": "p:1",
+                                               "text": {"type": "plain_text", "text": "x"}}]}]
+    link = [{"type": "actions", "elements": [{"type": "button", "url": "https://example.com",
+                                               "text": {"type": "plain_text", "text": "open"}}]}]
+    disguised = [{"type": "section", "text": {"type": "mrkdwn", "text": "x"},
+                  "accessory": {"type": "button", "action_id": "human_control_done", "url": "https://x"}}]
+    assert "link buttons" in check_api_call("chat.postMessage", {"channel": "C1", "blocks": vote}, "C1")
+    assert "link buttons" in check_api_call("chat.postMessage", {"channel": "C1", "blocks": json.dumps(disguised)}, "C1")
+    assert check_api_call("chat.postMessage", {"channel": "C1", "blocks": link}, "C1") is None
+
+
 def test_conversations_list_is_public_channels_only():
     assert check_api_call("conversations.list", {}, "C1") is None
     assert check_api_call("conversations.list", {"types": "public_channel"}, "C1") is None
@@ -158,6 +181,15 @@ def test_slack_api_call_as_bot_tool_refuses_before_calling_slack(monkeypatch):
 def test_channel_changes_name_who_asked(method, params, result, notice):
     from agent.change_notices import notice_for
     assert notice_for(method, params, result, ASKER) == notice
+
+
+def test_a_change_notice_cant_carry_a_group_ping():
+    """The notice is posted as is: a "user" that closes the mention and opens <!channel>
+    would ping everyone."""
+    from agent.change_notices import notice_for
+    assert notice_for("conversations.invite", {"channel": "C2", "users": "U1,x> <!channel"}, {}, ASKER) == (
+        "C2", f"<@U1> was invited here by <@{ASKER}>.")
+    assert notice_for("conversations.kick", {"channel": "C2", "user": "<!here>"}, {}, ASKER) is None
 
 
 def test_channel_change_posts_its_notice_only_after_it_succeeds(monkeypatch):
@@ -365,7 +397,7 @@ def test_mcp_scheduled_message_is_footed():
 def test_mcp_canvas_create_and_update_are_not_footed(monkeypatch):
     """A canvas is one document edited repeatedly — a footer per edit piled
     up inside it, headings included."""
-    monkeypatch.setattr(slack_access, "fetch_file_info", lambda file_id, token: ({"is_public": True}, None))
+    monkeypatch.setattr(slack_access, "fetch_file_info", lambda file_id, token: ({"channels": ["C1"]}, None))
     create = {"title": "t", "content": "# Hi\n\nbody"}
     args, _ = guard_args("slack_create_canvas", create, _deps())
     assert args == create
@@ -412,12 +444,16 @@ def test_mcp_public_channel_listings_are_fine(name, args):
     ("slack_add_list_record", {"list_id": "F1", "columns": {"Task": "x"}}),
     ("slack_update_list_record", {"list_id": "F1", "record_id": "Rec1", "updated_columns": {"Task": "x"}}),
 ])
-def test_mcp_edits_follow_the_file_rule(monkeypatch, name, args):
-    """A canvas or list only in a private channel can't be edited from outside it."""
-    monkeypatch.setattr(slack_access, "fetch_file_info", lambda file_id, token: ({"groups": ["GSECRET"]}, None))
+def test_mcp_edits_only_where_the_file_is_shared(monkeypatch, name, args):
+    """A canvas or list can only be edited from a conversation it's shared in: one in a
+    private channel can't be edited from outside it, and one in another public channel
+    (readable from anywhere) is that channel's to edit."""
+    monkeypatch.setattr(slack_access, "fetch_file_info",
+                        lambda file_id, token: ({"groups": ["GSECRET"], "channels": ["CPUBLIC"]}, None))
     _, error = guard_args(name, args, SimpleNamespace(channel_id="C1", user_id=ASKER))
     assert "refused" in error
     assert guard_args(name, args, SimpleNamespace(channel_id="GSECRET", user_id=ASKER))[1] is None
+    assert guard_args(name, args, SimpleNamespace(channel_id="CPUBLIC", user_id=ASKER))[1] is None
 
 
 def test_mcp_channel_creation_goes_through_the_api_tool_but_dms_are_fine():

@@ -165,6 +165,44 @@ ACTING_METHODS = {
     "chat.meMessage", "chat.postEphemeral", "chat.postMessage", "chat.scheduleMessage", "chat.update",
     "pins.add", "pins.remove", "reactions.add", "reactions.remove", "files.completeUploadExternal",
 }
+# Acting on an existing message: only in the conversation this turn is in. Elsewhere it
+# would edit coolton's answer to someone else, or unpin in a channel the requester can't see.
+_CURRENT_CONVERSATION_METHODS = {"chat.update", "pins.add", "pins.remove", "reactions.remove"}
+_INTERACTIVE_TYPES = {
+    "button", "checkboxes", "datepicker", "datetimepicker", "timepicker", "radio_buttons", "overflow",
+    "static_select", "external_select", "users_select", "conversations_select", "channels_select",
+    "multi_static_select", "multi_external_select", "multi_users_select", "multi_conversations_select",
+    "multi_channels_select", "plain_text_input", "email_text_input", "url_text_input", "number_input",
+    "rich_text_input", "file_input", "workflow_button",
+}
+
+
+def _has_interactive_element(value) -> bool:
+    """Whether posted blocks (or legacy attachments) hold a control whose click reaches coolton's
+    action handlers: anything interactive except a button that only opens a url."""
+    if isinstance(value, str):
+        import json
+
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return False
+    if isinstance(value, list):
+        return any(_has_interactive_element(v) for v in value)
+    if not isinstance(value, dict):
+        return False
+    kind = value.get("type")
+    # A url button still sends its action_id to coolton when clicked: only "link_" ones are inert.
+    link = kind == "button" and value.get("url") and str(value.get("action_id") or "link_").startswith("link_")
+    if kind in _INTERACTIVE_TYPES and not link:
+        return True
+    if "actions" in value and isinstance(value["actions"], list) and kind != "actions":
+        # A legacy attachment's actions are interactive unless they're url links.
+        if any(isinstance(a, dict) and not a.get("url") for a in value["actions"]):
+            return True
+    return any(_has_interactive_element(v) for k, v in value.items() if isinstance(v, (list, dict)))
+
+
 # Content reads that are metadata only, which RFC 2i tags never restrict.
 _METADATA_READS = {"conversations.info", "conversations.members"}
 
@@ -224,6 +262,12 @@ def check_api_call(method: str, params: dict, current_channel_id: str, requester
                 f"Error: {method} refused for {channel or 'that channel'}: it must be a public channel or the "
                 f"one this conversation is in ({denied})"
             )
+    if method in _CURRENT_CONVERSATION_METHODS and channel != current_channel_id:
+        return (f"Error: {method} only works in the conversation you're in ({current_channel_id}), "
+                "not on messages elsewhere.")
+    if _has_interactive_element(params.get("blocks")) or _has_interactive_element(params.get("attachments")):
+        return ("Error: blocks you post can only have link buttons (with a url): another button or input "
+                "would be handled as one of coolton's own.")
     if method == "files.completeUploadExternal" and "blocks" in params:
         return "Error: files.completeUploadExternal can't take blocks here; put the message in initial_comment."
     if method == "workflows.featured.list":
@@ -293,6 +337,22 @@ def fetch_file_info(file_id: str, token: str) -> tuple[dict | None, str | None]:
     if not data.get("ok"):
         return None, data.get("error", "unknown")
     return data.get("file") or {}, None
+
+
+def file_edit_error(file_id: str, current_channel_id: str) -> str | None:
+    """None if a canvas or list may be edited from this conversation: it's shared in it.
+    Being readable (shared in some public channel) isn't enough to edit it. Fails closed."""
+    token = os.environ.get("SLACK_USER_TOKEN") or os.environ.get("SLACK_BOT_TOKEN", "")
+    info, error = fetch_file_info(file_id, token)
+    if info is None:
+        return f"couldn't verify file {file_id} is shared here ({error}); refusing."
+    shares = info.get("shares") or {}
+    shared_in = set(shares.get("public") or {}) | set(shares.get("private") or {})
+    for key in ("channels", "groups", "ims"):
+        shared_in.update(info.get(key) or [])
+    if current_channel_id and current_channel_id in shared_in:
+        return None
+    return "that canvas or list isn't shared in this conversation, so it's not yours to edit from here."
 
 
 def file_read_error(file_id: str, current_channel_id: str, requester_id: str) -> str | None:

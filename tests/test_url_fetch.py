@@ -95,6 +95,26 @@ def test_pdf_text_is_extracted():
     assert url_fetch.pdf_to_text(buf.getvalue(), 1000).startswith("(1 pages)")
 
 
+def test_a_charset_that_doesnt_exist_is_read_as_utf8(monkeypatch):
+    """`charset=404` raised LookupError out of the tool: the provider loop read the "404"
+    in it as the model's own error and marked providers dead for everyone."""
+    class Response:
+        status_code = 200
+        headers = {"content-type": "text/plain; charset=404"}
+        encoding = "404"
+        is_redirect = False
+        url = "https://example.com/x"
+
+        def iter_content(self, chunk_size):
+            yield "héllo".encode()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(url_fetch.requests.Session, "get", lambda self, url, **kw: Response())
+    assert url_fetch.fetch_directly("https://example.com/x", 100).endswith("héllo")
+
+
 def test_fetch_url_uses_exa_first_and_falls_back_to_a_direct_fetch(monkeypatch):
     monkeypatch.setattr(web_search, "_fetch_with_exa", lambda url, n: "No content found at x")
     with patch.object(url_fetch, "fetch_directly", return_value="# Page\nURL: x\n\nhello") as direct:

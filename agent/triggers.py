@@ -408,7 +408,8 @@ def _watch_refusal(trigger: dict) -> str | None:
 
 def create_watch(client, user_id: str, origin_channel: str, origin_thread: str, channel: str, kind: str,
                  prompt: str, sender: str = "humans", keywords: list[str] | None = None, emoji: str = "",
-                 preflight: str = "", hourly_cap: int = DEFAULT_HOURLY_CAP, reply_in_thread: bool = False) -> str:
+                 preflight: str = "", hourly_cap: int = DEFAULT_HOURLY_CAP, reply_in_thread: bool = False,
+                 admin=None) -> str:
     """Set up a standing channel watch; returns what the tool reports, which spells out
     the exact filter so the person can check it."""
     from agent.admin_alerts import is_admin
@@ -472,7 +473,7 @@ def create_watch(client, user_id: str, origin_channel: str, origin_thread: str, 
     if reply_in_thread:
         from agent import rfc_tags
 
-        if not (is_admin(user_id) or (info.get("creator") and info.get("creator") == user_id)):
+        if not ((info.get("creator") and info.get("creator") == user_id) or (admin or (lambda: is_admin(user_id)))()):
             return ("Error: only the channel's creator or a coolton admin can have coolton answer in the "
                     "threads of a channel's messages. Leave reply_in_thread off and coolton reports here.")
         if rfc_tags.subscription_error(channel_id):

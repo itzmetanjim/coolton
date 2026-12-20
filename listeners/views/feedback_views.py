@@ -53,6 +53,10 @@ def handle_feedback_submit(ack, body, client, context, logger):
         message_ts = metadata["message_ts"]
         feedback_value = metadata["feedback_value"]
         user_id = context.user_id
+        from agent.ban_store import is_banned
+
+        if is_banned(user_id):
+            return
         comment = (
             body["view"]["state"]["values"]
             .get("comment", {})
@@ -81,11 +85,8 @@ def handle_feedback_submit(ack, body, client, context, logger):
             text += f" on {link}"
         text += f":\n{comment}" if comment else "\n(no comment)"
 
-        notify_admin(
-            text,
-            dedupe_key=f"feedback:{channel_id}:{message_ts}:{user_id}:{feedback_value}",
-            min_interval_seconds=5,
-        )
+        # One DM per person per 30 s, however many replies they rate (it's still stored).
+        notify_admin(text, dedupe_key=f"feedback:{user_id}", min_interval_seconds=30)
 
         client.chat_postEphemeral(
             channel=channel_id,

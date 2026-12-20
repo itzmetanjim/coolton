@@ -107,8 +107,15 @@ def test_im_done_wakes_coolton_from_its_wait_and_keeps_control_on(monkeypatch, t
     scheduler.create_wait("U1", "C4", "4.4", "the person to solve the CAPTCHA", 30)
     scheduler.create_wait("U1", "C5", "5.5", "something else", 30)
 
+    monkeypatch.setenv("COOLTON_WEB_SECRET", "s")
+    from agent import signing
+    value = signing.sign(human_control.DONE_PURPOSE, {"c": "C4", "t": "4.4", "u": "U1"})
     respond = Mock()
-    handle_human_control_done(Mock(), {"actions": [{"value": "C4|4.4"}]}, respond)
+    # A forged value, or someone other than the person it was sent to, wakes nothing.
+    handle_human_control_done(Mock(), {"actions": [{"value": "C4|4.4"}], "user": {"id": "U1"}}, respond)
+    handle_human_control_done(Mock(), {"actions": [{"value": value}], "user": {"id": "U2"}}, respond)
+    assert woken == []
+    handle_human_control_done(Mock(), {"actions": [{"value": value}], "user": {"id": "U1"}}, respond)
 
     assert len(woken) == 1 and woken[0][1:3] == ("C4", "4.4")
     assert "I'm done" in woken[0][5] and "the person to solve the CAPTCHA" in woken[0][5]

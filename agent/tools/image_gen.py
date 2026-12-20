@@ -178,6 +178,7 @@ def _edit_via_chat_completions(api_key: str, base_url: str, model: str, prompt: 
             json={"model": model, "modalities": ["image", "text"], "messages": [{"role": "user", "content": content}]},
             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
             timeout=120,
+            allow_redirects=False,
         )
         res = response.json()
     except Exception as e:
@@ -209,6 +210,9 @@ def _generate_openai_compatible(api_key: str, base_url: str, model: str, prompt:
             json=payload,
             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
             timeout=90,
+            # Someone's own endpoint (BYOK) is checked when it's saved: a redirect could then
+            # send this POST (and their key) to a server inside coolton's network.
+            allow_redirects=False,
         )
         res = response.json()
         if "data" not in res:

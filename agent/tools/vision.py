@@ -33,11 +33,21 @@ def download_attached_images(client, files, max_images: int = 4, max_bytes: int 
         url = f.get("url_private_download") or f.get("url_private")
         if not url or not is_slack_host(url):  # the request carries the bot token
             continue
+        if (f.get("size") or 0) > max_bytes:
+            continue
         try:
-            resp = requests.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=30)
-            if resp.status_code != 200 or len(resp.content) > max_bytes:
+            # Streamed and cut off at the cap: a huge file never sits in memory whole.
+            with requests.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=30, stream=True) as resp:
+                if resp.status_code != 200:
+                    continue
+                data = bytearray()
+                for chunk in resp.iter_content(chunk_size=65536):
+                    data += chunk
+                    if len(data) > max_bytes:
+                        break
+            if len(data) > max_bytes:
                 continue
-            images.append({"data": resp.content, "media_type": mimetype, "name": name})
+            images.append({"data": bytes(data), "media_type": mimetype, "name": name})
         except requests.RequestException:
             continue
     return images

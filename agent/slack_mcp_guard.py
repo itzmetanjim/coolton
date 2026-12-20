@@ -6,9 +6,10 @@ cooltonUser, so each call goes through the same rules as coolton's own Slack
 tools:
 
 - reads of a channel, thread, file, canvas, or list follow agent.slack_access
-  (the current conversation, or public channels/files, only), and so do edits
-  of an existing canvas or list, except that a canvas or list coolton created stays
-  usable from that conversation and by whoever asked for it (agent.created_slack_files);
+  (the current conversation, or public channels/files, only). Edits of an existing
+  canvas or list are narrower: only one shared in the current conversation, or one
+  coolton created for that conversation or for whoever asked (agent.created_slack_files),
+  since a canvas shared in some other public channel is that channel's to edit;
 - listing or searching channels only ever covers public ones (cooltonUser's own
   private channels and DMs aren't anyone else's to know about);
 - creating a channel goes through slack_api_call's conversations.create instead,
@@ -62,6 +63,8 @@ _FILE_READ_TOOLS = {
     "slack_update_list_record": "list_id",
 }
 
+_FILE_EDIT_TOOLS = {"slack_update_canvas", "slack_update_list", "slack_add_list_record", "slack_update_list_record"}
+
 _FILE_CREATE_TOOLS = {"slack_create_canvas", "slack_create_list"}
 
 # Coolton's own argument on slack_create_canvas; the Slack server never sees it.
@@ -83,7 +86,7 @@ _CHANNEL_LISTING_TOOLS = {
 
 def guard_args(name: str, args: dict[str, Any], deps: Any) -> tuple[dict[str, Any] | None, str | None]:
     """(args to call the tool with, None), or (None, error to return instead)."""
-    from agent.slack_access import channel_read_error, file_read_error
+    from agent.slack_access import channel_read_error, file_edit_error, file_read_error
 
     current = getattr(deps, "channel_id", "") or ""
     if name in BLOCKED_SLACK_MCP_TOOLS:
@@ -115,7 +118,10 @@ def guard_args(name: str, args: dict[str, Any], deps: Any) -> tuple[dict[str, An
         file_id = str(args.get(_FILE_READ_TOOLS[name]) or "")
         if not file_id:
             return None, f"Error: {name} needs an explicit {_FILE_READ_TOOLS[name]} (looking one up by name isn't allowed)."
-        denied = file_read_error(file_id, current, getattr(deps, "user_id", "") or "")
+        if name in _FILE_EDIT_TOOLS:
+            denied = file_edit_error(file_id, current)
+        else:
+            denied = file_read_error(file_id, current, getattr(deps, "user_id", "") or "")
         if denied and not created_for(file_id, current, attribution_user_id(deps)):
             return None, f"Error: {name} refused — {denied}"
 

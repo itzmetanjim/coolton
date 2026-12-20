@@ -9,6 +9,11 @@ logger = logging.getLogger(__name__)
 
 def handle_fallback_cache_clear(ack: Ack, client: WebClient, context: BoltContext):
     ack()
+    from agent.admin_alerts import is_admin
+
+    # Global, and the re-probe makes a real model call to every provider.
+    if not is_admin(context.user_id):
+        return
     try:
         from agent.fallback_cache import clear_cache
         clear_cache()

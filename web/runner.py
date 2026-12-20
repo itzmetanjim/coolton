@@ -146,6 +146,7 @@ def _run_turn(
 ) -> None:
     from listeners.events.turn import run_agent_turn
     from web import conversation_log as log
+    from web.conversations import ATTACHMENTS_DIR
 
     surface = WebSurface(conversation_id, user_id)
     surface.set_target_message(message_seq)
@@ -158,7 +159,7 @@ def _run_turn(
             images = []
             for a in image_attachments:
                 try:
-                    path = os.path.join("web_attachments", a["id"])
+                    path = os.path.join(ATTACHMENTS_DIR, a["id"])
                     with open(path, "rb") as f:
                         images.append({"data": f.read(), "media_type": a["media_type"], "name": a.get("name", a["id"])})
                 except OSError:

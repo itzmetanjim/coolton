@@ -18,7 +18,8 @@ _LOCK = threading.Lock()
 
 def _load() -> dict:
     data = load_json(_STORE_PATH)
-    return {"consents": data.get("consents", {}), "pending": data.get("pending", {})}
+    return {"consents": data.get("consents", {}), "pending": data.get("pending", {}),
+            "opted_out": data.get("opted_out", {})}
 
 
 def _save(data: dict) -> None:
@@ -26,6 +27,11 @@ def _save(data: dict) -> None:
 
 
 def user_is_in_policy_channel(client, user_id: str) -> bool:
+    """Whether being in #coolton counts as their consent: not once they've opted out,
+    which only opting in again (or joining the channel again) undoes."""
+    with _LOCK:
+        if user_id in _load()["opted_out"]:
+            return False
     try:
         cursor = None
         while True:
@@ -56,31 +62,55 @@ def record_consent(user_id: str, joined_policy_channel: bool = False) -> None:
             "timestamp": time.time(),
             "joined_policy_channel": joined_policy_channel,
         }
+        data["opted_out"].pop(user_id, None)
         _save(data)
 
 
-def revoke_consent(user_id: str) -> None:
+def revoke_consent(user_id: str, opted_out: bool = False) -> None:
+    """`opted_out`: they asked to opt out, so still being in #coolton doesn't count as
+    consent any more (user_is_in_policy_channel). Leaving the channel isn't that."""
     with _LOCK:
         data = _load()
         data["consents"].pop(user_id, None)
+        if opted_out:
+            data["opted_out"][user_id] = time.time()
         _save(data)
 
 
-def save_pending(payload: dict) -> str:
-    pending_id = uuid.uuid4().hex
+# An unanswered opt-in prompt is forgotten after a week; a person gets at most one new
+# prompt per PROMPT_EVERY_SECONDS, however many messages they send meanwhile.
+PENDING_TTL_SECONDS = 7 * 24 * 3600
+PROMPT_EVERY_SECONDS = 10 * 60
+
+
+def save_pending(payload: dict) -> str | None:
+    """A new opt-in prompt's id, or None if this person was prompted in the last
+    PROMPT_EVERY_SECONDS (no new prompt)."""
+    now = time.time()
     with _LOCK:
         data = _load()
-        data["pending"][pending_id] = {**payload, "created_at": time.time()}
+        data["pending"] = {pid: p for pid, p in data["pending"].items()
+                           if now - p.get("created_at", 0) < PENDING_TTL_SECONDS}
+        if any(p.get("user_id") == payload.get("user_id") and now - p.get("created_at", 0) < PROMPT_EVERY_SECONDS
+               for p in data["pending"].values()):
+            _save(data)
+            return None
+        pending_id = uuid.uuid4().hex
+        data["pending"][pending_id] = {**payload, "created_at": now}
         _save(data)
     return pending_id
 
 
-def pop_pending(pending_id: str) -> dict | None:
+def pop_pending(pending_id: str, user_id: str) -> dict | None:
+    """The prompt, removed, if it's `user_id`'s: anyone can click a prompt posted in a
+    thread, and someone else's click mustn't use it up."""
     with _LOCK:
         data = _load()
-        payload = data["pending"].pop(pending_id, None)
-        if payload is not None:
-            _save(data)
+        payload = data["pending"].get(pending_id)
+        if payload is None or payload.get("user_id") != user_id:
+            return None
+        del data["pending"][pending_id]
+        _save(data)
         return payload
 
 
@@ -130,6 +160,8 @@ def ensure_consent(
         "user_id": user_id, "channel_id": channel_id, "thread_ts": thread_ts,
         "message_ts": message_ts,
     })
+    if pending_id is None:  # prompted a moment ago: don't post another
+        return False
     text, blocks = f"you need to opt in to the Coolton policy: {POLICY_URL}", build_opt_in_blocks(pending_id)
     try:
         say(text=text, blocks=blocks, thread_ts=thread_ts or None)

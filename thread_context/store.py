@@ -131,6 +131,11 @@ class ConversationStore:
             return None
         return {"messages": messages, "last_seen_ts": entry.get("last_seen_ts")}
 
+    def hold(self, channel_id: str, thread_ts: str):
+        """Hold a thread's history for a read-modify-write (get_history, then set_history),
+        so a turn saving at the same moment isn't lost. Re-entrant."""
+        return self._locks.hold((channel_id, thread_ts))
+
     def get_history(self, channel_id: str, thread_ts: str) -> list[ModelMessage] | None:
         """Retrieve conversation history for a thread.
 

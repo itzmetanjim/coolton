@@ -187,22 +187,23 @@ def _note_in_transcript(channel_id: str, thread_ts: str, record_header: str, can
 
     from thread_context import conversation_store
 
-    stored = conversation_store.get_history(channel_id, thread_ts) or []
-    changed = False
-    messages = []
-    for message in stored:
-        if not changed and isinstance(message, ModelRequest):
-            parts = []
-            for part in message.parts:
-                if (not changed and isinstance(part, UserPromptPart) and isinstance(part.content, str)
-                        and part.content.startswith(record_header)):
-                    part = replace(part, content=f"{part.content}\n[huddle notes canvas: {canvas_id}]")
-                    changed = True
-                parts.append(part)
-            message = replace(message, parts=parts)
-        messages.append(message)
-    if changed:
-        conversation_store.set_history(channel_id, thread_ts, messages)
+    with conversation_store.hold(channel_id, thread_ts):
+        stored = conversation_store.get_history(channel_id, thread_ts) or []
+        changed = False
+        messages = []
+        for message in stored:
+            if not changed and isinstance(message, ModelRequest):
+                parts = []
+                for part in message.parts:
+                    if (not changed and isinstance(part, UserPromptPart) and isinstance(part.content, str)
+                            and part.content.startswith(record_header)):
+                        part = replace(part, content=f"{part.content}\n[huddle notes canvas: {canvas_id}]")
+                        changed = True
+                    parts.append(part)
+                message = replace(message, parts=parts)
+            messages.append(message)
+        if changed:
+            conversation_store.set_history(channel_id, thread_ts, messages)
 
 
 def post_notes(client, channel_id: str, thread_ts: str, requester_id: str, lines: list[str],
@@ -227,6 +228,7 @@ def _post_notes(client, channel_id: str, thread_ts: str, requester_id: str, line
     from agent.ban_store import is_banned
     from agent.canvas_sharing import share_new_canvas
     from agent.created_slack_files import remember
+    from agent.background_jobs_poller import AUTOMATED_USER_ID
     from agent.deps import AgentDeps
     from agent.redact import redact
     from agent.writing_style import strip_em_dashes
@@ -237,8 +239,11 @@ def _post_notes(client, channel_id: str, thread_ts: str, requester_id: str, line
     if not token:
         logger.info("No huddle notes: SLACK_USER_TOKEN isn't configured")
         return None
-    deps = AgentDeps(client=client, user_id=requester_id, channel_id=channel_id, thread_ts=thread_ts,
-                     message_ts=thread_ts, run_started_at=time.time(), request_text="huddle notes")
+    # Everyone's words go to the summarizer: run as no one, so it never uses the requester's
+    # own (BYOK) endpoint, on their behalf for the budget.
+    deps = AgentDeps(client=client, user_id=AUTOMATED_USER_ID, on_behalf_of=requester_id, channel_id=channel_id,
+                     thread_ts=thread_ts, message_ts=thread_ts, run_started_at=time.time(),
+                     request_text="huddle notes")
     try:
         usage_budget.check_turn(deps)
     except usage_budget.OverBudget:

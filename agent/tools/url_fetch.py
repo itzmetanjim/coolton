@@ -14,6 +14,7 @@ actually reaches (_GuardedHTTPConnection), for every redirect hop.
 
 from __future__ import annotations
 
+import codecs
 import io
 import ipaddress
 import re
@@ -194,6 +195,10 @@ def fetch_directly(url: str, max_characters: int = 8000) -> str:
     kind = content_type.split(";")[0].strip().lower()
     # requests assumes Latin-1 for text with no charset; the web is UTF-8 by default now.
     encoding = response.encoding if "charset=" in content_type.lower() else "utf-8"
+    try:
+        codecs.lookup(encoding or "utf-8")
+    except LookupError:  # the server names a charset that doesn't exist
+        encoding = "utf-8"
     where = f"URL: {current}" + (f" (redirected from {url})" if current != url else "")
     if kind == "application/pdf" or data[:5] == b"%PDF-":
         try:

@@ -18,7 +18,7 @@ def test_opt_in_confirms_without_replaying_the_message(monkeypatch):
     """Opting in must not re-run the message that triggered the consent
     prompt through the agent — that was a surprising side effect. Just a
     quiet confirmation the user can act on themselves."""
-    monkeypatch.setattr("listeners.actions.policy_actions.pop_pending", lambda pid: _pending())
+    monkeypatch.setattr("listeners.actions.policy_actions.pop_pending", lambda pid, uid: _pending())
     monkeypatch.setattr("listeners.actions.policy_actions.record_consent", lambda *a, **k: None)
     monkeypatch.setattr("listeners.actions.policy_actions.clear_pending_for_user", lambda uid: None)
 
@@ -42,7 +42,7 @@ def test_opt_in_reports_error_instead_of_crashing_on_failure(monkeypatch):
     """pop_pending already removed the request before anything else runs, so a
     failure downstream must not propagate unhandled — the user needs to be told
     something went wrong, not get silence with their opt-in in an unknown state."""
-    monkeypatch.setattr("listeners.actions.policy_actions.pop_pending", lambda pid: _pending())
+    monkeypatch.setattr("listeners.actions.policy_actions.pop_pending", lambda pid, uid: _pending())
     monkeypatch.setattr("listeners.actions.policy_actions.record_consent", lambda *a, **k: None)
     monkeypatch.setattr("listeners.actions.policy_actions.clear_pending_for_user", lambda uid: None)
 
@@ -62,7 +62,7 @@ def test_opt_in_reports_error_instead_of_crashing_on_failure(monkeypatch):
 
 
 def test_opt_in_join_invites_to_policy_channel(monkeypatch):
-    monkeypatch.setattr("listeners.actions.policy_actions.pop_pending", lambda pid: _pending())
+    monkeypatch.setattr("listeners.actions.policy_actions.pop_pending", lambda pid, uid: _pending())
     record_consent = Mock()
     monkeypatch.setattr("listeners.actions.policy_actions.record_consent", record_consent)
     monkeypatch.setattr("listeners.actions.policy_actions.clear_pending_for_user", lambda uid: None)
@@ -83,7 +83,8 @@ def test_opt_in_join_invites_to_policy_channel(monkeypatch):
 
 
 def test_opt_in_ignores_mismatched_user(monkeypatch):
-    monkeypatch.setattr("listeners.actions.policy_actions.pop_pending", lambda pid: _pending())
+    monkeypatch.setattr("listeners.actions.policy_actions.pop_pending",
+                        lambda pid, uid: _pending() if uid == "U1" else None)
     client = Mock()
     logger = Mock()
     ack = Mock()

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 
 import requests
 
@@ -36,6 +37,9 @@ _CHANGES = {
 NOTICE_FIRST_METHODS = {"conversations.archive"}
 # Methods whose notice is posted once the call succeeds.
 NOTICE_METHODS = (set(_CHANGES) | {"conversations.invite", "conversations.kick"}) - NOTICE_FIRST_METHODS
+
+
+_USER_ID = re.compile(r"[UW][A-Z0-9]+")
 
 
 def _who(requester_id: str) -> str:
@@ -62,14 +66,15 @@ def notice_for(method: str, params: dict, result: dict, requester_id: str) -> tu
         users = params.get("users") or ""
         if isinstance(users, str):
             users = users.split(",")
-        users = [u.strip() for u in users if isinstance(u, str) and u.strip()]
+        # Only real user ids: anything else would be posted as is ("x> <!channel" pings everyone).
+        users = [u.strip() for u in users if isinstance(u, str) and _USER_ID.fullmatch(u.strip())]
         if not users:
             return None
         verb = "was" if len(users) == 1 else "were"
         return channel, f"{_mentions(users)} {verb} invited here by {who}."
     if method == "conversations.kick":
         user = params.get("user")
-        if not isinstance(user, str) or not user.strip():
+        if not isinstance(user, str) or not _USER_ID.fullmatch(user.strip()):
             return None
         return channel, f"<@{user.strip()}> was removed from this channel by {who}."
     template = _CHANGES.get(method)

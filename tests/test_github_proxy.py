@@ -552,8 +552,11 @@ def test_forbidden_calls_cant_be_disguised():
     import json
 
     api = "https://api.github.com"
+    # requests resolves dot segments before sending: /repos/o/x/../r reaches GitHub as /repos/o/r.
     for method, path in (("DELETE", "/REPOS/o/r"), ("PUT", "/repos/o/r%2Fcollaborators/x"),
-                         ("PUT", "//repos/o/r/collaborators/x"), ("delete", "/repos/o/r")):
+                         ("PUT", "//repos/o/r/collaborators/x"), ("delete", "/repos/o/r"),
+                         ("DELETE", "/repos/o/x/../r"), ("DELETE", "/repos/o/x/%2e%2e/r"),
+                         ("POST", "/user/x/../keys"), ("POST", "/x/../graphql")):
         assert gp._forbidden_reason(method, api + path, None), path
     escaped = '{"query": "mutation{\\u0061rchiveRepository(input:{repositoryId:\\"x\\"}){clientMutationId}}"}'
     assert "archiveRepository" not in escaped

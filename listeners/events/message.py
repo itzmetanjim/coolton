@@ -208,7 +208,10 @@ def handle_message(
         return
     if not is_dm and huddle.session_for(channel_id, thread_ts) is not None:
         pass_to_private_hooks(event)
-        if not held_by_private_hooks(client, event, channel_id, thread_ts):
+        # A !btw question is for its asker only: not the call's chat (or its transcript and notes).
+        if (question := parse_btw(text, bot_id)) is not None:
+            handle_btw(client, say, event, channel_id, thread_ts, user_id, question, is_dm=False)
+        elif not held_by_private_hooks(client, event, channel_id, thread_ts):
             huddle.route_chat(channel_id, thread_ts, user_id, text)
         return
 

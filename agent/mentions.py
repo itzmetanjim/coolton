@@ -56,7 +56,8 @@ def defuse_args(value):
         return _defuse_string(value)
     if isinstance(value, dict):
         value = _group_element_as_text(value)
-        return {k: defuse_args(v) for k, v in value.items() if k != "link_names"}
+        # link_names and parse=full turn a plain "@channel" into a ping.
+        return {k: defuse_args(v) for k, v in value.items() if k not in ("link_names", "parse")}
     if isinstance(value, list):
         return [defuse_args(v) for v in value]
     return value

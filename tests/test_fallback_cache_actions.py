@@ -18,10 +18,13 @@ def test_clear_triggers_immediate_background_refresh(monkeypatch):
     client = Mock()
     context = Mock()
     context.user_id = "U1"
+    handle_fallback_cache_clear(ack, client, context)  # not an admin: nothing happens
+    assert not clear_mock.called
 
+    context.user_id = "UADMIN1"
     handle_fallback_cache_clear(ack, client, context)
 
-    ack.assert_called_once()
+    assert ack.call_count == 2
     clear_mock.assert_called_once()
     client.chat_postEphemeral.assert_called_once()
 
@@ -48,7 +51,7 @@ def test_clear_does_not_block_on_the_refresh(monkeypatch):
     ack = Mock()
     client = Mock()
     context = Mock()
-    context.user_id = "U1"
+    context.user_id = "UADMIN1"
 
     start = time.time()
     handle_fallback_cache_clear(ack, client, context)
@@ -76,7 +79,7 @@ def test_refresh_failure_after_clear_is_caught_and_logged(monkeypatch):
     ack = Mock()
     client = Mock()
     context = Mock()
-    context.user_id = "U1"
+    context.user_id = "UADMIN1"
 
     handle_fallback_cache_clear(ack, client, context)  # must not raise
     assert logged.wait(timeout=2)

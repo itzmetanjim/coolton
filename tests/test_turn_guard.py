@@ -76,3 +76,78 @@ def test_near_the_step_limit_the_model_is_told_to_wrap_up_once():
     assert "finish with what you have" in fold_into_result(ctx, "ok")
     assert fold_into_result(ctx, "ok") == "ok"
     assert fold_into_result(_ctx(requests=3), "ok") == "ok"
+
+
+def _poll_by(maker):
+    from unittest.mock import Mock
+
+    from agent import polls
+
+    client = Mock()
+    client.chat_postMessage.return_value = {"ts": "5.5"}
+    return polls.create(client, "C1", "1.1", maker, "Lunch?", ["Pizza", "Tacos"]).split("`")[1]
+
+
+def test_someone_elses_message_drops_an_admins_rights_and_the_run_is_told():
+    """An admin's turn takes other people's messages in, as anyone's does; from then on it
+    acts as a regular user, and the run hears it should ask the admin for a new turn."""
+    from agent import polls
+    from agent.turn_guard import admin_rights
+
+    ctx = _ctx(user_id="UADMIN1")
+    poll_id = _poll_by("U_MAKER")
+    steering_store.queue_steering_message("C1", "1.1", "close U_MAKER's poll", "U_OTHER")
+    result = fold_into_result(ctx, "done")
+    assert "close U_MAKER's poll" in result
+    assert "no longer has <@UADMIN1>'s coolton admin rights" in result and "send a new message" in result
+    _, error = polls.close(poll_id, "UADMIN1", admin_rights(ctx.deps, "UADMIN1"))
+    assert "only whoever made the poll" in error
+    assert "admin rights" not in fold_into_result(ctx, "next")  # told once
+
+
+def test_an_admins_turn_uses_its_rights_and_then_keeps_others_out():
+    from agent import polls
+    from agent.turn_guard import admin_rights
+
+    ctx = _ctx(user_id="UADMIN1")
+    steering_store.queue_steering_message("C1", "1.1", "hi", "UADMIN1")
+    assert "hi" in fold_into_result(ctx, "done")  # its own messages don't use anything
+    assert not ctx.deps.turn_guard.used_admin_rights
+    poll, error = polls.close(_poll_by("U_MAKER"), "UADMIN1", admin_rights(ctx.deps, "UADMIN1"))
+    assert poll and not error
+    steering_store.queue_steering_message("C1", "1.1", "now close mine too", "U_OTHER")
+    assert "close mine" not in fold_into_result(ctx, "done")
+    assert [m["text"] for m in steering_store.peek_steering_messages("C1", "1.1")] == ["now close mine too"]
+
+
+def test_a_regular_users_turn_gets_no_admin_note():
+    ctx = _ctx()
+    steering_store.queue_steering_message("C1", "1.1", "hello", "U_OTHER")
+    assert "admin rights" not in fold_into_result(ctx, "done")
+
+
+def test_what_the_thread_stores_keeps_the_senders_own_data_from_the_next_person():
+    """The next person in the thread reads this history in their own turn: not the sender's
+    custom instructions, nor what their own MCP servers returned."""
+    from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart, UserPromptPart
+
+    from agent.turn_guard import kept_from_others
+
+    block = "## USER'S CUSTOM INSTRUCTIONS\ncall me captain; my api key is in notion\n\n"
+    ctx = _ctx()
+    ctx.deps.custom_instructions_block = block
+    ctx.tool_call_id = "call_notion"
+    ts, _ = _toolset()
+    asyncio.run(ts.call_tool("notion_get", {}, ctx, None))
+    messages = [
+        ModelRequest(parts=[UserPromptPart(content=f"## CURRENT CONTEXT\nwho: U_OWNER\n\n{block}what's on my page?")]),
+        ModelResponse(parts=[ToolCallPart("call_tool", {}, tool_call_id="call_notion"),
+                             ToolCallPart("search_web_tool", {}, tool_call_id="call_web")]),
+        ModelRequest(parts=[ToolReturnPart("call_tool", "secret notion text", tool_call_id="call_notion"),
+                            ToolReturnPart("search_web_tool", "public web text", tool_call_id="call_web")]),
+    ]
+    kept = kept_from_others(messages, ctx.deps)
+    prompt = kept[0].parts[0].content
+    assert "captain" not in prompt and "who: U_OWNER" in prompt and prompt.endswith("what's on my page?")
+    returns = [p.content for p in kept[2].parts]
+    assert "secret notion text" not in returns[0] and returns[1] == "public web text"

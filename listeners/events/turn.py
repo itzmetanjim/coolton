@@ -198,7 +198,7 @@ def run_agent_turn(
     `tips` False leaves the usage tip off the reply (_reply_tip says which turns get one).
     """
     from agent.ban_store import is_banned
-    if is_banned(user_id):
+    if is_banned(user_id) or (on_behalf_of and is_banned(on_behalf_of)):
         # The single choke point both Slack and the web UI funnel through, so
         # a ban applies everywhere at once rather than needing a check per
         # surface. No plan block, no active_runs tracking — this never starts
@@ -397,12 +397,17 @@ def run_agent_turn(
         # Store conversation history, turning older messages into observations first
         # once the thread has run long (see agent/observational_memory.py).
         all_messages = result.all_messages()
+        kept_messages = all_messages
+        if is_slack and not channel_id.startswith("D"):
+            # Others in the thread read this history in their own turns.
+            from agent.turn_guard import kept_from_others
+            kept_messages = kept_from_others(all_messages, deps)
         try:
             from agent.observational_memory import maybe_observe
-            stored_messages = maybe_observe(all_messages, deps)
+            stored_messages = maybe_observe(kept_messages, deps)
         except Exception:
             logger.exception("Observational memory failed; storing full history")
-            stored_messages = all_messages
+            stored_messages = kept_messages
         conversation_store.set_history(channel_id, thread_ts, stored_messages, last_seen_ts=message_ts)
         try:
             conversation_trace_store.write_from_slack(

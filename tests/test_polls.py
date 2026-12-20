@@ -21,8 +21,8 @@ def posted_poll(**kwargs):
     return client, result.split("`")[1]
 
 
-def click(client, poll_id, option, user):
-    body = {"user": {"id": user}, "channel": {"id": "C1"}, "message": {"thread_ts": "1.1"},
+def click(client, poll_id, option, user, message_ts="5.5"):
+    body = {"user": {"id": user}, "channel": {"id": "C1"}, "message": {"thread_ts": "1.1", "ts": message_ts},
             "actions": [{"value": f"{poll_id}:{option}"}]}
     handle_poll_vote(Mock(), body, client)
 
@@ -50,6 +50,8 @@ def test_votes_move_and_can_be_taken_back_and_the_message_updates():
     click(client, poll_id, 1, "U2")  # clicking your own vote takes it back
     assert "1 vote (100%)" in section_texts(client)[2]
     assert "Tacos: 1" in polls.results_text(poll_id)
+    click(client, poll_id, 0, "U3", message_ts="9.9")  # a copy of the button posted elsewhere
+    assert "Pizza: 0" in polls.results_text(poll_id)
 
 
 def test_multiple_choice_and_anonymous():

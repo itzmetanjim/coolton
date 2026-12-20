@@ -16,7 +16,10 @@ def handle_feedback_button(
     """Thumbs up/down on a response opens a modal for an optional comment,
     then DMs the admin the feedback plus a link to the message."""
     ack()
+    from agent.ban_store import is_banned
 
+    if is_banned(context.user_id):
+        return
     try:
         channel_id = context.channel_id
         message_ts = body["message"]["ts"]

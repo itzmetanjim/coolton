@@ -1,6 +1,8 @@
 import os
 import requests
 
+_MAX_PAGES = 30
+
 
 def summarize_thread(channel_id: str, thread_ts: str, user_token: str | None = None) -> str:
     """Summarize a Slack thread by fetching its messages and condensing them.
@@ -41,7 +43,9 @@ def _fetch_thread_messages(channel_id: str, thread_ts: str, token: str) -> list[
     all_messages = []
     cursor = None
 
-    while True:
+    # A channel's whole history can be huge: the newest few thousand messages are plenty
+    # to summarize, and Slack rate-limits a long paging run.
+    for _ in range(_MAX_PAGES):
         params = {"channel": channel_id, "limit": 100}
         if thread_ts:
             params["ts"] = thread_ts

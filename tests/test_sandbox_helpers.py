@@ -127,7 +127,6 @@ def test_recycling_dead_sandbox_revokes_its_github_proxy_token(sandbox_env, monk
     token gets cleaned up."""
     revoked = []
     monkeypatch.setattr(helpers_mod, "revoke_sandbox_token", lambda tok: revoked.append(tok))
-    monkeypatch.setattr(helpers_mod, "_proxy_cache", {})
 
     dead = _FakeSandbox("sbx-dead-revoke", exc=RuntimeError(_STALE))
     api = _FakeSandboxAPI(existing={"sbx-dead-revoke": dead})
@@ -136,7 +135,7 @@ def test_recycling_dead_sandbox_revokes_its_github_proxy_token(sandbox_env, monk
     helpers_mod.get_or_create_sandbox("C1", "1.1")
 
     assert revoked == ["tok-sbx-dead-revoke"]
-    assert "sbx-dead-revoke" not in helpers_mod._proxy_cache
+    assert helpers_mod._proxy_cache_get("sbx-dead-revoke") is None
 
 
 def test_non_stale_error_propagates(sandbox_env):
@@ -161,14 +160,14 @@ def test_kill_thread_sandbox_kills_and_cleans_up(sandbox_env, monkeypatch):
     tokens = sandbox_env(store_id="sbx-live", api=api)
     revoked = []
     monkeypatch.setattr(helpers_mod, "revoke_sandbox_token", lambda tok: revoked.append(tok))
-    monkeypatch.setattr(helpers_mod, "_proxy_cache", {"sbx-live": {"token": "tok-sbx-live"}})
+    helpers_mod._new_proxy_info("sbx-live")
 
     helpers_mod.kill_thread_sandbox("web", "convo-1")
 
     assert live.killed is True
     assert tokens == [("del", "web", "convo-1")]
     assert revoked == ["tok-sbx-live"]
-    assert "sbx-live" not in helpers_mod._proxy_cache
+    assert helpers_mod._proxy_cache_get("sbx-live") is None
 
 
 def test_kill_thread_sandbox_is_a_noop_with_nothing_stored(sandbox_env):
@@ -206,13 +205,31 @@ def test_an_old_proxy_token_is_replaced_before_its_used_again(sandbox_env, monke
     monkeypatch.setattr(helpers_mod, "issue_sandbox_token", lambda sid: next(issued))
     revoked = []
     monkeypatch.setattr(helpers_mod, "revoke_sandbox_token", revoked.append)
-    helpers_mod._proxy_cache.pop("sbx-live", None)
+    now = helpers_mod.time.time()
 
     assert helpers_mod.get_or_create_sandbox("C1", "1.1")[1]["token"] == "tok-1"
     assert helpers_mod.get_or_create_sandbox("C1", "1.1")[1]["token"] == "tok-1"  # still fresh
-    helpers_mod._proxy_cache["sbx-live"]["issued_at"] -= helpers_mod.TOKEN_REFRESH_AFTER_SECONDS + 1
+    monkeypatch.setattr(helpers_mod.time, "time", lambda: now + helpers_mod.TOKEN_REFRESH_AFTER_SECONDS + 1)
     assert helpers_mod.get_or_create_sandbox("C1", "1.1")[1]["token"] == "tok-2"
     assert revoked == []
+    # Both are still live on the proxy: killing the sandbox revokes both, even after a restart.
+    monkeypatch.setattr(helpers_mod, "get_thread_sandbox_id", lambda c, t: "sbx-live")
+    helpers_mod.kill_thread_sandbox("C1", "1.1")
+    assert revoked == ["tok-1", "tok-2"]
+
+
+def test_a_sandbox_that_fails_to_get_set_up_is_killed(sandbox_env, monkeypatch):
+    """It was never saved, so nothing would ever pause or kill it."""
+    api = _FakeSandboxAPI()
+    sandbox_env(api=api)
+
+    def no_token(sid):
+        raise RuntimeError("proxy admin API is down")
+
+    monkeypatch.setattr(helpers_mod, "issue_sandbox_token", no_token)
+    with pytest.raises(RuntimeError, match="admin API"):
+        helpers_mod.get_or_create_sandbox("C1", "1.1")
+    assert api.created[0].killed is True
 
 
 def test_per_thread_locks_are_dropped_once_nobody_holds_them():

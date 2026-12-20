@@ -642,11 +642,12 @@ def _format_ts(ts: float | None) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
-def list_scheduled_tasks(user_id: str, view_all: bool = False) -> str:
-    """List scheduled tasks. Non-admins only see their own."""
+def list_scheduled_tasks(user_id: str, view_all: bool = False, admin=None) -> str:
+    """List scheduled tasks. Non-admins only see their own. `admin`: whether an admin's
+    rights may be used, asked when needed (agent.turn_guard.admin_rights); default is_admin."""
     with scheduled_tasks_lock:
         data = _load_tasks()
-        if view_all and is_admin(user_id):
+        if view_all and (admin or (lambda: is_admin(user_id)))():
             tasks = data["tasks"]
         else:
             tasks = [t for t in data["tasks"] if t["user_id"] == user_id]
@@ -737,20 +738,20 @@ def cancel_reminder(user_id: str, reminder_id: str) -> str:
     return f"Cancelled reminder #{reminder_id}."
 
 
-def _get_owned_task(user_id: str, task_id: str) -> tuple[dict | None, str]:
+def _get_owned_task(user_id: str, task_id: str, admin=None) -> tuple[dict | None, str]:
     """Fetch a task by id, enforcing that the caller owns it (or is admin)."""
     with scheduled_tasks_lock:
         data = _load_tasks()
         task = next((t for t in data["tasks"] if t["id"] == task_id), None)
     if not task:
         return None, f"Error: No scheduled task with id '{task_id}'."
-    if task["user_id"] != user_id and not is_admin(user_id):
+    if task["user_id"] != user_id and not (admin or (lambda: is_admin(user_id)))():
         return None, "Error: You can only manage tasks you created."
     return task, ""
 
 
-def pause_scheduled_task(user_id: str, task_id: str) -> str:
-    task, err = _get_owned_task(user_id, task_id)
+def pause_scheduled_task(user_id: str, task_id: str, admin=None) -> str:
+    task, err = _get_owned_task(user_id, task_id, admin)
     if err:
         return err
     with scheduled_tasks_lock:
@@ -768,8 +769,8 @@ def pause_scheduled_task(user_id: str, task_id: str) -> str:
     return f"Paused scheduled task {task_id}."
 
 
-def resume_scheduled_task(user_id: str, task_id: str) -> str:
-    task, err = _get_owned_task(user_id, task_id)
+def resume_scheduled_task(user_id: str, task_id: str, admin=None) -> str:
+    task, err = _get_owned_task(user_id, task_id, admin)
     if err:
         return err
     if task.get("expires_at") and time.time() >= task["expires_at"]:
@@ -796,8 +797,8 @@ def resume_scheduled_task(user_id: str, task_id: str) -> str:
     return f"Resumed scheduled task {task_id}."
 
 
-def delete_scheduled_task(user_id: str, task_id: str) -> str:
-    task, err = _get_owned_task(user_id, task_id)
+def delete_scheduled_task(user_id: str, task_id: str, admin=None) -> str:
+    task, err = _get_owned_task(user_id, task_id, admin)
     if err:
         return err
     _remove_task(task_id)

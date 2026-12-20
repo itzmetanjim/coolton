@@ -120,6 +120,20 @@ def _isolated_subagent_transcripts(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_policy_consents(tmp_path, monkeypatch):
+    """Opt-in prompts are throttled per person (agent.policy_consent): one test's prompt
+    must not hold back the next test's."""
+    from agent import policy_consent
+    monkeypatch.setattr(policy_consent, "_STORE_PATH", tmp_path / "policy_consents.json")
+
+
+@pytest.fixture(autouse=True)
+def _isolated_sandbox_proxy_tokens(tmp_path, monkeypatch):
+    from agent import sandbox_helpers
+    monkeypatch.setattr(sandbox_helpers, "PROXY_TOKENS_FILE", str(tmp_path / "sandbox_proxy_tokens.json"))
+
+
+@pytest.fixture(autouse=True)
 def _isolated_leave_thread_store(tmp_path, monkeypatch):
     monkeypatch.setattr(leave_thread_store, "LEAVE_THREAD_STORE_FILE", str(tmp_path / "leave_thread_store.json"))
 

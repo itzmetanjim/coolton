@@ -471,15 +471,20 @@ def test_runtime_model_no_provider_raises(monkeypatch, clean_env):
 # ---------------------------------------------------------------------------
 
 
-def test_proxy_cache_capped(monkeypatch):
-    monkeypatch.setattr(helpers_mod, "_proxy_cache", {})
-    for i in range(300):
-        helpers_mod._proxy_cache_set(f"sandbox-{i}", {"token": f"t{i}"})
-    assert len(helpers_mod._proxy_cache) <= helpers_mod._PROXY_CACHE_MAX
-    # most recent survives
-    assert helpers_mod._proxy_cache_get("sandbox-299") == {"token": "t299"}
-    # the very first ones were evicted
-    assert helpers_mod._proxy_cache_get("sandbox-0") is None
+def test_proxy_tokens_outlive_a_restart_until_they_expire(monkeypatch):
+    """Saved, so a restart can still revoke and redact them; dropped once the proxy would
+    no longer honour them."""
+    from agent import redact
+
+    monkeypatch.setattr(helpers_mod, "issue_sandbox_token", lambda sid: f"proxy-token-for-{sid}")
+    helpers_mod._new_proxy_info("sandbox-1")
+    monkeypatch.setattr(redact, "_runtime_secrets", {})
+    monkeypatch.setattr(helpers_mod, "_proxy_tokens_redacted", False)  # a fresh process
+    assert helpers_mod._proxy_cache_get("sandbox-1")["token"] == "proxy-token-for-sandbox-1"
+    assert "proxy-token-for-sandbox-1" not in redact.redact("leaked proxy-token-for-sandbox-1")
+    later = helpers_mod.time.time() + helpers_mod._PROXY_TOKEN_TTL_SECONDS + 1
+    monkeypatch.setattr(helpers_mod.time, "time", lambda: later)
+    assert helpers_mod._proxy_cache_get("sandbox-1") is None
 
 
 # ---------------------------------------------------------------------------
@@ -732,7 +737,7 @@ def test_create_slack_bot_tool_rejects_malformed_json(monkeypatch):
 def test_update_slack_bot_manifest_tool_parses_json_string_manifest(monkeypatch):
     seen = {}
 
-    def fake_update(uuid, manifest, requester_id):
+    def fake_update(uuid, manifest, requester_id, admin=None):
         seen["uuid"] = uuid
         seen["manifest"] = manifest
         return "Manifest updated for app A123."
@@ -1613,6 +1618,28 @@ def test_wait_tool_forwards_deps_to_create_wait(monkeypatch):
     }
 
 
+def test_a_woken_turns_waits_and_tasks_belong_to_the_person_not_automated(monkeypatch, tmp_path):
+    """A turn woken after a wait runs as "AUTOMATED": what it creates must still be the
+    person's, or it escapes their budget and ban, and every woken turn could manage it."""
+    from agent import scheduler
+
+    monkeypatch.setattr(scheduler, "SCHEDULED_TASKS_FILE", str(tmp_path / "tasks.json"))
+    ctx = _run_ctx(Mock())
+    ctx.deps.user_id, ctx.deps.on_behalf_of = "AUTOMATED", "U_PERSON"
+    ctx.deps.halted_messages = ctx.deps.last_attempt_messages = None
+    waits = []
+    monkeypatch.setattr("agent.scheduler.create_wait", lambda user_id, *a: waits.append(user_id) or "w1")
+    with pytest.raises(agent_mod.HaltRun):
+        agent_mod.wait_tool(ctx, 30, "again")
+    assert waits == ["U_PERSON"]
+
+    agent_mod.create_scheduled_task_tool(ctx, "check the build", "0 * * * *", timezone="UTC")
+    assert [t["user_id"] for t in scheduler._load_tasks()["tasks"]] == ["U_PERSON"]
+    other = _run_ctx(Mock())
+    other.deps.user_id, other.deps.on_behalf_of = "AUTOMATED", "U_SOMEONE_ELSE"
+    assert "No scheduled tasks" in agent_mod.list_scheduled_tasks_tool(other)
+
+
 def test_wait_tool_returns_the_error_without_halting_the_turn(monkeypatch):
     ctx = _run_ctx(Mock())
     monkeypatch.setattr("agent.scheduler.create_wait", lambda *a: "Error: seconds must be positive.")
@@ -1719,19 +1746,26 @@ class _FakeSkillFiles:
         from types import SimpleNamespace
         from e2b import FileType
         return [
-            SimpleNamespace(path=f"{path}/{rel}", name=rel.rsplit("/", 1)[-1], type=FileType.FILE)
-            for rel, _content in self._file_entries.get(name, [])
+            SimpleNamespace(path=f"{path}/{rel}", name=rel.rsplit("/", 1)[-1], type=FileType.FILE, size=len(content))
+            for rel, content in self._file_entries.get(name, [])
         ]
 
     def read(self, path, format=None):
         for entry in self._entries:
             skill_root = f"{_SKILL_INSTALL_ROOT}/{entry.name}"
             if path == f"{skill_root}/SKILL.md" and entry.name in self._contents:
-                return self._contents[entry.name]
+                text = self._contents[entry.name]
+                return text.encode() if format == "bytes" else text
             for rel, content in self._file_entries.get(entry.name, []):
                 if path == f"{skill_root}/{rel}":
                     return content if format == "bytes" else content.decode()
         raise FileNotFoundError(path)
+
+    def get_info(self, path):
+        from types import SimpleNamespace
+        from e2b import FileType
+        data = self.read(path, format="bytes")
+        return SimpleNamespace(type=FileType.FILE, symlink_target=None, size=len(data))
 
 
 class _FakeSkillSandbox:

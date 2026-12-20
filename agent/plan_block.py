@@ -44,27 +44,31 @@ def fold_into_result(ctx, result):
     the thread while it was working (agent.steering_store) and, near the step limit, the
     wrap-up note (agent.turn_limits). Shared by the Slack and web hooks.
 
-    Per turn (agent.turn_guard): once a personal MCP tool has been used, only the requester's
-    own messages are folded in (other people's wait for a turn of their own); and folding in
-    someone else's message marks the turn, so personal MCP tools refuse from then on."""
+    Per turn (agent.turn_guard): once a personal MCP tool or admin rights have been used,
+    only the requester's own messages are folded in (other people's wait for a turn of their
+    own); and folding in someone else's message marks the turn, so personal MCP tools refuse
+    and admin rights drop from then on (the run is told when an admin's do)."""
     if not isinstance(result, str):
         return result  # a structured result can't carry text: the queue waits for the next one
-    from agent.turn_guard import guard_of
+    from agent.admin_alerts import is_admin
+    from agent.turn_guard import admin_rights_dropped_note, guard_of
     from agent.turn_limits import wrap_up_note
 
     deps = ctx.deps
     guard = guard_of(deps)
     senders = steering_senders(deps)
+    private = guard.used_personal_tools or guard.used_admin_rights
     steering = take_steering_messages(deps.channel_id, deps.thread_ts,
-                                      only_from=senders if guard.used_personal_tools else None)
+                                      only_from=senders if private else None)
     notes = []
     if steering:
         for message in steering:
             sender = message.get("user_id") or ""
             if sender and senders and sender not in senders and not guard.steered_by_other:
                 guard.steered_by_other = sender
-        notes.append("\n\n".join(steering_note(s, senders) for s in steering))
-        logger.info("STEERING    | %s", _truncate(notes[-1], 500))
+                notes.extend(admin_rights_dropped_note(u, sender) for u in sorted(senders) if is_admin(u))
+        notes.insert(0, "\n\n".join(steering_note(s, senders) for s in steering))
+        logger.info("STEERING    | %s", _truncate("\n\n".join(notes), 500))
     wrap = wrap_up_note(ctx)
     if wrap:
         notes.append(wrap)

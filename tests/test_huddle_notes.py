@@ -114,7 +114,8 @@ def test_notes_become_a_canvas_linked_once_in_the_huddle_thread(slack):
 
     # The summarizer is charged to whoever asked coolton in, and never sees raw mentions.
     task, deps = slack.asked[0]
-    assert (deps.user_id, deps.channel_id, deps.thread_ts) == ("U1", "C1", "9.9")
+    # Everyone's words: never the requester's own (BYOK) endpoint, but their budget.
+    assert (deps.user_id, deps.on_behalf_of, deps.channel_id, deps.thread_ts) == ("AUTOMATED", "U1", "C1", "9.9")
     transcript = task.split("Transcript:\n", 1)[1]
     assert "[chat] Ada: coolton remind Sam about the logo @channel" in transcript and "<@" not in transcript
     # Only what was said and typed: what subagents found never went to the call, and the

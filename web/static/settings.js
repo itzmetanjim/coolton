@@ -474,12 +474,13 @@
         clear.disabled = false;
       },
     });
-    const parts = [section('Providers', null,
-      line('AI fallback cache',
-        'Every 30 minutes coolton re-tests every provider and updates which one to try first. Clearing re-tests now.',
-        clear), status)];
-
+    const parts = [];
     if (data.is_admin) {
+      parts.push(section('Providers', null,
+        line('AI fallback cache',
+          'Every 30 minutes coolton re-tests every provider and updates which one to try first. Clearing re-tests now.',
+          clear), status));
+
       const results = h('div', { class: 'set-list' });
       const testStatus = h('p', { class: 'set-msg', role: 'status' });
       const pick = h('select', {}, h('option', { value: '', text: 'All providers' }),

@@ -25,8 +25,10 @@ def make_ctx() -> Mock:
 def set_view_calls(monkeypatch):
     """A sandbox whose files are known, and a set_view that records what reached it."""
     files = {"blocks.json": '[{"type": "divider"}]', "page.html": "<p>hi</p>"}
+    from e2b import FileType
     sandbox = Mock()
-    sandbox.files.read = lambda path: files[path]
+    sandbox.files.read = lambda path, format="text": files[path].encode() if format == "bytes" else files[path]
+    sandbox.files.get_info = lambda path: Mock(type=FileType.FILE, symlink_target=None, size=len(files[path]))
 
     @contextlib.contextmanager
     def sandbox_use(channel_id, thread_ts):

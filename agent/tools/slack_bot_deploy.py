@@ -82,7 +82,7 @@ def _api(method: str, data: dict[str, Any]) -> dict[str, Any]:
         return {"ok": False, "error": str(exc)}
 
 
-def _owned_record(store: dict[str, Any], uuid: str, requester_id: str) -> tuple[dict[str, Any] | None, str | None]:
+def _owned_record(store: dict[str, Any], uuid: str, requester_id: str, admin=None) -> tuple[dict[str, Any] | None, str | None]:
     """(record, None) if `requester_id` may manage bot `uuid`, else (None, error).
 
     Each bot belongs to whoever created it (the record's `owner_id`); only
@@ -100,7 +100,7 @@ def _owned_record(store: dict[str, Any], uuid: str, requester_id: str) -> tuple[
     for key in ("bot_token", "app_token", "signing_secret"):
         add_runtime_secret(f"DEPLOYED_BOT_{key.upper()}", str(record.get(key) or ""))
     add_runtime_secret("DEPLOYED_BOT_SIGNING_SECRET", str((record.get("credentials") or {}).get("signing_secret") or ""))
-    if not is_admin(requester_id) and (not requester_id or record.get("owner_id") != requester_id):
+    if (not requester_id or record.get("owner_id") != requester_id) and not (admin or (lambda: is_admin(requester_id)))():
         return None, f"Error: bot {uuid} was created by someone else; only its creator can manage it."
     return record, None
 
@@ -114,8 +114,16 @@ def create_slack_bot(manifest: dict, owner_id: str) -> str:
     — web/bot_oauth.py captures and registers it automatically. Poll
     check_bot_install_status(app_id) to know when that's happened.
     """
-    if not isinstance(manifest, dict) or not manifest.get("display_information", {}).get("name"):
+    # Shapes checked up front: a wrong type would raise AttributeError ("has no attribute"),
+    # which the provider loop treats as a fatal bug and ends the whole turn on.
+    display = manifest.get("display_information") if isinstance(manifest, dict) else None
+    if not isinstance(display, dict) or not display.get("name"):
         return "Error: manifest.display_information.name is required."
+    if not isinstance(manifest.get("oauth_config") or {}, dict):
+        return "Error: manifest.oauth_config must be an object."
+    scopes = (manifest.get("oauth_config") or {}).get("scopes") or {}
+    if not isinstance(scopes, dict) or not all(isinstance(scopes.get(k) or [], list) for k in ("bot", "user")):
+        return 'Error: manifest.oauth_config.scopes must be an object like {"bot": ["chat:write"]}.'
 
     manifest = dict(manifest)  # don't mutate the caller's dict
     oauth_config = dict(manifest.get("oauth_config") or {})
@@ -171,14 +179,14 @@ def get_bot_record(uuid: str) -> dict[str, Any] | None:
     return _load().get(uuid)
 
 
-def check_bot_install_status(uuid: str, requester_id: str) -> str:
+def check_bot_install_status(uuid: str, requester_id: str, admin=None) -> str:
     """Report whether a human has completed the OAuth install for this app yet.
 
     Poll this (rather than asking the user to paste a token back) after
     handing them the oauth_authorize_url from create_slack_bot — the callback
     registers the bot token automatically the moment they finish installing.
     """
-    record, error = _owned_record(_load(), uuid, requester_id)
+    record, error = _owned_record(_load(), uuid, requester_id, admin)
     if error:
         return error
     if record.get("bot_token"):
@@ -186,7 +194,7 @@ def check_bot_install_status(uuid: str, requester_id: str) -> str:
     return "not_installed: still waiting for a human to visit the oauth_authorize_url and complete the install."
 
 
-def update_slack_bot_manifest(uuid: str, manifest: dict, requester_id: str) -> str:
+def update_slack_bot_manifest(uuid: str, manifest: dict, requester_id: str, admin=None) -> str:
     """Update an already-created Slack app's manifest (apps.manifest.update).
 
     Use this once the Worker is actually deployed and its real URL is known, to point
@@ -198,7 +206,7 @@ def update_slack_bot_manifest(uuid: str, manifest: dict, requester_id: str) -> s
     """
     if not isinstance(manifest, dict) or not manifest.get("display_information", {}).get("name"):
         return "Error: manifest.display_information.name is required."
-    _record, error = _owned_record(_load(), uuid, requester_id)
+    _record, error = _owned_record(_load(), uuid, requester_id, admin)
     if error:
         return error
     validated = _api("apps.manifest.validate", {"manifest": manifest, "app_id": uuid})
@@ -211,7 +219,7 @@ def update_slack_bot_manifest(uuid: str, manifest: dict, requester_id: str) -> s
 
 
 def register_bot_tokens(
-    uuid: str, bot_token: str, app_token: str = "", signing_secret: str = "", *, requester_id: str,
+    uuid: str, bot_token: str, app_token: str = "", signing_secret: str = "", *, requester_id: str, admin=None,
 ) -> str:
     """Store bot/app credentials for a created app; reject user tokens.
 
@@ -227,7 +235,7 @@ def register_bot_tokens(
     if signing_secret and signing_secret.startswith("xoxp-"):
         return "Error: invalid signing secret."
     store = _load()
-    _record, error = _owned_record(store, uuid, requester_id)
+    _record, error = _owned_record(store, uuid, requester_id, admin)
     if error:
         return error
     return _store_tokens(store, uuid, bot_token, app_token, signing_secret)
@@ -257,7 +265,7 @@ def _store_tokens(store: dict[str, Any], uuid: str, bot_token: str, app_token: s
 
 
 def wrangler_bot_deploy(
-    uuid: str, working_dir: str, channel_id: str, thread_ts: str, additional_flags: str = "", *, requester_id: str,
+    uuid: str, working_dir: str, channel_id: str, thread_ts: str, additional_flags: str = "", *, requester_id: str, admin=None,
 ) -> str:
     """Deploy a Slack bot Worker inside the E2B sandbox.
 
@@ -265,7 +273,7 @@ def wrangler_bot_deploy(
     """
     from agent.sandbox_helpers import get_or_create_sandbox, run_command
 
-    record, error = _owned_record(_load(), uuid, requester_id)
+    record, error = _owned_record(_load(), uuid, requester_id, admin)
     if error:
         return error
     if not record.get("bot_token"):

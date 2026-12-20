@@ -46,7 +46,9 @@ def check_bot_install_status_tool(ctx: RunContext[AgentDeps], uuid: str) -> str:
     """
     from agent.tools.slack_bot_deploy import check_bot_install_status
     from agent.attribution import attribution_user_id
-    return check_bot_install_status(uuid, requester_id=attribution_user_id(ctx.deps))
+    from agent.turn_guard import admin_rights
+    return check_bot_install_status(uuid, requester_id=attribution_user_id(ctx.deps),
+        admin=admin_rights(ctx.deps, attribution_user_id(ctx.deps)))
 
 
 def register_bot_tokens_tool(ctx: RunContext[AgentDeps], uuid: str, bot_token: str, app_token: str = "", signing_secret: str = "") -> str:
@@ -68,7 +70,9 @@ def register_bot_tokens_tool(ctx: RunContext[AgentDeps], uuid: str, bot_token: s
     """
     from agent.tools.slack_bot_deploy import register_bot_tokens
     from agent.attribution import attribution_user_id
-    return register_bot_tokens(uuid, bot_token, app_token, signing_secret, requester_id=attribution_user_id(ctx.deps))
+    from agent.turn_guard import admin_rights
+    return register_bot_tokens(uuid, bot_token, app_token, signing_secret, requester_id=attribution_user_id(ctx.deps),
+        admin=admin_rights(ctx.deps, attribution_user_id(ctx.deps)))
 
 
 def wrangler_bot_deploy_tool(ctx: RunContext[AgentDeps], uuid: str, working_dir: str, additional_flags: str = "") -> str:
@@ -81,9 +85,10 @@ def wrangler_bot_deploy_tool(ctx: RunContext[AgentDeps], uuid: str, working_dir:
     """
     from agent.tools.slack_bot_deploy import wrangler_bot_deploy
     from agent.attribution import attribution_user_id
+    from agent.turn_guard import admin_rights
     return wrangler_bot_deploy(
         uuid, working_dir, ctx.deps.channel_id, ctx.deps.thread_ts, additional_flags,
-        requester_id=attribution_user_id(ctx.deps),
+        requester_id=attribution_user_id(ctx.deps), admin=admin_rights(ctx.deps, attribution_user_id(ctx.deps)),
     )
 
 
@@ -107,4 +112,6 @@ def update_slack_bot_manifest_tool(ctx: RunContext[AgentDeps], uuid: str, manife
         return parse_error
     from agent.tools.slack_bot_deploy import update_slack_bot_manifest
     from agent.attribution import attribution_user_id
-    return update_slack_bot_manifest(uuid, parsed_manifest, requester_id=attribution_user_id(ctx.deps))
+    from agent.turn_guard import admin_rights
+    return update_slack_bot_manifest(uuid, parsed_manifest, requester_id=attribution_user_id(ctx.deps),
+        admin=admin_rights(ctx.deps, attribution_user_id(ctx.deps)))

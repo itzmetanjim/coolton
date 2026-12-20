@@ -74,9 +74,14 @@ def test_websocket_accepts_a_signed_in_conversation(client, tmp_path, monkeypatc
 
     token = auth.create_session_token("U1")
     client.cookies.set(auth.SESSION_COOKIE, token)
-    with client.websocket_connect(f"/ws/conversations/{conversation_id}?after=0") as websocket:
+    url = f"/ws/conversations/{conversation_id}?after=0"
+    with client.websocket_connect(url, headers={"origin": "http://testserver"}) as websocket:
         event = websocket.receive_json()
         assert event["type"] == "turn_status"
+    # A page on another *.tanjim.org host gets the SameSite=Lax cookie too: its Origin gives it away.
+    with pytest.raises(Exception):
+        with client.websocket_connect(url, headers={"origin": "https://2390.proxy.tanjim.org"}) as websocket:
+            websocket.receive_json()
 
 
 def test_a_write_from_another_site_is_refused(monkeypatch):

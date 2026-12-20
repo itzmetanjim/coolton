@@ -46,6 +46,9 @@ def active(channel_id: str, thread_ts: str) -> bool:
         return (channel_id, thread_ts) in _timers
 
 
+# The "I'm done" button's value: signed, so a button anyone else posts can't wake this.
+DONE_PURPOSE = "human-control-done"
+
 DONE_NOTE = ("the person you handed the human check to clicked \"I'm done\". Take a screenshot to "
              "confirm the page is past it (if it isn't, ask them again), then call "
              "ask_human_for_challenge_tool with finished=true and carry on")

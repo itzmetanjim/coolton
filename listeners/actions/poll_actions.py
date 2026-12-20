@@ -27,7 +27,8 @@ def handle_poll_vote(ack, body: dict, client) -> None:
     poll_id, _, option = value.partition(":")
     if not user_id or is_banned(user_id) or not option.isdigit():
         return
-    poll, error = vote(poll_id, int(option), user_id)
+    message_ts = (body.get("message") or {}).get("ts", "")
+    poll, error = vote(poll_id, int(option), user_id, message_ts)
     if error:
         _say(client, body, error)
         return

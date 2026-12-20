@@ -47,33 +47,70 @@ from agent.sandbox_store import (
 
 logger = logging.getLogger(__name__)
 
-_proxy_cache: dict[str, dict | None] = {}
-_proxy_cache_lock = threading.Lock()
-_PROXY_CACHE_MAX = 256
+# Every sandbox's GitHub proxy tokens issued in the last day (the proxy honours them that
+# long), saved: after a restart they can still be revoked with their sandbox and are still
+# redacted. sandbox id -> list of {"token", "issued_at"}, newest last.
+PROXY_TOKENS_FILE = "sandbox_proxy_tokens.json"
+_proxy_tokens_lock = threading.Lock()
+_proxy_tokens_redacted = False
+_PROXY_TOKEN_TTL_SECONDS = 24 * 3600
 
 
-def _proxy_cache_set(sandbox_id: str, proxy_info: dict | None) -> None:
-    with _proxy_cache_lock:
-        _proxy_cache[sandbox_id] = proxy_info
-        if len(_proxy_cache) > _PROXY_CACHE_MAX:
-            for key in list(_proxy_cache)[: len(_proxy_cache) - _PROXY_CACHE_MAX]:
-                _proxy_cache.pop(key, None)
+def _load_proxy_tokens() -> dict:
+    """The live tokens (caller holds _proxy_tokens_lock), registered for redaction once."""
+    global _proxy_tokens_redacted
+    from agent.json_file import load_json
+
+    now = time.time()
+    data = {
+        sid: live for sid, tokens in load_json(PROXY_TOKENS_FILE).items()
+        if isinstance(tokens, list)
+        and (live := [t for t in tokens if now - t.get("issued_at", 0) < _PROXY_TOKEN_TTL_SECONDS])
+    }
+    if not _proxy_tokens_redacted:
+        from agent.redact import add_runtime_secret
+
+        for tokens in data.values():
+            for t in tokens:
+                add_runtime_secret("SANDBOX_PROXY_TOKEN", t.get("token", ""))
+        _proxy_tokens_redacted = True
+    return data
 
 
 def _proxy_cache_get(sandbox_id: str) -> dict | None:
-    with _proxy_cache_lock:
-        return _proxy_cache.get(sandbox_id)
+    """The sandbox's newest proxy token, as proxy_info."""
+    with _proxy_tokens_lock:
+        tokens = _load_proxy_tokens().get(sandbox_id)
+    if not tokens:
+        return None
+    return {"proxy_host": PUBLIC_PROXY_HOST, **tokens[-1]}
+
+
+def _forget_proxy_tokens(sandbox_id: str) -> None:
+    """Revoke every live proxy token of a sandbox that's gone, and forget them."""
+    from agent.json_file import save_json
+
+    with _proxy_tokens_lock:
+        data = _load_proxy_tokens()
+        tokens = data.pop(sandbox_id, [])
+        save_json(PROXY_TOKENS_FILE, data, private=True)
+    for t in tokens:
+        revoke_sandbox_token(t.get("token", ""))
 
 
 def _new_proxy_info(sandbox_id: str) -> dict:
-    info = {"proxy_host": PUBLIC_PROXY_HOST, "token": issue_sandbox_token(sandbox_id), "issued_at": time.time()}
-    # Anyone with it can use coolton's GitHub account through the proxy until it expires,
-    # and code in the sandbox can print it.
+    from agent.json_file import save_json
     from agent.redact import add_runtime_secret
 
+    info = {"token": issue_sandbox_token(sandbox_id), "issued_at": time.time()}
+    # Anyone with it can use coolton's GitHub account through the proxy until it expires,
+    # and code in the sandbox can print it.
     add_runtime_secret("SANDBOX_PROXY_TOKEN", info["token"])
-    _proxy_cache_set(sandbox_id, info)
-    return info
+    with _proxy_tokens_lock:
+        data = _load_proxy_tokens()
+        data.setdefault(sandbox_id, []).append(info)
+        save_json(PROXY_TOKENS_FILE, data, private=True)
+    return {"proxy_host": PUBLIC_PROXY_HOST, **info}
 
 
 def _fresh_proxy_info(sandbox_id: str) -> dict:
@@ -181,16 +218,10 @@ def _recycle_dead_sandbox(channel_id: str, thread_ts: str, sandbox_id: str, erro
     except Exception:
         pass
     delete_thread_sandbox_id(channel_id, thread_ts)
-    # This sandbox is gone for good — its github_proxy token (github_proxy.py's
-    # allowlist maps it to the real PAT for as long as it's authorized) must not
-    # keep working after the sandbox it was issued for no longer exists. Without
-    # this, every sandbox E2B ever recycles leaves a permanently-valid token
-    # behind, with no code path that ever revokes it.
-    proxy_info = _proxy_cache_get(sandbox_id)
-    if proxy_info and proxy_info.get("token"):
-        revoke_sandbox_token(proxy_info["token"])
-    with _proxy_cache_lock:
-        _proxy_cache.pop(sandbox_id, None)
+    # This sandbox is gone for good — its github_proxy tokens (github_proxy.py's
+    # allowlist maps them to the real PAT until they expire) must not keep working
+    # after the sandbox they were issued for no longer exists.
+    _forget_proxy_tokens(sandbox_id)
 
 
 def kill_thread_sandbox(channel_id: str, thread_ts: str) -> None:
@@ -210,11 +241,7 @@ def kill_thread_sandbox(channel_id: str, thread_ts: str) -> None:
     except Exception:
         logger.warning("Failed to kill sandbox %s for %s/%s", sandbox_id, channel_id, thread_ts, exc_info=True)
     delete_thread_sandbox_id(channel_id, thread_ts)
-    proxy_info = _proxy_cache_get(sandbox_id)
-    if proxy_info and proxy_info.get("token"):
-        revoke_sandbox_token(proxy_info["token"])
-    with _proxy_cache_lock:
-        _proxy_cache.pop(sandbox_id, None)
+    _forget_proxy_tokens(sandbox_id)
 
 
 _thread_locks = KeyedLocks()
@@ -350,10 +377,19 @@ def _get_or_create_sandbox(channel_id: str, thread_ts: str):
     sandbox = Sandbox.create(
         _sandbox_template_id(), timeout=SANDBOX_TIMEOUT_SECONDS, lifecycle={"on_timeout": "pause"},
     )
-    proxy_info = _new_proxy_info(sandbox.sandbox_id)
-    provision = _provision_sandbox(sandbox, proxy_info)
-    logger.info(f"coolton sandbox provisioned:\n{provision}")
-    save_thread_sandbox_id(channel_id, thread_ts, sandbox.sandbox_id)
+    try:
+        proxy_info = _new_proxy_info(sandbox.sandbox_id)
+        provision = _provision_sandbox(sandbox, proxy_info)
+        logger.info(f"coolton sandbox provisioned:\n{provision}")
+        save_thread_sandbox_id(channel_id, thread_ts, sandbox.sandbox_id)
+    except BaseException:
+        # Never saved, so nothing would ever pause or kill it.
+        try:
+            sandbox.kill()
+        except Exception:
+            logger.warning("Failed to kill unsaved sandbox %s", sandbox.sandbox_id, exc_info=True)
+        _forget_proxy_tokens(sandbox.sandbox_id)
+        raise
     return sandbox, proxy_info
 
 
@@ -451,3 +487,23 @@ def attachment_filename(name: str, taken: set[str]) -> str:
         candidate = f"{stem} ({n}).{ext}" if ext else f"{stem} ({n})"
     taken.add(candidate)
     return candidate
+
+
+def read_capped(sandbox, path: str, max_bytes: int) -> bytes:
+    """A sandbox file's bytes, refused before reading when it isn't a regular file (a
+    symlink would be followed: one to /dev/zero never ends) or is over `max_bytes`: the
+    read is held in coolton's own memory, shared by every user. Raises
+    FileNotFoundException when there's no file, ValueError when it's refused."""
+    from e2b import FileType
+
+    if os.path.normpath(path).startswith(("/dev/", "/proc/", "/sys/")):
+        raise ValueError(f"{path} is a device or kernel file, not a regular file.")
+    info = sandbox.files.get_info(path)
+    if info.type != FileType.FILE or info.symlink_target:
+        raise ValueError(f"{path} isn't a regular file (a directory or a link); copy the file itself there.")
+    if (info.size or 0) > max_bytes:
+        raise ValueError(f"{path} is {info.size} bytes; the limit here is {max_bytes // (1024 * 1024)} MB.")
+    data = bytes(sandbox.files.read(path, format="bytes"))
+    if len(data) > max_bytes:  # grew since it was checked
+        raise ValueError(f"{path} is over {max_bytes // (1024 * 1024)} MB.")
+    return data

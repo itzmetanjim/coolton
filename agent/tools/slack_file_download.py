@@ -11,13 +11,24 @@ def is_slack_host(raw_url: str) -> bool:
     """True only for an https URL on Slack's own hosts. Every download of a Slack file
     sends coolton's token with it, so check this first: a file's URL isn't always
     Slack's (an external file shared into a thread can point anywhere), and plain
-    http would send the token unencrypted."""
+    http would send the token unencrypted.
+
+    urlparse and urllib3 (what requests connects with) split some URLs differently:
+    `https://evil.example\\.slack.com/` is slack.com to urlparse but evil.example to
+    urllib3. Both must agree, with no userinfo and a plain DNS name."""
     from urllib.parse import urlparse
+
+    from urllib3.util import parse_url
 
     try:
         parsed = urlparse(raw_url or "")
         host = (parsed.hostname or "").lower()
+        u3 = parse_url(raw_url or "")
     except ValueError:
+        return False
+    if host != (u3.host or "").lower() or u3.auth or parsed.username or parsed.password:
+        return False
+    if not re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*", host):
         return False
     return parsed.scheme == "https" and (
         host == "slack.com"

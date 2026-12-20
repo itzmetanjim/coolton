@@ -107,3 +107,43 @@ def test_asset_id_matches_the_documented_shape(client):
     from web.conversations import _valid_asset_id
     assert _valid_asset_id(asset_id)
     assert asset_id.endswith(".pdf")
+
+
+def test_an_uploaded_json_file_cant_pose_as_an_attachment_record(client, monkeypatch, tmp_path):
+    """An upload named "x.json" is stored at "<digest>.json", the metadata path of asset
+    "<digest>". Its bytes must not be taken as that asset's record, whose "id" would then
+    pick the file the turn reads (here /etc/passwd, sent to the vision model)."""
+    import json
+
+    _signed_in(client)
+    cid = log.create_conversation("U1")
+    forged = {"id": "../../../../../../etc/passwd", "media_type": "image/png", "mime": "image/png",
+              "name": "x.png", "conversation_id": cid}
+    resp = client.post(
+        f"/api/conversations/{cid}/attachments",
+        files={"file": ("x.json", json.dumps(forged).encode(), "application/json")},
+    )
+    digest = resp.json()["id"].removesuffix(".json")
+
+    submitted = []
+    monkeypatch.setattr("web.runner.submit_message", lambda *a: submitted.append(a))
+    client.post(f"/api/conversations/{cid}/messages", json={"text": "hi", "attachment_ids": [digest]})
+    assert submitted and submitted[0][3] == []
+
+
+def test_an_upload_over_the_limit_is_refused(client, monkeypatch):
+    from web import conversations as routes
+
+    monkeypatch.setattr(routes, "MAX_ATTACHMENT_BYTES", 1000)
+    _signed_in(client)
+    cid = log.create_conversation("U1")
+    resp = client.post(
+        f"/api/conversations/{cid}/attachments",
+        files={"file": ("big.bin", b"x" * 2000, "application/octet-stream")},
+    )
+    assert resp.status_code == 413
+    ok = client.post(
+        f"/api/conversations/{cid}/attachments",
+        files={"file": ("small.bin", b"x" * 500, "application/octet-stream")},
+    )
+    assert ok.status_code == 200

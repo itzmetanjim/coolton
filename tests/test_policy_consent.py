@@ -63,8 +63,41 @@ def test_ensure_consent_skips_the_slack_api_call_when_already_recorded(tmp_path,
 def test_pending_request_is_single_use(tmp_path, monkeypatch):
     monkeypatch.setattr(policy, "_STORE_PATH", tmp_path / "consents.json")
     pending_id = policy.save_pending({"user_id": "U1", "text": "hello"})
-    assert policy.pop_pending(pending_id)["text"] == "hello"
-    assert policy.pop_pending(pending_id) is None
+    assert policy.pop_pending(pending_id, "U2") is None  # someone else's click uses nothing up
+    assert policy.pop_pending(pending_id, "U1")["text"] == "hello"
+    assert policy.pop_pending(pending_id, "U1") is None
+
+
+def test_a_person_is_prompted_once_in_a_while_and_old_prompts_are_forgotten(tmp_path, monkeypatch):
+    monkeypatch.setattr(policy, "_STORE_PATH", tmp_path / "consents.json")
+    now = [1_000_000.0]
+    monkeypatch.setattr(policy.time, "time", lambda: now[0])
+    first = policy.save_pending({"user_id": "U1"})
+    assert first and policy.save_pending({"user_id": "U1"}) is None
+    assert policy.save_pending({"user_id": "U2"})
+    now[0] += policy.PROMPT_EVERY_SECONDS + 1
+    assert policy.save_pending({"user_id": "U1"})
+    now[0] += policy.PENDING_TTL_SECONDS
+    policy.save_pending({"user_id": "U3"})
+    pending = json.loads((tmp_path / "consents.json").read_text())["pending"].values()
+    assert [p["user_id"] for p in pending] == ["U3"]
+
+
+def test_opting_out_sticks_while_still_in_the_policy_channel(tmp_path, monkeypatch):
+    """Being in #coolton is consent, unless they opted out: only opting in again undoes that."""
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(policy, "_STORE_PATH", tmp_path / "consents.json")
+    client = Mock()
+    client.conversations_members.return_value = {"members": ["U1"]}
+    policy.record_consent("U1", joined_policy_channel=True)
+    policy.revoke_consent("U1", opted_out=True)
+    assert not policy.ensure_consent(client, Mock(), user_id="U1", channel_id="C1", thread_ts="1.1",
+                                     message_ts="1.1")
+    assert not policy.has_consent("U1")
+    policy.record_consent("U1")
+    policy.revoke_consent("U1")  # leaving the channel isn't opting out
+    assert policy.user_is_in_policy_channel(client, "U1")
 
 
 def test_policy_buttons_have_requested_labels():

@@ -19,6 +19,9 @@ _SAFE_ID = re.compile(r"[^A-Za-z0-9_.-]+")
 # The newest Slack messages kept beside a trace: a thread rarely has more, but a code
 # channel's conversation is the whole channel's history, fetched again every turn.
 MAX_SLACK_MESSAGES = 1000
+# A trace nobody has written to in this long is deleted, like the conversation itself
+# (thread_context.store).
+TTL_SECONDS = 90 * 24 * 60 * 60
 
 
 class ConversationTraceStore:
@@ -27,6 +30,20 @@ class ConversationTraceStore:
     def __init__(self, directory: str = "conversation_logs") -> None:
         self._directory = Path(directory)
         self._lock = threading.Lock()
+        self._swept_at = 0.0
+
+    def _forget_expired(self) -> None:
+        """Delete traces older than TTL_SECONDS, at most once a day (caller holds the lock)."""
+        now = time.time()
+        if now - self._swept_at < 24 * 3600:
+            return
+        self._swept_at = now
+        for path in self._directory.glob("*.json"):
+            try:
+                if path.stat().st_mtime < now - TTL_SECONDS:
+                    path.unlink()
+            except OSError:
+                pass
 
     def path_for(self, channel_id: str, thread_ts: str) -> Path:
         channel = _SAFE_ID.sub("_", channel_id)
@@ -53,6 +70,7 @@ class ConversationTraceStore:
         destination = self.path_for(channel_id, thread_ts)
         with self._lock:
             self._directory.mkdir(parents=True, exist_ok=True)
+            self._forget_expired()
             fd, temporary = tempfile.mkstemp(
                 prefix=f".{destination.name}.", suffix=".tmp", dir=self._directory
             )
@@ -87,6 +105,11 @@ class ConversationTraceStore:
         slack_messages = slack_messages[:MAX_SLACK_MESSAGES]
         if not thread_ts:
             slack_messages.reverse()  # history is newest first; replies are oldest first
+        # Only what coolton's context may hold: not asides RFC 2i keeps out, nor `!btw`
+        # questions answered only to their asker.
+        from thread_context.thread_history import _in_context
+
+        slack_messages = [m for m in slack_messages if _in_context(channel_id, m)]
         return self.write(channel_id, thread_ts, messages, slack_messages)
 
 

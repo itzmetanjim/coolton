@@ -262,11 +262,14 @@ def test_a_code_channel_trace_is_the_channels_own_messages_in_order(tmp_path):
     from thread_context.training_log import ConversationTraceStore
 
     client = Mock()
-    client.conversations_history.return_value = {"messages": [{"ts": "2.0"}, {"ts": "1.0"}]}
+    client.conversations_history.return_value = {"messages": [
+        {"ts": "3.0", "text": "## between us, not for coolton"}, {"ts": "2.0", "text": "b"}, {"ts": "1.0", "text": "a"},
+    ]}
 
     path = ConversationTraceStore(str(tmp_path / "logs")).write_from_slack(client, "CCODE", "", [])
 
     client.conversations_replies.assert_not_called()
+    # In order, and only what coolton's context may hold: not an aside RFC i keeps out.
     assert [m["ts"] for m in json.loads(path.read_text())["slack_messages"]] == ["1.0", "2.0"]
 
 
@@ -278,8 +281,10 @@ def test_a_long_code_channel_is_fetched_only_back_to_its_newest_messages(tmp_pat
 
     monkeypatch.setattr(training_log, "MAX_SLACK_MESSAGES", 3)
     pages = iter([
-        {"messages": [{"ts": "5.0"}, {"ts": "4.0"}], "has_more": True, "response_metadata": {"next_cursor": "a"}},
-        {"messages": [{"ts": "3.0"}, {"ts": "2.0"}], "has_more": True, "response_metadata": {"next_cursor": "b"}},
+        {"messages": [{"ts": "5.0", "text": "e"}, {"ts": "4.0", "text": "d"}], "has_more": True,
+         "response_metadata": {"next_cursor": "a"}},
+        {"messages": [{"ts": "3.0", "text": "c"}, {"ts": "2.0", "text": "b"}], "has_more": True,
+         "response_metadata": {"next_cursor": "b"}},
     ])
     client = Mock()
     client.conversations_history.side_effect = lambda **kw: next(pages)

@@ -239,7 +239,8 @@ async def _delegated_work_runs_in_the_background_and_its_result_is_announced(mon
     (tasks, deps), = ran
     assert tasks[0][0] == "research" and tasks[0][1].startswith("find the answer")
     assert "live Slack huddle" in tasks[0][1]
-    assert (deps.channel_id, deps.thread_ts, deps.user_id) == ("C1", "9.9", "U1")
+    # Run as no one (no personal MCP tools, BYOK endpoint or admin rights), for U1's budget.
+    assert (deps.channel_id, deps.thread_ts, deps.user_id, deps.on_behalf_of) == ("C1", "9.9", "AUTOMATED", "U1")
 
 
 def test_the_call_is_saved_in_the_thread_history_for_later_turns(monkeypatch, tmp_path):

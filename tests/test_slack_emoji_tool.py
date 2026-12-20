@@ -54,8 +54,10 @@ def test_upload_emoji_alias_posts_to_the_alias_endpoint(monkeypatch):
 
 
 def test_upload_emoji_new_image_reads_from_sandbox_and_posts_file(monkeypatch):
+    from e2b import FileType
     fake_sandbox = Mock()
     fake_sandbox.files.read.return_value = b"pngbytes"
+    fake_sandbox.files.get_info.return_value = Mock(type=FileType.FILE, symlink_target=None, size=8)
     monkeypatch.setattr(
         "agent.sandbox_helpers.get_or_create_sandbox",
         lambda channel_id, thread_ts: (fake_sandbox, "sbx1"),

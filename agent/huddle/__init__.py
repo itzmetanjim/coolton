@@ -73,6 +73,7 @@ def request_join(client, *, channel_id: str, thread_ts: str | None, requester_id
 
     if not os.environ.get("DEEPGRAM_API_KEY"):
         return "Error: huddles aren't set up: DEEPGRAM_API_KEY is missing from the server's .env."
+    pending_id = None  # set once the request is recorded; the handlers below drop it again
     try:
         slack_api.workspace_url()
         huddle_ts = slack_api.find_live_huddle(channel_id, thread_ts)
@@ -192,7 +193,7 @@ def _expire_pending() -> None:
             del _pending[pending_id]
 
 
-def _drop_pending(pending_id: str) -> None:
+def _drop_pending(pending_id: str | None) -> None:
     with _lock:
         _pending.pop(pending_id, None)
 
@@ -267,6 +268,16 @@ def approve(client, pending_id: str, approver_id: str) -> None:
 
 
 def decline(client, pending_id: str, user_id: str) -> None:
+    """Someone pressed "Don't": anyone in the huddle (banned or not: keeping coolton out is
+    always allowed), or whoever asked it to join."""
+    _expire_pending()
+    with _lock:
+        waiting = _pending.get(pending_id)
+    if waiting is None:
+        return
+    if user_id != waiting.get("requester_id") and not _in_huddle(waiting, user_id):
+        _tell(client, waiting, user_id, "Only someone in the huddle can decide whether coolton joins it.")
+        return
     pending = _take_pending(pending_id)
     if pending is not None:
         _settle(client, pending, f"<@{user_id}> didn't let coolton join this huddle.")

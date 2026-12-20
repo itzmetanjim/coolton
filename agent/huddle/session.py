@@ -592,15 +592,19 @@ class HuddleSession:
     def delegate(self, tasks: list[tuple[str, str]], user_id: str | None) -> int:
         """Start subagents in the background (voice_agent's tools) and return the task's
         number; the result comes back through the queue as a new message."""
+        from agent.background_jobs_poller import AUTOMATED_USER_ID
         from agent.deps import AgentDeps
         from agent.subagents import delegate_many
 
         self._task_seq += 1
         number = self._task_seq
+        # Anyone in the call can ask, and coolton can't always tell who did: a task runs as
+        # no one (no personal MCP tools, BYOK endpoint or admin rights), on behalf of the
+        # speaker, else the requester, for budget and credit.
         deps = AgentDeps(
-            client=self.client, user_id=user_id or self.requester_id, channel_id=self.channel_id,
-            thread_ts=self.thread_ts, message_ts=self.thread_ts, run_started_at=time.time(),
-            request_text=tasks[0][1],
+            client=self.client, user_id=AUTOMATED_USER_ID, on_behalf_of=user_id or self.requester_id,
+            channel_id=self.channel_id, thread_ts=self.thread_ts, message_ts=self.thread_ts,
+            run_started_at=time.time(), request_text=tasks[0][1],
         )
         self._delegations += 1
         self._log(f"[task {number} started] " + "; ".join(f"{target}: {task[:300]}" for target, task in tasks))
@@ -703,16 +707,18 @@ class HuddleSession:
         from thread_context import conversation_store
 
         header = self._record_header
-        stored = conversation_store.get_history(self.channel_id, self.thread_ts) or []
-        kept = [
-            message for message in stored
-            if not (isinstance(message, ModelRequest) and any(
-                isinstance(part, UserPromptPart) and isinstance(part.content, str)
-                and part.content.startswith(header) for part in message.parts))
-        ]
-        conversation_store.set_history(
-            self.channel_id, self.thread_ts, [*kept, self._transcript_record(lines)], last_seen_ts=self.thread_ts,
-        )
+        with conversation_store.hold(self.channel_id, self.thread_ts):
+            stored = conversation_store.get_history(self.channel_id, self.thread_ts) or []
+            kept = [
+                message for message in stored
+                if not (isinstance(message, ModelRequest) and any(
+                    isinstance(part, UserPromptPart) and isinstance(part.content, str)
+                    and part.content.startswith(header) for part in message.parts))
+            ]
+            conversation_store.set_history(
+                self.channel_id, self.thread_ts, [*kept, self._transcript_record(lines)],
+                last_seen_ts=self.thread_ts,
+            )
 
     # -- Slack ---------------------------------------------------------------------------
 

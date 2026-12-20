@@ -7,8 +7,12 @@ Registered on the agent in agent.agent; nothing here imports agent.agent.
 from pydantic_ai import RunContext
 
 from agent.deps import AgentDeps
-from agent.sandbox_helpers import get_or_create_sandbox, sandbox_use
+from agent.sandbox_helpers import get_or_create_sandbox, read_capped, sandbox_use
 from agent.surface import get_surface as _surface
+
+# What a tab made from a sandbox file may hold; it's read into coolton's own memory.
+_VIEW_FILE_MAX_BYTES = 5 * 1024 * 1024
+
 
 def create_code_channel_tool(ctx: RunContext[AgentDeps], name: str, task: str = "", private: bool = False) -> str:
     """Create a Slack "code channel" and move this whole conversation into it as
@@ -115,7 +119,7 @@ def code_channel_create_view_tool(
         try:
             with sandbox_use(ctx.deps.channel_id, ctx.deps.thread_ts) as use:
                 use.sandbox, _ = get_or_create_sandbox(ctx.deps.channel_id, ctx.deps.thread_ts)
-                from_file = use.sandbox.files.read(content_file)
+                from_file = read_capped(use.sandbox, content_file, _VIEW_FILE_MAX_BYTES).decode("utf-8", errors="replace")
         except Exception as e:
             return f"Error: couldn't read {content_file} from the sandbox: {e}"
         # The file holds whatever this view_type takes (seen live: a Block Kit tab made from a
@@ -149,7 +153,7 @@ def block_kit_validate_tool(
         try:
             with sandbox_use(ctx.deps.channel_id, ctx.deps.thread_ts) as use:
                 use.sandbox, _ = get_or_create_sandbox(ctx.deps.channel_id, ctx.deps.thread_ts)
-                blocks = use.sandbox.files.read(blocks_file)
+                blocks = read_capped(use.sandbox, blocks_file, _VIEW_FILE_MAX_BYTES).decode("utf-8", errors="replace")
         except Exception as e:
             return f"Error: couldn't read {blocks_file} from the sandbox: {e}"
     return validate(ctx.deps.client, blocks, surface)

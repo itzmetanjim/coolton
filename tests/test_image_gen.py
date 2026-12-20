@@ -41,7 +41,7 @@ def test_byok_endpoint_used_when_set_and_quality_ignored(monkeypatch):
     )
     captured = {}
 
-    def fake_post(url, json, headers, timeout):
+    def fake_post(url, json, headers, timeout, allow_redirects=True):
         captured["url"] = url
         captured["model"] = json["model"]
         return _FakeResp({"data": [{"url": "https://img.example/byok.png"}]})
@@ -65,7 +65,7 @@ def test_no_byok_falls_through_to_hcai_high_quality(monkeypatch):
     )
     captured = {}
 
-    def fake_post(url, json, headers, timeout):
+    def fake_post(url, json, headers, timeout, allow_redirects=True):
         captured["model"] = json["model"]
         return _FakeResp({"data": [{"url": "https://img.example/pro.png"}]})
 
@@ -87,7 +87,7 @@ def test_falls_back_to_the_other_quality_when_primary_fails(monkeypatch):
     )
     calls = []
 
-    def fake_post(url, json, headers, timeout):
+    def fake_post(url, json, headers, timeout, allow_redirects=True):
         calls.append(json["model"])
         if json["model"] == "pro-model":
             return _FakeResp({"error": {"message": "HCAI is down"}})
@@ -111,7 +111,7 @@ def test_falls_back_to_global_openai_key_when_both_hcai_models_fail(monkeypatch)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-global")
     calls = []
 
-    def fake_post(url, json, headers, timeout):
+    def fake_post(url, json, headers, timeout, allow_redirects=True):
         calls.append((url, json["model"]))
         if json["model"] == "pro-model":
             return _FakeResp({"error": {"message": "down"}})
@@ -133,7 +133,7 @@ def test_returns_the_last_error_when_nothing_succeeds(monkeypatch):
         ],
     )
 
-    def fake_post(url, json, headers, timeout):
+    def fake_post(url, json, headers, timeout, allow_redirects=True):
         return _FakeResp({"error": {"message": "still down"}})
 
     with patch.object(image_gen.requests, "post", side_effect=fake_post):
@@ -170,7 +170,7 @@ def test_daily_spending_limit_marks_hcai_dead_and_falls_through_to_openai(monkey
     monkeypatch.setenv("OPENAI_API_KEY", "sk-global")
     calls = []
 
-    def fake_post(url, json, headers, timeout):
+    def fake_post(url, json, headers, timeout, allow_redirects=True):
         calls.append(json["model"])
         if json["model"] == "pro-model":
             return _FakeResp({"error": {"message": "Daily spending limit of $3 reached. Need a higher limit? hey@mahadk.com"}})
@@ -198,7 +198,7 @@ def test_daily_spending_limit_on_first_hcai_model_skips_the_second_hcai_model_to
     )
     calls = []
 
-    def fake_post(url, json, headers, timeout):
+    def fake_post(url, json, headers, timeout, allow_redirects=True):
         calls.append(json["model"])
         return _FakeResp({"error": {"message": "Daily spending limit of $3 reached. Need a higher limit? hey@mahadk.com"}})
 
@@ -221,7 +221,7 @@ def test_hcai_already_marked_dead_is_skipped_without_any_request(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-global")
     calls = []
 
-    def fake_post(url, json, headers, timeout):
+    def fake_post(url, json, headers, timeout, allow_redirects=True):
         calls.append(json["model"])
         return _FakeResp({"data": [{"url": "https://img.example/dalle.png"}]})
 
@@ -241,7 +241,7 @@ def test_an_unrelated_error_does_not_mark_the_family_dead(monkeypatch):
         ],
     )
 
-    def fake_post(url, json, headers, timeout):
+    def fake_post(url, json, headers, timeout, allow_redirects=True):
         return _FakeResp({"error": {"message": "some other transient error"}})
 
     with patch.object(image_gen.requests, "post", side_effect=fake_post):
@@ -346,7 +346,7 @@ def test_edit_sends_the_prompt_and_every_reference_image(monkeypatch):
     _hcai_order(monkeypatch)
     captured = {}
 
-    def fake_post(url, json, headers, timeout):
+    def fake_post(url, json, headers, timeout, allow_redirects=True):
         captured["url"], captured["body"] = url, json
         return _FakeResp({"choices": [{"message": {"images": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,EDITED"}}]}}]})
 
@@ -367,7 +367,7 @@ def test_edit_falls_back_to_the_other_hcai_model_when_no_image_comes_back(monkey
     _hcai_order(monkeypatch)
     models = []
 
-    def fake_post(url, json, headers, timeout):
+    def fake_post(url, json, headers, timeout, allow_redirects=True):
         models.append(json["model"])
         if json["model"] == "flash-model":
             return _FakeResp({"choices": [{"message": {"content": "I can't edit that."}}]})

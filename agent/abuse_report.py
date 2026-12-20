@@ -55,12 +55,12 @@ def report(deps, category: str, reason: str) -> str:
     from agent.admin_alerts import notify_admin
     from agent.redact import redact
 
-    from agent.admin_alerts import is_admin
+    from agent.turn_guard import admin_rights
 
     category = (category or "").strip().lower()
     if category not in CATEGORIES:
         return f"Error: category must be one of {', '.join(CATEGORIES)}."
-    if is_admin(deps.user_id) and category != "vulnerability":
+    if category != "vulnerability" and admin_rights(deps, deps.user_id)():
         # The maintainer decides what's within coolton's rules; reporting them to
         # themselves only stopped their own legitimate requests.
         return ("Not reported: this is coolton's maintainer, who sets coolton's rules. Their request is "

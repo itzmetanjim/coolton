@@ -1,4 +1,12 @@
 import os
+import threading
+import time
+
+# Channels cooltonUser was last seen in, and when: a big channel's member list is many
+# pages, so it's checked at most once an hour per channel, not on every mention.
+_CHECK_EVERY_SECONDS = 3600
+_seen_in: dict[str, float] = {}
+_seen_lock = threading.Lock()
 
 
 def ensure_coolton_user_in_channel(client, channel_id: str) -> None:
@@ -16,10 +24,14 @@ def ensure_coolton_user_in_channel(client, channel_id: str) -> None:
 
     if join_error(channel_id):  # RFC 2i: never into a channel tagged no-agents-as-members
         return
-    try:
-        if _is_member(client, channel_id, coolton_user_id):
+    with _seen_lock:
+        if time.monotonic() - _seen_in.get(channel_id, -_CHECK_EVERY_SECONDS) < _CHECK_EVERY_SECONDS:
             return
-        client.conversations_invite(channel=channel_id, users=coolton_user_id)
+    try:
+        if not _is_member(client, channel_id, coolton_user_id):
+            client.conversations_invite(channel=channel_id, users=coolton_user_id)
+        with _seen_lock:
+            _seen_in[channel_id] = time.monotonic()
     except Exception:
         pass
 

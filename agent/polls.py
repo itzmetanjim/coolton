@@ -128,13 +128,16 @@ def create(client, channel_id: str, thread_ts: str, creator: str, question: str,
             "this id to read the results later.")
 
 
-def vote(poll_id: str, option: int, user_id: str) -> tuple[dict | None, str]:
-    """Record a click; returns (the updated poll, "") or (None, why not)."""
+def vote(poll_id: str, option: int, user_id: str, message_ts: str) -> tuple[dict | None, str]:
+    """Record a click on the poll's message `message_ts`; returns (the updated poll, "")
+    or (None, why not)."""
     with _lock:
         polls = _load()
         poll = polls.get(poll_id)
         if not poll:
             return None, "This poll has expired."
+        if message_ts != poll.get("ts"):  # a copy of its button someone else posted
+            return None, "That button isn't on this poll's message."
         if poll.get("closed"):
             return None, "This poll is closed."
         if not 0 <= option < len(poll["options"]):
@@ -154,7 +157,7 @@ def vote(poll_id: str, option: int, user_id: str) -> tuple[dict | None, str]:
         return dict(poll), ""
 
 
-def close(poll_id: str, user_id: str) -> tuple[dict | None, str]:
+def close(poll_id: str, user_id: str, admin=None) -> tuple[dict | None, str]:
     from agent.admin_alerts import is_admin
 
     with _lock:
@@ -162,7 +165,7 @@ def close(poll_id: str, user_id: str) -> tuple[dict | None, str]:
         poll = polls.get(poll_id)
         if not poll:
             return None, f"Error: no poll `{poll_id}`."
-        if poll["creator"] != user_id and not is_admin(user_id):
+        if poll["creator"] != user_id and not (admin or (lambda: is_admin(user_id)))():
             return None, "Error: only whoever made the poll can close it."
         poll["closed"] = True
         _save(polls)

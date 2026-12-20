@@ -35,6 +35,8 @@ class AgentDeps:
     # maintainer review, whoever's turn it was reading (agent.skill_review).
     skill_review_required: bool = False
     custom_instructions: str = ""
+    # The custom-instructions block run_agent put in this turn's prompt (agent.turn_guard.kept_from_others).
+    custom_instructions_block: str = ""
     plan_ts: str | None = None
     plan_tasks: dict = field(default_factory=dict)
     # Earlier plan messages of this turn, full and frozen (agent.plan_block._roll_over_if_full).

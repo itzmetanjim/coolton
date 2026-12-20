@@ -40,23 +40,29 @@ def tab_problems(blocks: list) -> list[str]:
     """What a code channel tab would refuse in `blocks`, each with a JSON pointer."""
     problems = []
 
+    # The model writes these: any value can be the wrong type, and an AttributeError here
+    # would end the whole turn (agent.agent treats "has no attribute" as fatal).
+    def obj(value) -> dict:
+        return value if isinstance(value, dict) else {}
+
     def check(block: dict, pointer: str) -> None:
         kind = block.get("type")
         if kind in TAB_REFUSED_BLOCKS:
             problems.append(f"{pointer}: tabs don't take {TAB_REFUSED_BLOCKS[kind]}.")
-        if kind == "actions":
-            for j, element in enumerate(block.get("elements") or []):
-                if element.get("type") in TAB_REFUSED_IN_ACTIONS:
+        if kind == "actions" and isinstance(block.get("elements"), list):
+            for j, element in enumerate(block["elements"]):
+                if obj(element).get("type") in TAB_REFUSED_IN_ACTIONS:
                     problems.append(f"{pointer}/elements/{j}: tabs don't take a {element['type']} in an actions "
                                     "block; put it in its own section block as the accessory.")
-        accessory = block.get("accessory") or {}
+        accessory = obj(block.get("accessory"))
         if kind == "section" and accessory.get("type") in TAB_REFUSED_AS_ACCESSORY:
             problems.append(f"{pointer}/accessory: tabs don't take a {accessory['type']} as a section's accessory; "
                             "put it in an actions block.")
-        element = block.get("element") or {}
+        element = obj(block.get("element"))
         if kind == "input" and element.get("type") in TAB_REFUSED_IN_INPUT:
             problems.append(f"{pointer}/element: tabs don't take a {element['type']}.")
-        for j, child in enumerate(block.get("child_blocks") or []):  # container blocks
+        children = block.get("child_blocks")
+        for j, child in enumerate(children if isinstance(children, list) else []):  # container blocks
             if isinstance(child, dict):
                 check(child, f"{pointer}/child_blocks/{j}")
 

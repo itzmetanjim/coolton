@@ -32,7 +32,7 @@ from agent.redact import redact as _redact, strip_secret_keys as _strip_secret_k
 from e2b import Sandbox
 from e2b.exceptions import FileNotFoundException
 from agent.sandbox_helpers import (
-    attachment_filename, get_or_create_sandbox, pause_if_running, run_command, sandbox_use, _proxy_env,
+    attachment_filename, get_or_create_sandbox, pause_if_running, read_capped, run_command, sandbox_use, _proxy_env,
 )
 # Re-exported for agent/kevinton.py, which imports it from here.
 from agent.sandbox_store import get_thread_sandbox_id  # noqa: F401
@@ -40,6 +40,7 @@ from agent import sandbox_keepalive
 from agent.github_proxy_client import PUBLIC_PROXY_HOST
 from agent.keyed_locks import KeyedLocks
 from agent.tool_args import parse_json_object_param
+from agent.usage_budget import person_of
 from agent import tool_groups
 from agent.tool_groups import agentmail, code_channels, huddles, skills, slack_bots  # noqa: F401  (tool_groups.*)
 from agent.tool_proxy import (
@@ -345,7 +346,7 @@ def _run_in_thread_sandbox(ctx: RunContext[AgentDeps], use, command: str, wait: 
             should_stop=lambda: stop_requested_for(channel_id, thread_ts, getattr(ctx.deps, "run_started_at", 0.0)),
         )
         if job_id:
-            sandbox_background.register(channel_id, thread_ts, job_id, ctx.deps.user_id, command, started_at)
+            sandbox_background.register(channel_id, thread_ts, job_id, person_of(ctx.deps), command, started_at)
         return text
     finally:
         # A VNC stream (deps.sandbox_keepalive_seconds > 0) needs the sandbox to
@@ -429,7 +430,7 @@ def run_background_command_tool(ctx: RunContext[AgentDeps], command: str, cwd: s
         pty: Run it in a pseudo-terminal (stdout and stderr become one stream).
     """
     from agent.tools.sandbox_background import run_background_command
-    return run_background_command(ctx.deps.channel_id, ctx.deps.thread_ts, command, ctx.deps.user_id, cwd, pty=pty)
+    return run_background_command(ctx.deps.channel_id, ctx.deps.thread_ts, command, person_of(ctx.deps), cwd, pty=pty)
 
 
 @agent.tool
@@ -764,9 +765,11 @@ def upload_file_from_sandbox(
     try:
         sandbox, _ = get_or_create_sandbox(channel_id, thread_ts)
         try:
-            file_content = bytes(sandbox.files.read(filepath, format="bytes"))
+            file_content = read_capped(sandbox, filepath, _UPLOAD_MAX_BYTES)
         except FileNotFoundException:
             return f"Error: File not found at {filepath}"
+        except ValueError as e:
+            return f"Error: {e}"
         filename = os.path.basename(filepath)
 
         from agent.bucky_client import upload_to_bucky
@@ -815,15 +818,21 @@ def analyze_image_tool(ctx: RunContext[AgentDeps], image_path: str, prompt: str 
     try:
         sandbox, _ = get_or_create_sandbox(channel_id, thread_ts)
         try:
-            image_data = bytes(sandbox.files.read(image_path, format="bytes"))
+            image_data = read_capped(sandbox, image_path, _IMAGE_MAX_BYTES)
         except FileNotFoundException:
             return f"Error: File not found at {image_path}"
+        except ValueError as e:
+            return f"Error: {e}"
         from agent.tools.vision import analyze_image
         filename = os.path.basename(image_path)
         return analyze_image(image_data, filename, prompt)
     except Exception as e:
         return f"Error analyzing image: {str(e)}"
 
+
+_IMAGE_MAX_BYTES = 15 * 1024 * 1024
+# What upload_file_from_sandbox reads into memory before uploading.
+_UPLOAD_MAX_BYTES = 100 * 1024 * 1024
 
 _IMAGE_MIME_BY_EXT = {
     "png": "image/png",
@@ -865,15 +874,15 @@ def see_image_from_sandbox(ctx: RunContext[AgentDeps], path: str) -> ToolReturn[
         )
     try:
         sandbox, _ = get_or_create_sandbox(ctx.deps.channel_id, ctx.deps.thread_ts)
-        data = bytes(sandbox.files.read(path, format="bytes"))
+        data = read_capped(sandbox, path, _IMAGE_MAX_BYTES)
     except FileNotFoundException:
         return ToolReturn(f"Error: no file found at {path}")
+    except ValueError as e:
+        return ToolReturn(f"Error: {e}")
     except Exception as e:
         return ToolReturn(f"Error reading {path} from sandbox: {e}")
     if not data:
         return ToolReturn(f"Error: no file found at {path}")
-    if len(data) > 15 * 1024 * 1024:
-        return ToolReturn(f"Error: {path} is {len(data)} bytes; images over 15MB can't be sent to the model.")
     return ToolReturn(
         f"Here is the image from your sandbox at {path} ({len(data)} bytes, {mime}).",
         content=[
@@ -1085,6 +1094,7 @@ def ask_human_for_challenge_tool(ctx: RunContext[AgentDeps], reason: str = "", f
         reason: What they need to do, e.g. "Solve the CAPTCHA on the GitHub sign-up page".
         finished: True once the check is done (or you've given up): turns control off.
     """
+    from agent import signing
     from agent.attribution import attribution_user_id
     from agent.tools import human_control
 
@@ -1132,7 +1142,9 @@ def ask_human_for_challenge_tool(ctx: RunContext[AgentDeps], reason: str = "", f
                     {"type": "actions", "elements": [
                         {"type": "button", "action_id": "human_control_link", "url": url, "style": "primary",
                          "text": {"type": "plain_text", "text": "Open my desktop"}},
-                        {"type": "button", "action_id": "human_control_done", "value": f"{channel_id}|{thread_ts}",
+                        {"type": "button", "action_id": "human_control_done",
+                         "value": signing.sign(human_control.DONE_PURPOSE,
+                                               {"c": channel_id, "t": thread_ts, "u": person}),
                          "text": {"type": "plain_text", "text": "I'm done"}},
                     ]},
                 ],
@@ -1260,7 +1272,7 @@ def generate_image_tool(
             return "Error: editing images needs the sandbox (E2B_API_KEY), which isn't configured."
         try:
             sandbox, _ = get_or_create_sandbox(ctx.deps.channel_id, ctx.deps.thread_ts)
-            references = [bytes(sandbox.files.read(path, format="bytes")) for path in reference_images]
+            references = [read_capped(sandbox, path, _IMAGE_MAX_BYTES) for path in reference_images]
         except Exception as e:
             return f"Error reading reference images from the sandbox: {_redact(str(e), context='generate_image_tool')}"
         result = edit_images(prompt, references, quality)
@@ -1363,6 +1375,8 @@ def summarize_thread_tool(ctx: RunContext[AgentDeps], channel_id: str = "", thre
     if not channel_id:
         channel_id = ctx.deps.channel_id
     if not thread_ts:
+        if channel_id != ctx.deps.channel_id:
+            return "Error: pass thread_ts: the thread to summarize in that other channel (its parent message's ts)."
         thread_ts = ctx.deps.thread_ts
     from agent.slack_access import channel_read_error
     denied = channel_read_error(channel_id, ctx.deps.channel_id, thread_ts, ctx.deps.thread_ts)
@@ -1446,7 +1460,7 @@ def create_scheduled_task_tool(ctx: RunContext[AgentDeps], prompt: str, cron: st
     if not timezone.strip():
         timezone = timezone_of(ctx.deps.on_behalf_of or ctx.deps.user_id, ctx.deps.client) or "UTC"
     result = create_scheduled_task(
-        ctx.deps.user_id, ctx.deps.channel_id, ctx.deps.thread_ts, prompt, cron, timezone,
+        person_of(ctx.deps), ctx.deps.channel_id, ctx.deps.thread_ts, prompt, cron, timezone,
         quiet=quiet, until=until, expires_days=expires_days,
     )
     return result if result.startswith("Error") else f"{result} (times are in {timezone})"
@@ -1460,7 +1474,8 @@ def list_scheduled_tasks_tool(ctx: RunContext[AgentDeps], view_all: bool = False
         view_all: Only admins can view everyone's tasks; non-admins are ignored.
     """
     from agent.scheduler import list_scheduled_tasks
-    return list_scheduled_tasks(ctx.deps.user_id, view_all)
+    from agent.turn_guard import admin_rights
+    return list_scheduled_tasks(person_of(ctx.deps), view_all, admin_rights(ctx.deps, person_of(ctx.deps)))
 
 
 @agent.tool
@@ -1471,7 +1486,8 @@ def pause_scheduled_task_tool(ctx: RunContext[AgentDeps], task_id: str) -> str:
         task_id: The task id from list_scheduled_tasks_tool.
     """
     from agent.scheduler import pause_scheduled_task
-    return pause_scheduled_task(ctx.deps.user_id, task_id)
+    from agent.turn_guard import admin_rights
+    return pause_scheduled_task(person_of(ctx.deps), task_id, admin_rights(ctx.deps, person_of(ctx.deps)))
 
 
 @agent.tool
@@ -1482,7 +1498,8 @@ def resume_scheduled_task_tool(ctx: RunContext[AgentDeps], task_id: str) -> str:
         task_id: The task id from list_scheduled_tasks_tool.
     """
     from agent.scheduler import resume_scheduled_task
-    return resume_scheduled_task(ctx.deps.user_id, task_id)
+    from agent.turn_guard import admin_rights
+    return resume_scheduled_task(person_of(ctx.deps), task_id, admin_rights(ctx.deps, person_of(ctx.deps)))
 
 
 @agent.tool
@@ -1493,7 +1510,8 @@ def delete_scheduled_task_tool(ctx: RunContext[AgentDeps], task_id: str) -> str:
         task_id: The task id from list_scheduled_tasks_tool.
     """
     from agent.scheduler import delete_scheduled_task
-    return delete_scheduled_task(ctx.deps.user_id, task_id)
+    from agent.turn_guard import admin_rights
+    return delete_scheduled_task(person_of(ctx.deps), task_id, admin_rights(ctx.deps, person_of(ctx.deps)))
 
 
 @agent.tool
@@ -1593,7 +1611,9 @@ def close_poll_tool(ctx: RunContext[AgentDeps], poll_id: str) -> str:
     from agent.polls import close, refresh_message, results_text
     from agent.usage_budget import person_of
 
-    poll, error = close(poll_id, person_of(ctx.deps))
+    from agent.turn_guard import admin_rights
+
+    poll, error = close(poll_id, person_of(ctx.deps), admin_rights(ctx.deps, person_of(ctx.deps)))
     if error:
         return error
     refresh_message(ctx.deps.client, poll)
@@ -1689,8 +1709,14 @@ def get_channel_info_tool(ctx: RunContext[AgentDeps], channel_id: str) -> str:
     Args:
         channel_id: Slack channel ID (C..., D..., or G...).
     """
-    from agent.tools.slack_info import get_channel_info
-    return get_channel_info(channel_id)
+    from agent.slack_access import channel_read_error
+    from agent.tools.slack_info import _resolve_channel_id, get_channel_info
+
+    resolved = _resolve_channel_id(channel_id)
+    denied = channel_read_error(resolved, ctx.deps.channel_id, content=False)
+    if denied:
+        return f"Error: {denied}"
+    return get_channel_info(resolved)
 
 
 @agent.tool
@@ -1714,15 +1740,19 @@ def post_message_tool(ctx: RunContext[AgentDeps], channel_id: str, text: str, th
 
 @agent.tool
 def leave_channel_tool(ctx: RunContext[AgentDeps], channel_id: str = "") -> str:
-    """Make coolton leave a Slack channel (cannot leave DMs).
+    """Make coolton leave the channel this conversation is in (cannot leave DMs).
 
-    Use when the user asks coolton to leave/be removed from a channel. Not usable in DMs.
+    Use when the user asks coolton to leave/be removed from this channel. Not usable in DMs.
 
     Args:
-        channel_id: Channel to leave (defaults to the current channel).
+        channel_id: Must be this conversation's channel (the default); coolton only leaves
+            a channel when asked from inside it.
     """
     from agent.tools.slack_info import leave_slack_channel
-    return leave_slack_channel(channel_id or ctx.deps.channel_id)
+    if channel_id and channel_id != ctx.deps.channel_id:
+        return ("Error: coolton only leaves the channel it's asked in. Ask from inside that channel, "
+                "or have someone who runs it remove coolton.")
+    return leave_slack_channel(ctx.deps.channel_id)
 
 
 @agent.tool
@@ -2519,7 +2549,9 @@ def _written_out_text_only_response(text: str) -> dict | None:
                     args.update(value)
             if isinstance(args.get("response"), str):
                 return args
-    except (SyntaxError, ValueError):
+    except (SyntaxError, ValueError, MemoryError, RecursionError, TypeError):
+        # A deeply nested expression ("-" * 20000 + "1") overflows the parser: anyone who
+        # gets that text posted as coolton would otherwise break every turn in the thread.
         pass
     # The response string runs from its opening quote to the last matching quote that
     # closes the call (or failing that, the last matching quote at all).
@@ -2622,7 +2654,7 @@ def wait_tool(ctx: RunContext[AgentDeps], seconds: int, reason: str) -> str:
         reason: What you're waiting for, and what to do once it resumes.
     """
     from agent.scheduler import create_wait
-    result = create_wait(ctx.deps.user_id, ctx.deps.channel_id, ctx.deps.thread_ts, reason, seconds)
+    result = create_wait(person_of(ctx.deps), ctx.deps.channel_id, ctx.deps.thread_ts, reason, seconds)
     if result.startswith("Error:"):
         return result
     ctx.deps.should_skip = True
@@ -2808,7 +2840,9 @@ def run_agent(text, deps, message_history=None, images=None, resume_from=None):
     message_history = _with_system_prompt(message_history, full_prompt)
     dynamic_context = platform.build_context_prompt(deps).strip() + "\n\n"
     if custom_instructions:
-        dynamic_context += f"## USER'S CUSTOM INSTRUCTIONS\n{custom_instructions}\n\n"
+        # Kept out of the stored history (agent.turn_guard.kept_from_others): they're the sender's.
+        deps.custom_instructions_block = f"## USER'S CUSTOM INSTRUCTIONS\n{custom_instructions}\n\n"
+        dynamic_context += deps.custom_instructions_block
     from agent.thread_pins import render as render_thread_pins
     dynamic_context += render_thread_pins(deps.channel_id, deps.thread_ts)
 
@@ -3563,7 +3597,9 @@ def _run_provider_chain(agent_dynamic, run_kwargs, deps, run_label: str | None =
                         f"skipping its remaining models: {err}"
                     )
                     break  # Don't retry or try siblings in this family; move past it
-                if is_hard_error(e):
+                # Same rule as on_outage: a tool's exception text ("charset=404" from a page)
+                # must not mark a provider dead for every user.
+                if isinstance(e, ModelAPIError) and is_hard_error(e):
                     if provider_name != "byok":
                         mark_dead(provider_name, err)
                     logger.warning(f"{provider_name} failed with a hard error (marked dead): {err}")
