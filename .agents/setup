@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Prepares a fresh Amp orb: a .venv (what coolton_start.sh runs in production) with
+# requirements.txt installed, on PATH for agent shells and services.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+step() { echo "==> $1"; SECONDS=0; }
+done_step() { echo "    done in ${SECONDS}s"; }
+
+step "Python virtualenv (.venv)"
+[ -x .venv/bin/python ] || uv venv --quiet .venv
+done_step
+
+step "Python dependencies (requirements.txt)"
+uv pip install --quiet --python .venv/bin/python -r requirements.txt
+done_step
+
+step "Put .venv/bin on PATH"
+venv_bin="$PWD/.venv/bin"
+grep -Fqs "$venv_bin" "$HOME/.bash_profile" || echo "export PATH=\"$venv_bin:\$PATH\"" >> "$HOME/.bash_profile"
+done_step

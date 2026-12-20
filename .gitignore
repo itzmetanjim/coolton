@@ -36,6 +36,7 @@ oauth_errors.log
 # Ignore the .agents dir by default but keep selected skill directories tracked.
 .agents/*
 !.agents/skills/
+!.agents/setup
 # These CLI skills were merged into curated skills/ — do not re-track them.
 .agents/skills/find-skills/
 .agents/skills/fusion-skill-authoring/
@@ -84,6 +85,9 @@ web_conversations/
 web_attachments/
 mcp_server_key.bin
 custom_instructions.json
+
+# Amp orb portal registrations
+.amp/portals/*
 
 # Local Slack CLI project metadata (team IDs, local paths)
 .slack/
