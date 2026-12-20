@@ -124,7 +124,7 @@ def test_other_peoples_words_show_only_whose_they_are():
 
 def test_long_own_text_is_cut_short():
     _subagent("s1", "C1", "5.5", "U1", "x" * 500, NOW - 30)
-    line = next(l for l in status_text("C1", "5.5", "U1").splitlines() if "subagent" in l)
+    line = next(ln for ln in status_text("C1", "5.5", "U1").splitlines() if "subagent" in ln)
     assert line.endswith("x" * (thread_activity.TEXT_LIMIT - 3) + "...")
 
 
@@ -258,7 +258,7 @@ def test_someone_elses_trigger_cant_put_their_own_link_text_or_mentions_in_front
         "kind": "reactions", "emoji": "<https://evil.example|x>", "count": 5, "prompt": "p",
         "origin_channel": "C1", "origin_thread": "5.5", "link": LINK + "?x=|click here for free stuff",
         "created_at": NOW, "expires_at": NOW + 86400}]})
-    line = next(l for l in status_text("C1", "5.5", "U1").splitlines() if "trigger" in l)
+    line = next(ln for ln in status_text("C1", "5.5", "U1").splitlines() if "trigger" in ln)
     # The only Slack markup left is the owner's mention.
     assert line.replace("<@U2>", "").count("<") == 0 and line.replace("<@U2>", "").count(">") == 0
     assert line.startswith("• trigger: when a message gets 5 :") and line.endswith(", <@U2>'s")

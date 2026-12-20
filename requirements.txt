@@ -1,7 +1,7 @@
 slack-sdk==3.43.0
 slack-bolt>=1.29.0
 slack-cli-hooks<1.0.0
-pydantic-ai[openai,anthropic,groq,openrouter,mistral]
+pydantic-ai[openai,anthropic,groq,openrouter,mistral]==2.83.0
 pydantic-ai-skills>=1.4,<2
 fastapi
 uvicorn

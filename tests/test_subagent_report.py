@@ -11,7 +11,6 @@ from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
-    RetryPromptPart,
     TextPart,
     ToolCallPart,
     ToolReturnPart,
@@ -86,8 +85,8 @@ def test_a_reply_without_a_summary_is_sent_back_once_for_the_report_format(monke
     output, _, _ = subagents._run("research", "look it up", _deps())
     assert output == "## Summary\nfound it"
     assert len(seen) == 2
-    retry = [p for p in seen[1][-1].parts if isinstance(p, RetryPromptPart)]
-    assert retry and "## Summary" in str(retry[0].content)
+    feedback = " ".join(str(getattr(p, "content", "")) for p in seen[1][-1].parts)
+    assert "## Summary" in feedback and "found it" not in feedback
 
 
 def test_a_model_that_ignores_the_format_still_finishes_after_one_retry(monkeypatch):
