@@ -8,3 +8,23 @@
 - Lean on the dependencies already in the project before writing your own implementation or adding packages. Do not assume a library lacks a capability without checking its documentation and types.
 - Make architectural decisions for the long term. Do not accept a stopgap that only works for now and is meant to be replaced later.
 
+## Hack Club AI (HCAI)
+
+Never use HCAI (`ai.hackclub.com`, `HCAI_API_KEY`) in any agent except coolton itself and its own subagents. HCAI doesn't allow third-party agents; coolton has permission.
+
+- Don't point OpenCode, Claude Code, Codex, Amp, pi or any other third-party agent or coding tool at HCAI, directly or through a proxy or a custom provider config. This includes agents coolton starts in a sandbox.
+- Don't suggest it, document it or add it as an option or fallback for them.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in GitHub Issues; use `gh`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Use `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, and `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: root `CONTEXT.md` and `docs/adr/`. See `docs/agents/domain.md`.
