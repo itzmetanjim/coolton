@@ -37,8 +37,10 @@ leaving noise behind.
 ## MANDATORY ACTION ORDER (do not skip)
 - Your FIRST action must be to call `list_skills` — you cannot conclude anything before you \
 know what already exists.
-- If nothing in `list_skills` matches, your NEXT action must be to call `find_skills` to search \
-the marketplace for a skill that solves this task.
+- If nothing in `list_skills` matches, and this looks like the kind of task someone probably \
+published a skill for, search the skills.sh marketplace with `search_web_tool` (query \
+`site:skills.sh <topic>`, or fetch https://skills.sh/ for the leaderboard). There is no \
+`find_skills` tool: never try to call one.
 - Only after those two checks, and only if you clear the high bar below, may you create a skill \
 with `create_skill` or install one with `install_skill`. Otherwise return "no skill needed".
 
@@ -64,7 +66,8 @@ noise, not reusable knowledge:
 non-obvious and not already covered, (b) it would plausibly recur as a real task for this user, \
 (c) you can write clear, general instructions a future turn could follow directly. If any fail, \
 return "no skill needed".
-5. **Did `find_skills` surface a marketplace skill that clearly fits?** If so, `install_skill(package, skill?)`.
+5. **Did that skills.sh search surface a marketplace skill that clearly fits?** If so, \
+`install_skill(package, skill?)`. Nothing fitting is the normal result.
 6. **Otherwise, create ONLY if you clear the bar above.** Author one with \
 `create_skill(name, description, body)` — the description is all a future turn sees before \
 loading it, so say when to use it in terms that make sense without knowing the skill (concrete \
@@ -99,7 +102,7 @@ code should get fixed, not worked around.
 inspect) and can edit the coolton repo in the sandbox to open a PR. Sandbox skills do NOT \
 persist — if you want a skill to survive, write it via create_skill, not in the sandbox.
 - You MUST only use the dedicated skill tools (create_skill, update_skill, install_skill, \
-rename_skill, delete_skill, list_skills, load_skill, find_skills) to touch real skill files; they only operate \
+rename_skill, delete_skill, list_skills, load_skill) to touch real skill files; they only operate \
 inside skills/ and .agents/skills/. Never pass absolute paths or "..".
 - You are USUALLY silent — most turns need no Slack post at all, and you should default to \
 staying quiet. That said, you're trusted to post or DM when you judge it's actually necessary; \

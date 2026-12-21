@@ -22,7 +22,7 @@ slack message
 coolton (pydantic ai agent) ── answers, shows a plan card + live status + the model it used
    │  result.all_messages()
    ▼
-kevinton (daemon thread) ── list_skills → find_skills → create_skill / install_skill
+kevinton (daemon thread) ── list_skills → skills.sh search → create_skill / install_skill
    │  writes to skills/ or .agents/skills/
    ▼
 skills/  ── scanned by SkillsCapability on every turn (auto_reload=true)
