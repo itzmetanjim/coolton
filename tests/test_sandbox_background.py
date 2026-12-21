@@ -8,7 +8,12 @@ fake sandbox.commands.run: they check the scripts built and how the waiter's rep
 the keepalive are faked so nothing touches background_jobs.json or starts a timer.
 """
 
+import contextlib
+import os
 import re
+import shutil
+import signal
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -246,3 +251,36 @@ def test_enter_alone_sends_a_newline(sandbox_env):
 def test_input_to_a_missing_job(sandbox_env):
     sandbox_env(lambda s: SimpleNamespace(stdout="NOJOB\n", stderr="", exit_code=0) if "NOJOB" in s else None)
     assert "no background command" in bg.send_input("C1", "1.2", "abcd1234", "y")
+
+
+# --- the real shell, on Linux: what counts as waiting for input ----------------------------------
+
+# Keeps the job's stdin as fd 0 while blocked reading another pipe, as pip does during a
+# source build and git during a quiet clone.
+_READS_ANOTHER_PIPE = "exec python3 -c 'import os; r, w = os.pipe(); os.read(r, 1)' 2>&1"
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/self/syscall") or not shutil.which("setsid"),
+                    reason="needs Linux's /proc and setsid")
+@pytest.mark.parametrize("command, waiting", [
+    (_READS_ANOTHER_PIPE, False),
+    ("sleep 30", False),
+    ("read -p 'Continue? [y/N] ' x", True),
+    ("python3 -c 'input(\"Name: \")'", True),
+])
+def test_only_a_command_reading_its_own_stdin_is_waiting_for_input(tmp_path, monkeypatch, command, waiting):
+    monkeypatch.setattr(bg, "JOBS_DIR", str(tmp_path))
+
+    class LocalShell:
+        def run(self, cmd, envs=None, timeout=None):
+            done = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=60)
+            return SimpleNamespace(stdout=done.stdout, stderr=done.stderr, exit_code=done.returncode)
+
+    sandbox = SimpleNamespace(commands=LocalShell())
+    try:
+        text, job = bg.run_and_wait(sandbox, command, 6)
+        assert job and ("waiting for input" in text) is waiting, text
+    finally:
+        for pid_file in tmp_path.glob("*/pid"):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(int(pid_file.read_text()), signal.SIGKILL)
