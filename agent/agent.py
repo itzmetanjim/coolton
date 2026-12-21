@@ -2869,6 +2869,7 @@ def run_agent(text, deps, message_history=None, images=None, resume_from=None):
     deferred_functions = [t.function for t in all_tools if t.name in DEFERRED_TOOLS]
     toolsets = [HiddenToolset(FunctionToolset(deferred_functions)), *toolsets]
     deps.hidden_toolsets = [t for t in toolsets if isinstance(t, HiddenToolset)]
+    deps.visible_tool_names = {t.name for t in all_tools if t.name not in DEFERRED_TOOLS}
 
     agent_dynamic = Agent(
         deps_type=AgentDeps,

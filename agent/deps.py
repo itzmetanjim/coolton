@@ -82,6 +82,8 @@ class AgentDeps:
     abuse_stop: str = ""
     # Toolsets reached through search_tools/call_tool (agent.deferred_tools), set by run_agent.
     hidden_toolsets: list = field(default_factory=list)
+    # Names of the tools in the model's own list this turn, so search_tools can say so.
+    visible_tool_names: set = field(default_factory=set)
     # A subagent's copy of the turn's deps points at the turn's own deps here, where the
     # per-turn limits (agent.slack_budget) are counted (agent.subagents.subagent_deps).
     parent_deps: object | None = None

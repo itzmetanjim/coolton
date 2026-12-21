@@ -250,6 +250,7 @@ def _build_tools(target: str, sub: AgentDeps, is_vision: bool) -> tuple[list, li
     sub.hidden_toolsets = [t for t in toolsets if isinstance(t, HiddenToolset)]
     if sub.hidden_toolsets:
         core += [tools[SEARCH_TOOL].function, tools[CALL_TOOL]]
+    sub.visible_tool_names = (names - DEFERRED_TOOLS) | ({SEARCH_TOOL, CALL_TOOL} if sub.hidden_toolsets else set())
     return core, toolsets
 
 

@@ -122,21 +122,33 @@ async def search_tools(ctx: RunContext, queries: list[str]) -> dict:
         for name, tool in found.items():
             tools.setdefault(name, tool)
     picked: list[str] = []
+    # Seen live: a model overlooked search_slack_tool in its list, searched for it here,
+    # got unrelated deferred tools back and decided it didn't exist. Point it back.
+    visible = getattr(ctx.deps, "visible_tool_names", None) or set()
+    already = []
     # A preload names exact tools; one a server doesn't have this turn (e.g. the Slack MCP
     # is down) is skipped, not turned into a keyword search that loads unrelated tools.
     exact_only = (getattr(ctx, "tool_call_id", None) or "").startswith(PRELOAD_CALL_ID_PREFIX)
     for query in queries or []:
-        query = (query or "").strip()
+        query = (query or "").strip().removeprefix("select:").strip()
+        if query in visible and query not in tools:
+            already.append(query)
+            continue
         if exact_only and query not in tools:
             continue
         for name in [query] if query in tools else _keyword_matches(query, tools):
             if name not in picked:
                 picked.append(name)
+    note = ({"already_in_your_tool_list": already,
+             "note": "These are in your tool list already: call them directly, not through call_tool."}
+            if already else {})
     if not picked:
-        return {"discovered_tools": [], "message": "No matching tools. Try other words, or a tool's exact name."}
+        return {"discovered_tools": [], **note} if already else {
+            "discovered_tools": [], "message": "No matching tools. Try other words, or a tool's exact name."}
     return {
         "discovered_tools": [_describe(tools[name]) for name in picked],
         "how_to_call": "These are not in your tool list. Call them with call_tool(name=..., arguments='{...}'), the arguments as one JSON object string.",
+        **note,
     }
 
 

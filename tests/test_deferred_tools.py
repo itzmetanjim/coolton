@@ -10,6 +10,8 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
+
+from agent.deps import AgentDeps
 from pydantic_ai import ModelRetry, RunContext
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.models.test import TestModel
@@ -158,6 +160,32 @@ def test_search_tools_finds_by_exact_name_or_keywords_and_hides_them_from_the_li
     assert found(["recurring task"]) == ["schedule_task"]
     assert found(["zebra"]) == []
     assert asyncio.run(ctx.deps.hidden_toolsets[0].get_tools(ctx)) == {}
+
+
+def test_search_tools_points_back_to_a_tool_already_in_the_list():
+    """Seen live: a model overlooked search_slack_tool, searched for it, got unrelated
+    deferred tools back and concluded it didn't exist."""
+    def send_email(to: str) -> str:
+        """Send an email from coolton's inbox."""
+        return ""
+
+    ctx = _hidden_ctx(send_email)
+    ctx.deps.visible_tool_names = {"search_slack_tool"}
+    result = asyncio.run(search_tools(ctx, ["select:search_slack_tool"]))
+    assert result["discovered_tools"] == [] and result["already_in_your_tool_list"] == ["search_slack_tool"]
+    both = asyncio.run(search_tools(ctx, ["search_slack_tool", "send_email"]))
+    assert [t["name"] for t in both["discovered_tools"]] == ["send_email"]
+    assert both["already_in_your_tool_list"] == ["search_slack_tool"]
+
+
+def test_a_subagent_records_its_own_tool_list():
+    from agent import subagents
+
+    sub = AgentDeps(channel_id="C1", thread_ts="1.1", message_ts="1.1", user_id="U1", client=None)
+    sub.platform = SimpleNamespace(toolsets=lambda deps: [])
+    core, _ = subagents._build_tools("research", sub, is_vision=False)
+    assert "search_slack_tool" in sub.visible_tool_names
+    assert sub.visible_tool_names == {getattr(f, "name", None) or f.__name__ for f in core}
 
 
 class _BrokenToolset(WrapperToolset):
