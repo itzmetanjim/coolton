@@ -86,14 +86,26 @@ echo "$code" > "$d/exit_code.tmp" && mv "$d/exit_code.tmp" "$d/exit_code"
 _WAITER = r'''
 pid=$(cat "$d/pid" 2>/dev/null)
 waiting_for_input() {
-  local child in0 feeder p
+  local child in0 feeder p sc
   child=$(cat "$d/child.pid" 2>/dev/null) || return 1
   in0=$(readlink "/proc/$child/fd/0" 2>/dev/null) || return 1
   feeder=$(cat "$d/stdin.pid" 2>/dev/null)
   for p in $(pgrep -g "$pid" 2>/dev/null); do
     [ "$p" = "$feeder" ] && continue
     [ "$(readlink "/proc/$p/fd/0" 2>/dev/null)" = "$in0" ] || continue
-    [ "$(cut -d' ' -f1-2 "/proc/$p/syscall" 2>/dev/null)" = "0 0x0" ] && return 0
+    sc=$(cut -d' ' -f1-2 "/proc/$p/syscall" 2>/dev/null)
+    if [ -n "$sc" ]; then
+      # When /proc/<pid>/syscall is readable it is the answer on its own: the
+      # blocked call is read/readv/preadv (0/19/295/327) with fd 0 (0x0). Do NOT
+      # fall through to wchan here, because pipe_read only says "blocked on some
+      # pipe", not "blocked on stdin" — pip waiting on a build subprocess's pipe
+      # and git fetch waiting on its transport look exactly the same, which made a
+      # silent `pip install ... | tail -2` (no output for the whole build) get
+      # reported as waiting for input.
+      case "$sc" in "0 0x0"|"19 0x0"|"295 0x0"|"327 0x0") return 0;; esac
+      continue
+    fi
+    # No /proc/<pid>/syscall at all (older or hardened kernel): wchan is all we have.
     case "$(cat "/proc/$p/wchan" 2>/dev/null)" in pipe_read*|pipe_wait*) return 0;; esac
   done
   return 1
