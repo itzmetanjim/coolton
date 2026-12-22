@@ -172,5 +172,9 @@ def refresh_fallback_cache() -> None:
         return
 
     full_results = probe_all(order)
-    results = [(provider_name, ok) for provider_name, ok, _, _, _ in full_results]
+    from agent.fallback_cache import is_rate_limited
+
+    # Only rate-limited isn't down: turns still try it (None, see refresh_from_results).
+    results = [(name, True if ok else (None if is_rate_limited(detail) else False))
+               for name, ok, _, _, detail in full_results]
     refresh_from_results(results)

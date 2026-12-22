@@ -109,6 +109,25 @@ def test_refresh_clears_dead_mark_for_provider_that_now_passes(clock):
     assert fc.get_working_provider() == "openai"
 
 
+def test_refresh_keeps_a_rate_limited_provider_in_the_chain(clock):
+    """Free OpenRouter models answer 429 "temporarily rate-limited" often. Busy isn't down:
+    turns still try it (its old dead mark goes), it just isn't the working one."""
+    fc.mark_dead("openrouter_fb_0", "was down")
+    fc.refresh_from_results([("openrouter_fb_0", None), ("groq_0", True)])
+    assert fc.get_dead_providers() == {} and fc.get_working_provider() == "groq_0"
+
+
+@pytest.mark.parametrize("error, kind, rate_limited", [
+    ('status_code: 402, body: {"error":"Spending limit reached. Need a higher limit? hey@mahadk.com"}', "key", False),
+    ("status_code: 402, body: Insufficient credits", "provider", False),
+    ("status_code: 429, body: z-ai/glm-5.3:free is temporarily rate-limited upstream", None, True),
+    ('status_code: 429, body: Daily spending limit of $3 reached', "key", False),
+    ("status_code: 413, body: Request too large on tokens per minute (TPM)", None, False),
+])
+def test_how_an_error_is_classified(error, kind, rate_limited):
+    assert fc.outage_kind(error) == kind and fc.is_rate_limited(error) is rate_limited
+
+
 def test_refresh_with_all_failures_clears_working(clock):
     fc.set_working_provider("openai")
     fc.refresh_from_results([("openai", False), ("groq", False)])

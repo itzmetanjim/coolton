@@ -955,7 +955,13 @@ def test_a_tool_error_that_reads_like_an_outage_marks_nothing(monkeypatch, clean
     assert fallback_cache.get_dead_families() == {} and fallback_cache.get_out_keys() == {}
 
 
-def test_run_with_provider_chain_switches_hcai_to_its_next_key_when_one_runs_out(monkeypatch, clean_env, isolated_config):
+@pytest.mark.parametrize("status, body", [
+    (429, "Daily spending limit of $3 reached. Need a higher limit? hey@mahadk.com"),
+    # Seen live: a key's limit answered with a 402, which used to mark all of HCAI dead.
+    (402, '{"error":"Spending limit reached. Need a higher limit? hey@mahadk.com"}'),
+])
+def test_run_with_provider_chain_switches_hcai_to_its_next_key_when_one_runs_out(monkeypatch, clean_env, isolated_config,
+                                                                                 status, body):
     """One HCAI key's account hitting its spending limit isn't HCAI being out: every
     HCAI model carries on with the next key, and nothing is marked dead or warned."""
     from types import SimpleNamespace
@@ -980,7 +986,7 @@ def test_run_with_provider_chain_switches_hcai_to_its_next_key_when_one_runs_out
     def fake_run_sync(**kwargs):
         keys.append(kwargs["model"]._provider.client.api_key)
         if keys[-1] == "key-one":
-            raise ModelHTTPError(429, "m0", body="Daily spending limit of $3 reached. Need a higher limit? hey@mahadk.com")
+            raise ModelHTTPError(status, "m0", body=body)
         return SimpleNamespace(output="ok")
 
     deps = SimpleNamespace(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None)

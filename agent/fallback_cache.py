@@ -112,13 +112,22 @@ PROVIDER_OUTAGE_MARKERS = (
 
 def outage_kind(error_text: str) -> str | None:
     """"provider" (the provider is out for every key), "key" (this key's account is
-    out), or None for any other error."""
+    out), or None for any other error. A key's own limit wins over its status code:
+    HCAI answers a key's spending limit with a 402 too ("Spending limit reached"), and
+    the provider's other keys still work then."""
     text = (error_text or "").lower()
-    if any(m in text for m in PROVIDER_OUTAGE_MARKERS):
-        return "provider"
     if any(m in text for m in KEY_OUTAGE_MARKERS):
         return "key"
+    if any(m in text for m in PROVIDER_OUTAGE_MARKERS):
+        return "provider"
     return None
+
+
+def is_rate_limited(error_text: str) -> bool:
+    """A 429 that isn't an account running out (outage_kind): the model is busy right
+    now (free OpenRouter models are, often), not down."""
+    text = (error_text or "").lower()
+    return ("status_code: 429" in text or "rate-limited" in text or "rate limit" in text) and outage_kind(text) is None
 
 
 def mark_key_out(env_var: str, reason: str) -> None:
@@ -211,21 +220,23 @@ def get_dead_families() -> dict:
         }
 
 
-def refresh_from_results(results: list[tuple[str, bool]], reason: str = "background refresh probe failed") -> None:
+def refresh_from_results(results: list[tuple[str, bool | None]], reason: str = "background refresh probe failed") -> None:
     """Atomically rewrite working/dead from a full-chain background probe.
 
     `results` is (provider_name, ok) pairs in fallback-priority order, as
     produced by agent.provider_probe.refresh_fallback_cache. The first ok=True
     entry becomes the cached `working` provider; every ok=True entry has its
     dead marks (its own and its family's) cleared; every ok=False entry gets a
-    fresh `dead` mark. A provider not present in `results` (e.g. BYOK, or one
+    fresh `dead` mark. ok=None is a provider that's up but busy (only rate-limited,
+    is_rate_limited): its dead marks are cleared so turns still try it, but it isn't
+    the working one. A provider not present in `results` (e.g. BYOK, or one
     with no key configured) is left untouched — this function only updates
     entries it actually just tested.
     """
     now = time.time()
     with _cache_lock:
         cache = _load_cache()
-        working_provider = next((name for name, ok in results if ok), None)
+        working_provider = next((name for name, ok in results if ok is True), None)
         if working_provider:
             cache["working"] = {"provider": working_provider, "timestamp": now}
         else:
@@ -233,7 +244,7 @@ def refresh_from_results(results: list[tuple[str, bool]], reason: str = "backgro
 
         dead = cache.setdefault("dead", {})
         for name, ok in results:
-            if ok:
+            if ok is not False:
                 _clear_dead_marks(cache, name)
             else:
                 dead[name] = {"since": now, "reason": reason}
