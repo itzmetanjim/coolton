@@ -1,5 +1,6 @@
 import logging
 import re
+import threading
 import time
 
 from agent import compact_trace
@@ -125,7 +126,223 @@ def build_plan_blocks(title: str, tasks: list[dict]) -> list[dict]:
     ]
 
 
+# ---------------------------------------------------------------------------
+# The streamed plan block
+#
+# Editing a plan message (chat.update) redraws it, which closes it for anyone who had it
+# open. So the plan streams instead (chat.startStream with task_display_mode="plan"):
+# each change is a task_update chunk Slack applies in place. Its quirks, all checked live:
+# a task_update with a known id updates that task, title included; `details` and `output`
+# are Markdown and are appended to what the task already shows, never replaced (so only
+# the new part is sent, and lines end in a newline); a task still pending or in progress
+# when the stream stops turns into an error; and a stream lasts at most 10 minutes, after
+# which it stops taking updates. So a turn's plan moves to a new stream before then, as it
+# does when it runs out of tasks (PLAN_TASK_LIMIT). If streaming isn't possible, the plan
+# is a plain message edited with chat.update as before.
+# ---------------------------------------------------------------------------
+
+STREAM_MAX_SECONDS = 8 * 60  # an update after this moves the plan to a new stream
+STREAM_TIMER_SECONDS = 9 * 60  # and if none comes, this timer does (Slack stops it at 10)
+
+
+class PlanStream:
+    """One turn's streamed plan: what Slack has been sent, so updates send only changes."""
+
+    def __init__(self, recipient: dict):
+        self.recipient = recipient
+        self.lock = threading.RLock()
+        self.started_at = time.time()
+        self.title = ""
+        self.sent: dict = {}  # task id -> the title, status, details and output Slack shows
+        self.timer: threading.Timer | None = None
+
+    def cancel_timer(self) -> None:
+        if self.timer is not None:
+            self.timer.cancel()
+            self.timer = None
+
+
+_team_ids: dict = {}
+
+
+def _recipient(deps) -> dict:
+    """Who the stream is for: Slack wants the person and their workspace for a channel."""
+    user = getattr(deps, "user_id", "") or getattr(deps, "on_behalf_of", "")
+    if deps.channel_id not in _team_ids:
+        team = ""
+        try:
+            channel = deps.client.conversations_info(channel=deps.channel_id).get("channel") or {}
+            team = channel.get("context_team_id") or ""
+        except Exception as e:
+            _log_slack_error("Couldn't look up the channel's workspace for the plan stream", e)
+        _team_ids[deps.channel_id] = team if isinstance(team, str) else ""
+    team = _team_ids[deps.channel_id]
+    return {"recipient_user_id": user, "recipient_team_id": team} if user and team else {}
+
+
+def _plain(value) -> str:
+    """A task's details or output as the Markdown a stream takes (they're kept as Slack
+    rich text for the plain plan message)."""
+    if not value:
+        return ""
+    if isinstance(value, str):
+        return value
+    out = []
+    for element in value.get("elements") or []:
+        kind = element.get("type")
+        texts = lambda e: "".join(t.get("text", "") for t in e.get("elements") or [])  # noqa: E731
+        if kind == "rich_text_list":
+            out.append("".join(f"- {texts(item)}\n" for item in element.get("elements") or []))
+        elif kind == "rich_text_preformatted":
+            out.append("```\n" + texts(element).replace("```", "ˋˋˋ") + "\n```\n")
+        else:
+            out.append(texts(element) + "\n")
+    return "".join(out)
+
+
+def _stream_chunks(deps, title: str) -> list:
+    """task_update/plan_update chunks for what changed since the last send (and note it as sent)."""
+    stream = deps.plan_stream
+    chunks = []
+    if title != stream.title:
+        chunks.append({"type": "plan_update", "title": title})
+        stream.title = title
+    for task in list(deps.plan_tasks.values()):  # the renewal timer reads it from its own thread
+        task_id = task["task_id"]
+        sent = stream.sent.get(task_id)
+        now = {"title": task["title"], "status": task["status"],
+               "details": _plain(task.get("details")), "output": _plain(task.get("output"))}
+        if sent == now:
+            continue
+        sent = sent or {"title": None, "status": None, "details": "", "output": ""}
+        chunk = {"type": "task_update", "id": task_id, "title": now["title"], "status": now["status"]}
+        for key in ("details", "output"):
+            if now[key] != sent[key]:
+                if now[key].startswith(sent[key]):
+                    chunk[key] = now[key][len(sent[key]):]
+                else:  # Slack can only add to it: what it shows stays
+                    now[key] = sent[key]
+        stream.sent[task_id] = now
+        chunks.append(chunk)
+    return chunks
+
+
+def _start_stream(deps, title: str) -> str | None:
+    """Start a streamed plan message (a new PlanStream on deps) and return its ts."""
+    stream = PlanStream(_recipient(deps))
+    previous = getattr(deps, "plan_stream", None)
+    deps.plan_stream = stream
+    try:
+        resp = deps.client.chat_startStream(
+            channel=deps.channel_id, thread_ts=deps.thread_ts or None, task_display_mode="plan",
+            chunks=_stream_chunks(deps, title), **stream.recipient,
+        )
+        ts = resp["ts"]
+        if not isinstance(ts, str) or not ts:
+            raise ValueError("no ts")
+    except Exception as e:
+        deps.plan_stream = previous
+        _log_slack_error("Couldn't start the plan stream", e)
+        return None
+    if previous is not None:
+        previous.cancel_timer()
+    stream.timer = threading.Timer(STREAM_TIMER_SECONDS, _renew_when_old, args=(deps, stream))
+    stream.timer.daemon = True
+    stream.timer.start()
+    return ts
+
+
+def _renew_when_old(deps, stream: PlanStream) -> None:
+    """The timer's side of moving to a new stream before Slack stops this one."""
+    with stream.lock:
+        if getattr(deps, "plan_stream", None) is stream and deps.plan_ts:
+            _roll_over_stream(deps)
+
+
+def _roll_over_stream(deps) -> None:
+    """Close this plan message and carry on in a new stream below it: finished tasks stay
+    in the old one, unfinished ones move (shown in the old one as continuing below)."""
+    old_ts = deps.plan_ts
+    tasks = dict(deps.plan_tasks)
+    finished = {k: t for k, t in tasks.items() if t.get("status") in ("complete", "error")}
+    carried = {k: t for k, t in tasks.items() if k not in finished}
+    closing = dict(finished)
+    for key, task in carried.items():
+        closing[key] = {**task, "status": "complete", "title": f"{task['title']} (continued below)"}
+    deps.plan_tasks = closing
+    chunks = _stream_chunks(deps, "Continued below")
+    deps.plan_tasks = carried
+    _retrying(lambda: deps.client.chat_stopStream(channel=deps.channel_id, ts=old_ts, chunks=chunks),
+              "Failed to close the plan stream")
+    ts = _start_stream(deps, "Thinking...")
+    deps.plan_earlier_ts.append(old_ts)
+    if ts:
+        deps.plan_ts = ts
+        _stream_send(deps, "Thinking...")
+    else:
+        deps.plan_stream.cancel_timer()
+        deps.plan_stream = None
+        deps.plan_ts = None
+
+
+def _stream_send(deps, title: str) -> None:
+    chunks = _stream_chunks(deps, title)
+    if not chunks:
+        return
+    try:
+        deps.client.chat_appendStream(channel=deps.channel_id, ts=deps.plan_ts, chunks=chunks)
+    except Exception as e:
+        _log_slack_error("Failed to update the plan stream", e)
+        if "message_not_in_streaming_state" in str(e) or "stopped_by_user" in str(e):
+            # Slack ended it (too old, or stopped from the client): carry on in a new one.
+            deps.plan_earlier_ts.append(deps.plan_ts)
+            deps.plan_stream.cancel_timer()
+            ts = _start_stream(deps, title)
+            deps.plan_ts = ts
+            if ts:
+                _stream_send(deps, title)
+            else:
+                deps.plan_stream = None
+
+
+def _stream_update(deps, title: str) -> None:
+    """Send what changed in the streamed plan, moving to a new stream first if this one is
+    near Slack's time limit or out of tasks."""
+    stream = deps.plan_stream
+    with stream.lock:
+        unsent = sum(1 for k in deps.plan_tasks if k not in stream.sent)
+        if (time.time() - stream.started_at > STREAM_MAX_SECONDS
+                or len(stream.sent) + unsent > PLAN_TASK_LIMIT):
+            _roll_over_stream(deps)
+            if getattr(deps, "plan_stream", None) is None:
+                return
+        _stream_send(deps, title)
+
+
+def _stream_finish(deps, title: str) -> None:
+    """End the streamed plan with what's left to send: no pending or in-progress task may
+    be left, or Slack shows it as failed."""
+    stream = deps.plan_stream
+    with stream.lock:
+        stream.cancel_timer()
+        chunks = _stream_chunks(deps, title)
+        _retrying(
+            lambda: deps.client.chat_stopStream(channel=deps.channel_id, ts=deps.plan_ts, chunks=chunks),
+            "Failed to finish the plan stream",
+        )
+        deps.plan_stream = None
+
+
+def _streaming(deps) -> bool:
+    return getattr(deps, "plan_stream", None) is not None
+
+
 def send_plan_message(deps) -> str | None:
+    """Post the turn's plan block: streamed if Slack allows it here, else a plain message."""
+    ts = _start_stream(deps, "Thinking...")
+    if ts:
+        logger.info(f"Plan stream started: {ts}")
+        return ts
     deps.plan_tasks[_DEFAULT_THINKING_ID] = {
         "task_id": _DEFAULT_THINKING_ID,
         "title": "Thinking",
@@ -232,6 +449,9 @@ def _roll_over_if_full(deps) -> None:
 def update_plan_message(deps) -> None:
     if not deps.plan_ts:
         return
+    if _streaming(deps):
+        _stream_update(deps, "Thinking...")
+        return
     _roll_over_if_full(deps)
     # The initial "Thinking" placeholder must never coexist with real progress — once
     # anything else has been added (a reasoning step, a tool call, the model task),
@@ -301,6 +521,10 @@ def set_plan_error(deps, error_text: str) -> None:
         "status": "error",
         "output": _rich_output(_redact(error_text, context="plan error"), 300),
     }
+    if _streaming(deps):
+        _stream_finish(deps, "Error")
+        deps.plan_ts = None
+        return
     blocks = build_plan_blocks("Error", list(deps.plan_tasks.values()))
     _retrying(
         lambda: deps.client.chat_update(
@@ -340,6 +564,9 @@ def finalize_plan_message(deps, result_text: str | None = None) -> None:
         "title": "Responding",
         "status": "in_progress",
     }
+    if _streaming(deps):
+        _stream_update(deps, "Responding")
+        return
     blocks = build_plan_blocks("Responding", list(deps.plan_tasks.values()))
     _retrying(
         lambda: deps.client.chat_update(
@@ -356,6 +583,9 @@ def complete_plan_message(deps) -> None:
     for task in deps.plan_tasks.values():
         if task.get("status") == "in_progress":
             task["status"] = "complete"
+    if _streaming(deps):
+        _stream_finish(deps, "Done")
+        return
     blocks = build_plan_blocks("Done", list(deps.plan_tasks.values()))
     _retrying(
         lambda: deps.client.chat_update(
@@ -374,6 +604,15 @@ def delete_plan_message(deps) -> None:
     """
     if not deps.plan_ts:
         return
+    if _streaming(deps):  # a message still streaming is ended before it's deleted
+        stream = deps.plan_stream
+        with stream.lock:
+            stream.cancel_timer()
+            try:
+                deps.client.chat_stopStream(channel=deps.channel_id, ts=deps.plan_ts)
+            except Exception as e:
+                _log_slack_error("Failed to stop the plan stream before deleting it", e)
+            deps.plan_stream = None
     for ts in [*getattr(deps, "plan_earlier_ts", []), deps.plan_ts]:
         _retrying(
             lambda ts=ts: deps.client.chat_delete(channel=deps.channel_id, ts=ts),
@@ -699,13 +938,15 @@ def _combined_io(tool_input: str, tool_output: str) -> dict:
     """Render the tool input (command) and output together in the plan card.
 
     Slack plan tasks only render `title` + `output`, so the command is shown as
-    a `$ command` line followed by the result.
+    a `$ command` line followed by the result, as preformatted text (it's tool output,
+    not Markdown).
     """
     parts = []
     if tool_input and tool_input != "Done":
         parts.append(f"$ {tool_input}")
     parts.append(_truncate(tool_output, 800) if tool_output else "Done")
-    return _rich_text("\n".join(parts))
+    return {"type": "rich_text", "elements": [
+        {"type": "rich_text_preformatted", "elements": [{"type": "text", "text": "\n".join(parts)}]}]}
 
 
 def _safe_str(value) -> str:

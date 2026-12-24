@@ -11,9 +11,18 @@ def _deps():
     return SimpleNamespace(plan_tasks={}, compact_trace=None, trace_style="compact")
 
 
+def _lines(task):
+    """A step's bulleted action lines."""
+    details = task.get("details")
+    if not details:
+        return []
+    (bullets,) = details["elements"]
+    assert bullets["type"] == "rich_text_list" and bullets["style"] == "bullet"
+    return [item["elements"][0]["text"] for item in bullets["elements"]]
+
+
 def _rows(deps):
-    return [(t["title"], t["status"], t.get("details", {}).get("elements", [{}])[0]
-             .get("elements", [{}])[0].get("text", "")) for t in deps.plan_tasks.values()]
+    return [(t["title"], t["status"], "\n".join(_lines(t))) for t in deps.plan_tasks.values()]
 
 
 def test_actions_before_any_narration_get_a_step_named_after_the_first():
@@ -35,10 +44,42 @@ def test_repeats_collapse_and_new_narration_starts_a_new_step():
         compact_trace.start_call(deps, f"r{i}", "Reading a file", {"path": "/home/user/app/main.py"})
         compact_trace.end_call(deps, f"r{i}")
     compact_trace.narrate(deps, "running the tests")
-    compact_trace.start_call(deps, "t", "Running a command", {"command": "pytest -q"})
+    compact_trace.start_call(deps, "t", "Running command in sandbox", {"command": "pytest -q"})
     rows = _rows(deps)
     assert rows[0] == ("reading the code", "complete", "Reading a file: main.py ×3")
-    assert rows[1] == ("running the tests", "in_progress", "Running a command: pytest -q")
+    # A command's text isn't shown: it says how, not what for.
+    assert rows[1] == ("running the tests", "in_progress", "Running command in sandbox")
+
+
+def test_an_action_is_described_by_what_its_for_not_by_the_tool():
+    label = compact_trace.action_label
+    assert label("Running command in sandbox", {"command": "npm ci", "description": "installing the dependencies"}) \
+        == "Installing the dependencies"
+    assert label("Waiting", {"seconds": 30, "reason": "the build to finish"}) == "The build to finish"
+    # Names that are still a tool's own name read as words.
+    assert label("Slack: slack_search_public", {"query": "launch"}) == "Slack: search public: launch"
+    assert label("Read skill tool", {"name": "pdf"}) == "Read skill: pdf"
+    # Nothing that would turn into Markdown formatting in a streamed plan.
+    assert label("Searching the web", {"query": "*bold* `code` <@U1>"}) == "Searching the web: bold code @U1"
+
+
+def test_a_streamed_steps_lines_only_grow():
+    """Slack appends a streamed task's details, so a step's lines can't be rewritten: a
+    repeat isn't shown again and a step isn't reused past MAX_STEPS."""
+    deps = _deps()
+    deps.plan_stream = object()
+    compact_trace.narrate(deps, "reading the code")
+    seen = []
+    for i, path in enumerate(["a.py", "a.py", "b.py", "a.py"]):
+        compact_trace.start_call(deps, f"r{i}", "Reading a file", {"path": path})
+        compact_trace.end_call(deps, f"r{i}")
+        lines = _lines(list(deps.plan_tasks.values())[0])
+        assert lines[:len(seen)] == seen
+        seen = lines
+    assert seen == ["Reading a file: a.py", "Reading a file: b.py", "Reading a file: a.py"]
+    for i in range(compact_trace.MAX_STEPS + 3):
+        compact_trace.narrate(deps, f"step {i}")
+    assert len(deps.plan_tasks) == compact_trace.MAX_STEPS + 4
 
 
 def test_steps_stop_at_the_cap():
@@ -77,7 +118,7 @@ def test_plan_hooks_give_a_compact_turn_steps_not_a_row_per_call(monkeypatch):
     asyncio.run(run())
     assert len(deps.plan_tasks) == 1
     (task,) = deps.plan_tasks.values()
-    assert task["details"]["elements"][0]["elements"][0]["text"].endswith(": q ×2")
+    assert _lines(task)[-1].endswith(": q ×2")
     assert "output" not in task
 
 

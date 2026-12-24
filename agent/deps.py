@@ -41,6 +41,8 @@ class AgentDeps:
     plan_tasks: dict = field(default_factory=dict)
     # Earlier plan messages of this turn, full and frozen (agent.plan_block._roll_over_if_full).
     plan_earlier_ts: list = field(default_factory=list)
+    # The plan block's stream, while it streams (agent.plan_block.PlanStream).
+    plan_stream: object | None = None
     should_skip: bool = False
     halt_reason: str = ""
     model_used: str = ""

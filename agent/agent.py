@@ -367,7 +367,8 @@ def _run_in_thread_sandbox(ctx: RunContext[AgentDeps], use, command: str, wait: 
 
 
 @agent.tool
-def run_linux_command(ctx: RunContext[AgentDeps], command: str, timeout: int = 300, pty: bool = False) -> str:
+def run_linux_command(ctx: RunContext[AgentDeps], command: str, timeout: int = 300, pty: bool = False,
+                      description: str = "") -> str:
     """Execute a bash/shell command inside a private cloud Linux sandbox (E2B).
 
     The sandbox PERSISTS across messages in your thread. It's Debian with git, gh, node,
@@ -389,6 +390,9 @@ def run_linux_command(ctx: RunContext[AgentDeps], command: str, timeout: int = 3
             default 300). It is not killed.
         pty: Run it in a pseudo-terminal, for programs that need one (password or
             ssh prompts, full-screen tools). stdout and stderr are then one stream.
+        description: A few words for the person watching on what this is for, like
+            "installing the project's dependencies": the purpose, not the command, and
+            nothing secret.
 
     About to run `agent-browser open --headed <url>` for a nontrivial session? Call
     `agent_browser_stream_tool` first (before this command, not after), otherwise the
@@ -409,7 +413,8 @@ def run_linux_command(ctx: RunContext[AgentDeps], command: str, timeout: int = 3
 
 
 @agent.tool
-def run_background_command_tool(ctx: RunContext[AgentDeps], command: str, cwd: str = "", pty: bool = False) -> str:
+def run_background_command_tool(ctx: RunContext[AgentDeps], command: str, cwd: str = "", pty: bool = False,
+                                description: str = "") -> str:
     """Start a command in the sandbox running DETACHED IN THE BACKGROUND and
     return immediately with its job id, PID and the paths of its stdout, stderr
     and stdin files, instead of waiting at all: for a dev server, a watcher, or
@@ -428,6 +433,8 @@ def run_background_command_tool(ctx: RunContext[AgentDeps], command: str, cwd: s
         command: The shell command to run in the background.
         cwd: Directory to run it from (optional, defaults to the home directory).
         pty: Run it in a pseudo-terminal (stdout and stderr become one stream).
+        description: A few words for the person watching on what this is for, like
+            "starting the dev server": the purpose, not the command, and nothing secret.
     """
     from agent.tools.sandbox_background import run_background_command
     return run_background_command(ctx.deps.channel_id, ctx.deps.thread_ts, command, person_of(ctx.deps), cwd, pty=pty)

@@ -887,3 +887,107 @@ def test_a_plan_past_slacks_task_limit_continues_in_a_new_message():
 
     delete_plan_message(deps)  # a skipped turn removes every plan message it posted
     assert [c.kwargs["ts"] for c in deps.client.chat_delete.call_args_list] == ["100.1", "200.2"]
+
+
+# ---------------------------------------------------------------------------
+# The streamed plan block
+# ---------------------------------------------------------------------------
+
+
+def _streaming_deps(monkeypatch):
+    """deps whose Slack client accepts plan streams; the renewal timer never fires."""
+    from agent import plan_block
+
+    monkeypatch.setattr(plan_block, "STREAM_TIMER_SECONDS", 3600)
+    plan_block._team_ids.pop("C1", None)
+    deps = _deps(user_id="U1", plan_stream=None)
+    deps.client.conversations_info.return_value = {"channel": {"context_team_id": "T1"}}
+    deps.client.chat_startStream.side_effect = [{"ts": f"50.{i}"} for i in range(1, 10)]
+    return deps
+
+
+def _task_chunks(call):
+    return [c for c in call.kwargs["chunks"] if c["type"] == "task_update"]
+
+
+def test_the_plan_streams_and_sends_only_what_changed(monkeypatch):
+    deps = _streaming_deps(monkeypatch)
+    deps.plan_ts = send_plan_message(deps)
+    try:
+        assert deps.plan_ts == "50.1"
+        start = deps.client.chat_startStream.call_args.kwargs
+        assert start["task_display_mode"] == "plan" and start["thread_ts"] == "1.1"
+        assert (start["recipient_user_id"], start["recipient_team_id"]) == ("U1", "T1")
+        deps.client.chat_postMessage.assert_not_called()
+
+        deps.plan_tasks["a"] = {"task_id": "a", "title": "Step", "status": "in_progress",
+                                "details": {"type": "rich_text", "elements": [{"type": "rich_text_list", "style": "bullet",
+                                    "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": "one"}]}]}]}}
+        update_plan_message(deps)
+        deps.plan_tasks["a"]["details"]["elements"][0]["elements"].append(
+            {"type": "rich_text_section", "elements": [{"type": "text", "text": "two"}]})
+        deps.plan_tasks["b"] = {"task_id": "b", "title": "Other", "status": "in_progress"}
+        update_plan_message(deps)
+        update_plan_message(deps)  # nothing changed: nothing sent
+
+        first, second = deps.client.chat_appendStream.call_args_list
+        assert _task_chunks(first) == [{"type": "task_update", "id": "a", "title": "Step",
+                                        "status": "in_progress", "details": "- one\n"}]
+        # Slack appends details, so only the new line is sent.
+        assert _task_chunks(second) == [
+            {"type": "task_update", "id": "a", "title": "Step", "status": "in_progress", "details": "- two\n"},
+            {"type": "task_update", "id": "b", "title": "Other", "status": "in_progress"}]
+        deps.client.chat_update.assert_not_called()
+    finally:
+        deps.plan_stream and deps.plan_stream.cancel_timer()
+
+
+def test_a_finished_streamed_plan_leaves_nothing_in_progress(monkeypatch):
+    """A task still in progress when a stream stops shows as failed in Slack."""
+    deps = _streaming_deps(monkeypatch)
+    deps.plan_ts = send_plan_message(deps)
+    deps.plan_tasks["a"] = {"task_id": "a", "title": "Step", "status": "in_progress"}
+    update_plan_message(deps)
+    finalize_plan_message(deps)
+    complete_plan_message(deps)
+    stop = deps.client.chat_stopStream.call_args
+    assert stop.kwargs["ts"] == "50.1"
+    assert {"type": "plan_update", "title": "Done"} in stop.kwargs["chunks"]
+    assert all(c["status"] == "complete" for c in _task_chunks(stop))
+    assert deps.plan_stream is None
+
+
+def test_a_streamed_plan_moves_to_a_new_stream_before_slacks_time_limit(monkeypatch):
+    from agent import plan_block
+
+    deps = _streaming_deps(monkeypatch)
+    deps.plan_ts = send_plan_message(deps)
+    deps.plan_tasks["done"] = {"task_id": "done", "title": "Read", "status": "complete"}
+    deps.plan_tasks["run"] = {"task_id": "run", "title": "Build", "status": "in_progress"}
+    update_plan_message(deps)
+    deps.plan_stream.started_at -= plan_block.STREAM_MAX_SECONDS + 1
+    deps.plan_tasks["new"] = {"task_id": "new", "title": "Test", "status": "in_progress"}
+    update_plan_message(deps)
+    try:
+        closed = deps.client.chat_stopStream.call_args.kwargs
+        assert closed["ts"] == "50.1"
+        assert {"type": "task_update", "id": "run", "title": "Build (continued below)", "status": "complete"} \
+            in closed["chunks"]
+        assert deps.plan_earlier_ts == ["50.1"] and deps.plan_ts == "50.2"
+        # The unfinished tasks carry on in the new stream; the finished one stays above.
+        restarted = deps.client.chat_startStream.call_args.kwargs
+        assert [c["id"] for c in _task_chunks(deps.client.chat_startStream.call_args)] == ["run", "new"]
+        assert restarted["task_display_mode"] == "plan"
+    finally:
+        deps.plan_stream and deps.plan_stream.cancel_timer()
+
+
+def test_the_plan_is_a_plain_message_when_it_cant_stream(monkeypatch):
+    deps = _streaming_deps(monkeypatch)
+    deps.client.chat_startStream.side_effect = RuntimeError("missing_recipient_team_id")
+    deps.client.chat_postMessage.return_value = {"ts": "7.7"}
+    assert send_plan_message(deps) == "7.7"
+    assert deps.plan_stream is None
+    deps.plan_ts = "7.7"
+    update_plan_message(deps)
+    deps.client.chat_update.assert_called_once()
