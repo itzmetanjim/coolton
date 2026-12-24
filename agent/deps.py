@@ -126,11 +126,11 @@ class AgentDeps:
     # field is naturally inert (never reassigned) for their own _run_with_provider_chain
     # calls even though they share this same AgentDeps type.
     last_attempt_messages: list | None = None
+    # This run's tool calls and loop-check verdicts so far (agent.loop_check).
+    loop_watch: object | None = None
     # Personal MCP tools vs. other people's messages, per turn (agent.turn_guard). A
     # subagent's shallow copy shares it with its turn.
     turn_guard: TurnGuard = field(default_factory=TurnGuard)
-    # The near-the-step-limit note was already folded in this run (agent.turn_limits).
-    wrap_up_noted: bool = False
     # A subagent's final reply was already sent back once for missing the report format
     # (agent.subagent_report.check_report), so the next one is accepted as it is.
     report_retry_used: bool = False

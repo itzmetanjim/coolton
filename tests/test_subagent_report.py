@@ -218,8 +218,8 @@ def test_an_empty_reply_earlier_in_the_run_doesnt_make_the_report_retry_fail_it(
     assert output == "## Summary\nfound it"
 
 
-@pytest.mark.parametrize("retry, requests", [(2, 5), (0, 60)])
-def test_the_report_retry_is_skipped_when_it_would_fail_the_run(retry, requests):
+def test_the_report_retry_is_skipped_when_it_would_fail_the_run():
+    retry, requests = 2, 5
     import asyncio
 
     from agent.subagent_report import check_report

@@ -2548,32 +2548,29 @@ def test_an_anthropic_style_gateway_gets_claudes_own_api_with_per_message_cachin
     assert "anthropic_effort" not in agent_mod.anthropic_gateway_settings({}, fast=True)
 
 
-def test_the_step_limit_ends_the_run_instead_of_trying_the_next_model(isolated_config, monkeypatch, clean_env):
-    """A run that used every step it's allowed (agent.turn_limits) isn't a model failing:
-    trying the next model would only start the work over and hit the limit again."""
-    from pydantic_ai.exceptions import UsageLimitExceeded
-
+def test_a_run_has_no_step_limit(isolated_config, monkeypatch, clean_env):
+    """pydantic-ai stops a run at its 50th model request unless told otherwise; a coolton
+    run goes until it's done or `!stop` (agent.loop_check watches for one going in circles)."""
     from agent import fallback_cache
 
     isolated_config({
         "providers": [{"id": "p1", "api_url": "https://p1.example/v1", "api_key_env_var_name": "P1_KEY"}],
-        "models": [{"provider": "p1", "model": f"m{i}", "context_window": 100_000} for i in range(2)],
+        "models": [{"provider": "p1", "model": "m0", "context_window": 100_000}],
     })
     monkeypatch.setenv("P1_KEY", "k")
     monkeypatch.setattr(fallback_cache, "get_dead_families", lambda: {})
-    calls = []
+    limits = []
 
     class FakeAgent:
         def run_sync(self, **kwargs):
-            calls.append(kwargs["usage_limits"].request_limit)
-            raise UsageLimitExceeded("The next request would exceed the request_limit of 120")
+            limits.append(kwargs["usage_limits"].request_limit)
+            return SimpleNamespace(output="ok")
 
     from agent.deps import AgentDeps
 
     deps = AgentDeps(client=Mock(), user_id="U1", channel_id="C1", thread_ts="1.1", message_ts="1.1")
-    with pytest.raises(UsageLimitExceeded):
-        agent_mod._run_provider_chain(FakeAgent(), {"user_prompt": "hi", "deps": deps}, deps)
-    assert len(calls) == 1 and calls[0] > 50
+    agent_mod._run_provider_chain(FakeAgent(), {"user_prompt": "hi", "deps": deps}, deps)
+    assert limits == [None]
 
 
 def test_every_model_attempt_is_counted_against_the_persons_budget(isolated_config, monkeypatch, clean_env):

@@ -12,7 +12,7 @@ from agent.turn_guard import PersonalToolset, TurnGuard
 
 def _ctx(guard=None, requests=1, user_id="U_OWNER"):
     deps = SimpleNamespace(channel_id="C1", thread_ts="1.1", user_id=user_id, on_behalf_of="",
-                           turn_guard=guard or TurnGuard(), parent_deps=None, wrap_up_noted=False)
+                           turn_guard=guard or TurnGuard(), parent_deps=None)
     return SimpleNamespace(deps=deps, usage=SimpleNamespace(requests=requests))
 
 
@@ -67,15 +67,6 @@ def test_the_guard_is_per_turn():
     b = AgentDeps(client=None, user_id="U", channel_id="C1", thread_ts="1.1", message_ts="1.2")
     a.turn_guard.steered_by_other = "U_OTHER"
     assert not b.turn_guard.steered_by_other
-
-
-def test_near_the_step_limit_the_model_is_told_to_wrap_up_once():
-    from agent.turn_limits import TURN_REQUEST_LIMIT, WRAP_UP_MARGIN
-
-    ctx = _ctx(requests=TURN_REQUEST_LIMIT - WRAP_UP_MARGIN)
-    assert "finish with what you have" in fold_into_result(ctx, "ok")
-    assert fold_into_result(ctx, "ok") == "ok"
-    assert fold_into_result(_ctx(requests=3), "ok") == "ok"
 
 
 def _poll_by(maker):

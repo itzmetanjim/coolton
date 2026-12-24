@@ -3510,9 +3510,10 @@ def _run_provider_chain(agent_dynamic, run_kwargs, deps, run_label: str | None =
                 if prov_config.get("api_style") == "anthropic":
                     settings = anthropic_gateway_settings(settings, fast=deps.fast)
                 run_kwargs["model_settings"] = settings
-                # Its own step limit, not pydantic-ai's default of 50 (agent.turn_limits).
-                from agent.turn_limits import usage_limits
-                run_kwargs["usage_limits"] = usage_limits(is_subagent=run_label is not None)
+                # No step limit: pydantic-ai's default stops a run at its 50th model request.
+                # A run goes until it's done or `!stop`.
+                from pydantic_ai.usage import UsageLimits
+                run_kwargs["usage_limits"] = UsageLimits(request_limit=None)
                 # Counted against the person's daily budget whether or not the attempt
                 # succeeds: a failed one costs the same (agent.usage_budget).
                 from pydantic_ai.usage import RunUsage
@@ -3544,10 +3545,9 @@ def _run_provider_chain(agent_dynamic, run_kwargs, deps, run_label: str | None =
                 raise
 
             except UsageLimitExceeded:
-                # The run used every step it's allowed: not the model failing, so another
-                # provider would only start over and hit it again (agent.turn_limits).
+                # A usage limit isn't the model failing: another provider would hit it too.
                 if timer:
-                    timer.record("attempt", attempt_label, attempt_started, time.perf_counter(), "step limit")
+                    timer.record("attempt", attempt_label, attempt_started, time.perf_counter(), "usage limit")
                 raise
 
             except Exception as e:

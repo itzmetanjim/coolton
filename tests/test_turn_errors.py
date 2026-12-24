@@ -2,7 +2,6 @@
 
 from unittest.mock import patch
 
-from pydantic_ai.exceptions import UsageLimitExceeded
 
 from agent import turn_errors
 
@@ -21,19 +20,8 @@ def test_out_of_credits_says_so():
     assert "out of credits" in text
 
 
-def test_the_step_limit_says_continue_works():
-    text = turn_errors.user_text(UsageLimitExceeded("The next request would exceed the request_limit of 120"))
-    assert "continue" in text
-
-
 def test_the_admin_gets_the_details_once_per_kind():
     with patch("agent.admin_alerts.notify_admin") as notify:
         turn_errors.report(RuntimeError(ALL_FAILED), "C1", "1.1")
     assert "mercury-3" in notify.call_args.args[0]
     assert notify.call_args.kwargs["dedupe_key"] == "turn_error:all_failed"
-
-
-def test_the_step_limit_isnt_reported_as_a_fault():
-    with patch("agent.admin_alerts.notify_admin") as notify:
-        turn_errors.report(UsageLimitExceeded("limit"), "C1", "1.1")
-    notify.assert_not_called()

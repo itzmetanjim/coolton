@@ -69,15 +69,10 @@ async def check_report(ctx: RunContext[Any], text: str) -> str:
     """The subagent's final text (an output function, like agent.agent.plain_text_reply).
     Without a Summary heading it's sent back once to be rewritten in the format; after
     that, whatever it writes is accepted. So is a reply the retry would fail the run for:
-    one when the run's output retries are used up (an earlier empty reply spends one) or
-    when another model request would go past the subagent's step limit."""
-    from agent.turn_limits import SUBAGENT_REQUEST_LIMIT
-
+    one when the run's output retries are used up (an earlier empty reply spends one)."""
     if has_summary(text) or getattr(ctx.deps, "report_retry_used", False):
         return text
     if ctx.retry >= ctx.max_retries:
-        return text
-    if (getattr(ctx.usage, "requests", 0) or 0) >= SUBAGENT_REQUEST_LIMIT:
         return text
     ctx.deps.report_retry_used = True
     raise ModelRetry("Rewrite your final reply as the report, starting with \"## Summary\". "

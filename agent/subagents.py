@@ -16,9 +16,8 @@ is its own pydantic-ai run through the same provider fallback chain as the turn
   on the turn's deps (AgentDeps.parent_deps), and anything that has to outlive the
   subagent (a keepalive countdown) is copied back when it finishes.
 - the turn's tool hooks (secret redaction, the abuse stop, the Slack budget), plus its
-  own: `!stop` stops it at its next tool call, past SUBAGENT_TOOL_CALL_LIMIT every
-  tool call is refused so it writes its report, and a checkpoint so a provider
-  fallback mid-run resumes instead of starting over.
+  own: `!stop` stops it at its next tool call, the loop check (agent.loop_check), and a
+  checkpoint so a provider fallback mid-run resumes instead of starting over.
 - a report in a fixed format (agent.subagent_report), which delegate() hands back with
   coolton's own record of what the subagent did and the id of its stored transcript
   (agent.subagent_transcripts). A run that fails or is stopped still hands back what
@@ -45,7 +44,6 @@ from agent.subagent_report import REPORT_FORMAT
 logger = logging.getLogger(__name__)
 
 MAX_PARALLEL = 6
-SUBAGENT_TOOL_CALL_LIMIT = 200
 # A result longer than this is cut (from the middle, keeping its Summary and coolton's
 # footer), so a few subagents can't flood the turn's context.
 SUBAGENT_OUTPUT_CHARS = 30_000
@@ -95,8 +93,7 @@ Tools not in your tool list (rarely used ones, and MCP servers like the Slack MC
 docs) are found with `search_tools` and called with `call_tool(name, arguments)`, all arguments \
 as one JSON object string. Tools in your list are called directly.
 
-Keep total tool calls under {SUBAGENT_TOOL_CALL_LIMIT}; past that, tools are refused and you \
-must write your report with what you have. Write plainly and never use em dashes. {_KNOWLEDGE_CUTOFF_NOTE}"""
+Write plainly and never use em dashes. {_KNOWLEDGE_CUTOFF_NOTE}"""
 
 SUBAGENT_PROMPTS = {
     "general": _SUBAGENT_BASE + (
@@ -176,8 +173,8 @@ def subagent_deps(deps: AgentDeps) -> AgentDeps:
     sub.halted_messages = None
     sub.tool_preload = None
     sub.plan_tasks = {}
+    sub.loop_watch = None
     sub.should_skip = False
-    sub.wrap_up_noted = False
     sub.report_retry_used = False
     sub.excluded_tools = SUBAGENT_EXCLUDED_TOOLS
     return sub
@@ -194,17 +191,16 @@ def _subagent_hooks(deps: AgentDeps) -> Hooks:
     from agent.stop_store import HaltRun, stop_requested_for
 
     hooks = Hooks()
-    calls = {"n": 0}
 
     @hooks.on.tool_execute
     async def guard(ctx, *, call, tool_def, args, handler):
         if stop_requested_for(deps.channel_id, deps.thread_ts, deps.run_started_at):
             raise HaltRun("!stop requested")
-        calls["n"] += 1
-        if calls["n"] > SUBAGENT_TOOL_CALL_LIMIT:
-            return (f"Refused: you've used your {SUBAGENT_TOOL_CALL_LIMIT} tool calls. Stop calling "
-                    "tools and write your report now, with what you have.")
-        return await handler(args)
+        result = await handler(args)
+        from agent import loop_check
+
+        note = loop_check.after_tool_call(ctx, is_subagent=True)
+        return f"{result}\n\n{note}" if note and isinstance(result, str) else result
 
     @hooks.on.model_request
     async def checkpoint(ctx, *, request_context, handler):

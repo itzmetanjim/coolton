@@ -313,7 +313,17 @@ def run_agent_turn(
 
         if deps.should_skip:
             outcome = "stopped" if "!stop" in deps.halt_reason else ("ok" if deps.skip_preserve else "skipped")
-            if "!stop" in deps.halt_reason:
+            from agent import loop_check
+
+            if deps.halt_reason.startswith(loop_check.HALT_PREFIX):
+                # Stopped for going in circles: keep the plan, end it as an error, say why.
+                outcome = "loop"
+                set_plan_error(deps, "stopped: going in circles")
+                if say:
+                    say(text=loop_check.halt_text(deps.halt_reason), thread_ts=thread_ts)
+                elif surface is not None:
+                    surface.post_error(loop_check.halt_text(deps.halt_reason))
+            elif "!stop" in deps.halt_reason:
                 # Keep the plan/thinking block and end it in an error state so
                 # the user can see the turn was stopped — don't delete it.
                 set_plan_error(deps, "coolton has been manually stopped")
@@ -439,13 +449,6 @@ def run_agent_turn(
         else:
             outcome = f"error:{error_text}"
         turn_errors.report(e, channel_id, thread_ts)
-        if turn_errors.is_step_limit(e) and deps is not None and deps.last_attempt_messages:
-            # Keep what the turn got done (its last safe checkpoint), so "continue" picks up there.
-            try:
-                conversation_store.set_history(channel_id, thread_ts, deps.last_attempt_messages,
-                                               last_seen_ts=message_ts)
-            except Exception:
-                logger.exception("Couldn't save a step-limited turn's progress")
         try:
             if deps is not None:
                 from agent.plan_block import set_plan_error

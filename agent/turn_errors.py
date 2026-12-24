@@ -21,13 +21,6 @@ _OUT_OF_CREDITS = ("402", "insufficient credits", "spending limit", "billing")
 _ADMIN_INTERVAL_SECONDS = 10 * 60
 
 
-def is_step_limit(error: BaseException) -> bool:
-    """The turn hit its model-request limit (agent.turn_limits)."""
-    from pydantic_ai.exceptions import UsageLimitExceeded
-
-    return isinstance(error, UsageLimitExceeded)
-
-
 def user_text(error: BaseException) -> str:
     """One plain line for the person whose turn failed."""
     message = str(error)
@@ -35,9 +28,6 @@ def user_text(error: BaseException) -> str:
 
     if isinstance(error, OverBudget):
         return f":hourglass: {message}"
-    if is_step_limit(error):
-        return (":warning: this took more steps than coolton takes in one turn, so it stopped here. "
-                "say \"continue\" and it picks up where it got to.")
     if ALL_FAILED in message:
         lowered = message.lower()
         if any(s in lowered for s in _OUT_OF_CREDITS):
@@ -60,7 +50,7 @@ def report(error: BaseException, channel_id: str = "", thread_ts: str = "") -> N
     kind = "all_failed" if ALL_FAILED in str(error) else type(error).__name__
     from agent.usage_budget import OverBudget
 
-    if is_step_limit(error) or isinstance(error, OverBudget):
+    if isinstance(error, OverBudget):
         return  # not a fault: the person is told what to do
     try:
         from agent.admin_alerts import notify_admin
