@@ -25,7 +25,8 @@ Never allowed to slow a turn down or break it:
 
 While Jev can't be used (TypeSafe's credits ran out in 2026-12 and every call got
 HTTP 402), the same questions go to a small, fast chat model instead: the first
-providers.json model tagged "preload" (_usable_llm), asked once for the keys whose
+providers.json model tagged "preload" (_usable_llm; HCAI's GPT-OSS-20B, a `tag_only`
+entry so it's never a fallback for a real turn), asked once for the keys whose
 answer is yes. It gets LLM_TIMEOUT_SECONDS and is marked dead under its own name
 ("preload:..."), so a slow preload never takes that model out of the main chain.
 """
@@ -219,7 +220,7 @@ def _decide_with_llm(name: str, config: dict, state: dict) -> set[str]:
     from pydantic import BaseModel
     from pydantic_ai import Agent
 
-    from agent.provider_config import build_model
+    from agent.agent import chain_model
 
     class Picks(BaseModel):
         yes: list[str]
@@ -229,8 +230,9 @@ def _decide_with_llm(name: str, config: dict, state: dict) -> set[str]:
     prompt = f"{questions}\n\n<message>\n{state.get('message', '')}\n</message>"
     if state.get("coolton_previous_reply"):
         prompt += f"\n\n<coolton_previous_reply>\n{state['coolton_previous_reply']}\n</coolton_previous_reply>"
-    model = build_model(config["model"], config.get("api_key") or None)
-    agent = Agent(model, output_type=Picks, instructions=_LLM_INSTRUCTIONS, retries=0)
+    model = chain_model(config)
+    # One retry: a single malformed answer otherwise marks the model dead for half an hour.
+    agent = Agent(model, output_type=Picks, instructions=_LLM_INSTRUCTIONS, retries=1)
     result = agent.run_sync(prompt, model_settings={"temperature": 0, "timeout": LLM_TIMEOUT_SECONDS})
     return {key for key in result.output.yes if key in keys}
 

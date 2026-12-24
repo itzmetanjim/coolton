@@ -59,31 +59,32 @@ def _watch(deps) -> _Watch:
 
 
 def _ask(task: str, transcript: str):
-    """(looping, reason, usage) from the preload model, or None if there's none to ask."""
+    """(looping, reason, usage) from the main provider chain (the next model when one
+    fails), or None if there's none to ask."""
     from pydantic import BaseModel, Field
     from pydantic_ai import Agent
 
-    from agent.fallback_cache import get_dead_families, get_dead_providers
-    from agent.agent import chain_model
-    from agent.provider_config import build_provider_order, provider_family
+    from agent.agent import chain_model, usable_chain_configs
 
     class Verdict(BaseModel):
         looping: bool
         reason: str = Field(description="One short sentence on what it keeps doing, or why it isn't looping.")
 
-    dead, dead_families = get_dead_providers(), get_dead_families()
-    picked = next((config for name, config in build_provider_order()
-                   if name not in dead and provider_family(name) not in dead_families), None)
-    if picked is None:
+    configs = usable_chain_configs()[:3]
+    if not configs:
         return None
-    config = picked
-    agent = Agent(chain_model(config), output_type=Verdict,
-                  instructions=INSTRUCTIONS, retries=1)
     prompt = (f"<task>\n{task[:4_000]}\n</task>\n\n<recent_steps>\n{transcript}\n</recent_steps>\n\n"
               "Is the agent looping?")
-    result = agent.run_sync(prompt, model_settings={"temperature": 0, "timeout": TIMEOUT_SECONDS})
-    usage = result.usage
-    return result.output.looping, result.output.reason, usage() if callable(usage) else usage
+    for i, config in enumerate(configs):
+        agent = Agent(chain_model(config), output_type=Verdict, instructions=INSTRUCTIONS, retries=1)
+        try:
+            result = agent.run_sync(prompt, model_settings={"temperature": 0, "timeout": TIMEOUT_SECONDS})
+        except Exception:
+            if i == len(configs) - 1:
+                raise
+            continue
+        usage = result.usage
+        return result.output.looping, result.output.reason, usage() if callable(usage) else usage
 
 
 def _check(deps, task: str, messages: list):

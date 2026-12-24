@@ -3,7 +3,7 @@
 Every message in a thread coolton is working in is folded into the running turn as
 steering (listeners.events.shared.steered_into_active_run), so "wait, what's that error?"
 could derail a long run. A `!btw` question is instead answered ephemerally by one
-tool-less call to the small "preload" model (tool_preload._usable_llm), from the thread's
+tool-less request to the main provider chain (agent.agent.usable_chain_configs), from the thread's
 stored history and, while a turn runs, its checkpoint (agent.inflight_runs). Neither the
 question nor the answer is saved to the thread's history, queued as steering or put in
 the checkpoint, and the question is left out of the thread messages a later mention
@@ -148,24 +148,31 @@ def _transcript(channel_id: str, thread_ts: str, user_id: str, is_dm: bool) -> t
     return text, run_note
 
 
-def _ask(prompt: str):
-    """One tool-less request to the small model: (answer text, usage), or None if no
-    small model is available."""
-    from agent.tool_preload import _usable_llm
+MAX_MODELS_TRIED = 3
 
-    picked = _usable_llm()
-    if picked is None:
-        return None
+
+def _ask(prompt: str):
+    """One tool-less request down the main provider chain, trying the next model when one
+    fails: (answer text, usage), or None if none is available. Raises the last error when
+    every one tried failed."""
     from pydantic_ai import Agent
 
-    from agent.provider_config import build_model
+    from agent.agent import chain_model, usable_chain_configs
 
-    _, config = picked
-    agent = Agent(build_model(config["model"], config.get("api_key") or None), instructions=BTW_INSTRUCTIONS,
-                  retries=0)
-    result = agent.run_sync(prompt, model_settings={"temperature": 0.2, "timeout": TIMEOUT_SECONDS})
-    usage = result.usage  # a method on newer pydantic-ai, a property on the server's 2.2
-    return str(result.output), usage() if callable(usage) else usage
+    configs = usable_chain_configs()[:MAX_MODELS_TRIED]
+    if not configs:
+        return None
+    for i, config in enumerate(configs):
+        agent = Agent(chain_model(config), instructions=BTW_INSTRUCTIONS, retries=0)
+        try:
+            result = agent.run_sync(prompt, model_settings={"temperature": 0.2, "timeout": TIMEOUT_SECONDS})
+        except Exception:
+            if i == len(configs) - 1:
+                raise
+            logger.warning("!btw: %s failed, trying the next model", config.get("model"), exc_info=True)
+            continue
+        usage = result.usage  # a method on newer pydantic-ai, a property on the server's 2.2
+        return str(result.output), usage() if callable(usage) else usage
 
 
 def answer_text(channel_id: str, thread_ts: str, user_id: str, question: str, *, is_dm: bool = False) -> str:

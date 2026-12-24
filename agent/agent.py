@@ -3121,6 +3121,17 @@ def anthropic_gateway_settings(settings: dict, fast: bool = False) -> dict:
     return settings
 
 
+def usable_chain_configs() -> list[dict]:
+    """The main provider order without the entries marked dead (agent.fallback_cache), for
+    one-off side requests that don't go through _run_with_provider_chain (`!btw`, the loop
+    check): try them in order."""
+    from agent.fallback_cache import get_dead_families, get_dead_providers
+
+    dead, dead_families = get_dead_providers(), get_dead_families()
+    return [config for name, config in provider_config.build_provider_order()
+            if name not in dead and provider_config.provider_family(name) not in dead_families]
+
+
 def chain_model(prov_config: dict, http_client=None):
     """The pydantic-ai model for one entry of the provider order: endpoints with a base_url
     (BYOK, HCAI) through the OpenAI-compatible API (Claude behind HCAI's gateway through

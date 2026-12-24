@@ -1,6 +1,7 @@
 """!btw side questions (agent.btw): answered only to the asker, never steered into a run,
 never saved, and tool results kept to the person whose turn it is."""
 
+import importlib
 import threading
 import time
 from unittest.mock import Mock, patch
@@ -377,7 +378,34 @@ def test_ask_reads_usage_as_a_method_or_a_property(monkeypatch, as_method):
         def run_sync(self, *a, **k):
             return Result()
 
-    monkeypatch.setattr("agent.tool_preload._usable_llm", lambda: ("m", {"model": "x:y"}))
-    monkeypatch.setattr("agent.provider_config.build_model", lambda *a: object())
+    chain = importlib.import_module("agent.agent")  # the module, not the Agent it exports
+    monkeypatch.setattr(chain, "usable_chain_configs", lambda: [{"model": "x"}])
+    monkeypatch.setattr(chain, "chain_model", lambda config: object())
     monkeypatch.setattr(pydantic_ai, "Agent", FakeAgent)
     assert btw._ask("q") == ("an answer", used)
+
+
+def test_ask_uses_the_main_chain_and_tries_the_next_model_when_one_fails(monkeypatch):
+    """!btw goes down the main provider chain (models marked dead are already left out)."""
+    import pydantic_ai
+    from pydantic_ai.usage import RunUsage
+
+    tried = []
+
+    class FakeAgent:
+        def __init__(self, model, **k):
+            self.model = model
+
+        def run_sync(self, *a, **k):
+            tried.append(self.model)
+            if self.model == "hcai luna":
+                raise RuntimeError("402 Spending limit reached")
+            return type("R", (), {"output": "an answer", "usage": RunUsage()})()
+
+    chain = importlib.import_module("agent.agent")
+    monkeypatch.setattr(chain, "usable_chain_configs",
+                        lambda: [{"model": "luna"}, {"model": "dsv4.1"}, {"model": "haiku"}, {"model": "kimi"}])
+    monkeypatch.setattr(chain, "chain_model", lambda config: f"hcai {config['model']}")
+    monkeypatch.setattr(pydantic_ai, "Agent", FakeAgent)
+    assert btw._ask("q")[0] == "an answer"
+    assert tried == ["hcai luna", "hcai dsv4.1"]

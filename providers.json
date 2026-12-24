@@ -15,11 +15,12 @@
     {"provider": "hcai", "model": "qwen/qwen3.8-flash", "display": "HCAI Qwen3.8 Flash", "tags": ["qwen3.8-flash", "vision"], "context_window": 1000000},
     {"provider": "hcai", "model": "moonshotai/kimi-k2.6", "display": "HCAI Kimi K2.6", "tags": ["kimi-k2.6", "vision"], "context_window": 262144},
     {"provider": "hcai", "model": "minimax/minimax-m2.7", "display": "HCAI MiniMax M2.7", "tags": ["minimax-m2.7"], "context_window": 204800},
+    {"provider": "hcai", "model": "openai/gpt-oss-20b", "display": "HCAI GPT-OSS-20B (tool picker)", "tags": ["preload"], "tag_only": true, "context_window": 131072},
     {"provider": "openrouter_fb", "model": "openrouter:z-ai/glm-5.3:free", "display": "OpenRouter GLM-5.3 (free)", "tags": ["glm5.3", "free"], "context_window": 1048576},
     {"provider": "openrouter_fb", "model": "openrouter:google/gemma-4-31b-it:free", "display": "OpenRouter Gemma 4 31B (free)", "tags": ["gemma-4-31b", "vision", "free"], "context_window": 262144},
     {"provider": "openrouter_fb", "model": "openrouter:google/gemma-4-26b-a4b-it:free", "display": "OpenRouter Gemma 4 26B A4B (free)", "tags": ["gemma-4-26b", "vision", "free"], "context_window": 262144},
     {"provider": "groq", "model": "groq:openai/gpt-oss-120b", "display": "Groq GPT-OSS-120B", "tags": ["gpt-oss-120b"], "context_window": 131072},
-    {"provider": "groq", "model": "groq:openai/gpt-oss-20b", "display": "Groq GPT-OSS-20B", "tags": ["gpt-oss-20b", "preload"], "context_window": 131072},
+    {"provider": "groq", "model": "groq:openai/gpt-oss-20b", "display": "Groq GPT-OSS-20B", "tags": ["gpt-oss-20b"], "context_window": 131072},
     {"provider": "hcai", "model": "google/gemini-3-pro-image-preview", "display": "HCAI Gemini 3 Pro Image (high)", "tags": ["image-high"], "kind": "image"},
     {"provider": "hcai", "model": "google/gemini-2.5-flash-image", "display": "HCAI Gemini 2.5 Flash Image (low)", "tags": ["image-low"], "kind": "image"},
     {"provider": "hcai", "model": "jev-latest", "display": "HCAI Jev", "tags": ["jev"], "kind": "jev", "api_path": "/jev/systemone"}
