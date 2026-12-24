@@ -377,7 +377,10 @@ def enforce(channel_id: str, refresh: bool = False, mention: dict | None = None)
     if tags_for(channel_id, refresh=refresh).has(MEMBERS):
         joined = _joined_at.get(channel_id)
         just_added = joined is not None and time.time() - joined <= ADDED_BY_MENTION_SECONDS
-        leave(channel_id, mention if just_added else None)
+        if just_added and mention:
+            leave(channel_id, mention)
+        else:
+            leave(channel_id)
         return True
     return False
 
