@@ -163,7 +163,8 @@ def _no_real_rfc_tags(tmp_path, monkeypatch):
     rfc_tags._cache.clear()
     monkeypatch.setattr(rfc_tags, "_info", fake_info)
     monkeypatch.setattr(rfc_tags, "TEST_CHANNELS", channels, raising=False)
-    monkeypatch.setattr(rfc_tags, "LEFT_FILE", str(tmp_path / "rfc_left_channels.json"))
+    monkeypatch.setattr(rfc_tags, "JOIN_GRACE_SECONDS", 0)
+    monkeypatch.setattr(rfc_tags, "_joined_at", {})
     yield
     rfc_tags._cache.clear()
 

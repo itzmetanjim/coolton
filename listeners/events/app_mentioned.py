@@ -55,7 +55,7 @@ def handle_app_mentioned(
         # RFC 2i no-agents-as-members: leave and do nothing else, except honor !stop.
         if (event.get("channel_type") != "im"
                 and not is_stop_command(as_coolton_mention(text), os.environ.get("COOLTON_BOT_ID", ""))
-                and rfc_tags.enforce(channel_id)):
+                and rfc_tags.enforce(channel_id, mention=event)):
             return
         pass_to_private_hooks(event)
 

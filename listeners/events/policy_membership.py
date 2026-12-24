@@ -13,7 +13,7 @@ def handle_member_joined_channel(client: WebClient, event: dict, logger: Logger)
     from agent import rfc_tags
 
     if event.get("user") in {os.environ.get("COOLTON_BOT_ID"), os.environ.get("COOLTON_USER_ID")} - {None, ""}:
-        rfc_tags.enforce(event.get("channel") or "", refresh=True)
+        rfc_tags.added(event.get("channel") or "")
     if event.get("channel") != POLICY_CHANNEL_ID:
         return
     user_id = event.get("user")

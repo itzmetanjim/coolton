@@ -10,8 +10,10 @@ The spec is the Hack Club canvas "RFC 2i - Extended guidelines for AI agents in 
   markers (unknown names, wrong case, spaces, an opening `!--` never closed) is ignored
   and reported by `!rfc`. DMs and group DMs have no topic, so no tags apply there.
 - `no-agents-as-members`: coolton (its bot and cooltonUser) never joins, leaves when it
-  finds the tag, posts one short line saying why (once per channel), and never rejoins.
-  It also takes no other action there (posting, reacting, a huddle...).
+  finds the tag, and never rejoins. It also takes no other action there (posting,
+  reacting, a huddle...). It leaves without a word, except when someone just added it by
+  mentioning it: then that mention gets one short line saying why, in its thread, never
+  at the channel's top level.
 - `no-agent-reads`: no message content from the channel is read: search drops it, the
   history and thread tools refuse it, and its messages are never context elsewhere.
   When coolton is invoked there it may still read the invoking message and its thread,
@@ -46,7 +48,6 @@ from dataclasses import dataclass, field
 
 import requests
 
-from agent.json_file import load_json, save_json
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +61,11 @@ TAGS = (MEMBERS, READS, SUBSCRIPTIONS, NO_AGENTS)
 NO_AGENTS_MEANS = (MEMBERS, READS, SUBSCRIPTIONS)
 
 CACHE_SECONDS = 120
-LEFT_FILE = "rfc_left_channels.json"  # channels coolton already posted its one leave line in
+# A mention this soon after coolton was added to a channel is the one that added it.
+ADDED_BY_MENTION_SECONDS = 120
+# Added to a tagged channel, coolton waits this long before leaving, so the mention that
+# added it can still be answered from inside (a private channel can't be posted in after).
+JOIN_GRACE_SECONDS = 5.0
 
 _TAG_CHAR_LO, _TAG_CHAR_HI = 0xE0020, 0xE007F
 _ANY_TAG_CHAR = re.compile("[\U000e0000-\U000e007f]")
@@ -303,33 +308,45 @@ def ignored_text(text: str) -> bool:
 
 # --- leaving --------------------------------------------------------------------------
 
-_left_lock = threading.Lock()
+_joined_at: dict[str, float] = {}
 
 
-def _post_once(channel_id: str) -> None:
-    """The one short line RFC 2i allows when leaving, at most once per channel ever."""
-    with _left_lock:
-        left = load_json(LEFT_FILE)
-        if channel_id in left:
-            return
-        left[channel_id] = time.time()
-        save_json(LEFT_FILE, left)
+def added(channel_id: str) -> None:
+    """coolton (its bot or cooltonUser) was just added to `channel_id`; leave after
+    JOIN_GRACE_SECONDS if it's tagged no-agents-as-members (the mention that added it, if
+    one did, leaves sooner and says why)."""
+    _joined_at[channel_id] = time.time()
+    if JOIN_GRACE_SECONDS <= 0:
+        enforce(channel_id, refresh=True)
+        return
+    timer = threading.Timer(JOIN_GRACE_SECONDS, enforce, args=(channel_id,), kwargs={"refresh": True})
+    timer.daemon = True
+    timer.start()
+
+
+def _explain_in_thread(channel_id: str, mention: dict) -> None:
+    """The one short line RFC 2i allows when leaving, as a reply to the mention that
+    added coolton: in its thread, never at the channel's top level."""
     token = os.environ.get("SLACK_BOT_TOKEN")
-    if not token:
+    thread_ts = mention.get("thread_ts") or mention.get("ts")
+    if not token or not thread_ts:
         return
     try:
         requests.post(f"{SLACK_API}/chat.postMessage", headers={"Authorization": f"Bearer {token}"}, json={
-            "channel": channel_id,
+            "channel": channel_id, "thread_ts": thread_ts,
             "text": f"Leaving: this channel's topic or description has `!--{MEMBERS}--!`.",
         }, timeout=10)
     except Exception:
         logger.exception("rfc_tags: couldn't post the leave line in %s", channel_id)
 
 
-def leave(channel_id: str) -> None:
-    """Leave `channel_id` as coolton's bot and cooltonUser (no-agents-as-members), saying
-    why once, and stop anything coolton is running there."""
-    _post_once(channel_id)
+def leave(channel_id: str, mention: dict | None = None) -> None:
+    """Leave `channel_id` as coolton's bot and cooltonUser (no-agents-as-members) and stop
+    anything coolton is running there. With `mention` (a message mentioning coolton that
+    is being handled now and added it to the channel), first say why in its thread."""
+    if mention:
+        _explain_in_thread(channel_id, mention)
+    _joined_at.pop(channel_id, None)
     for name in ("SLACK_BOT_TOKEN", "SLACK_USER_TOKEN"):
         token = os.environ.get(name)
         if not token:
@@ -350,13 +367,17 @@ def leave(channel_id: str) -> None:
     logger.info("rfc_tags: left %s (%s)", channel_id, MEMBERS)
 
 
-def enforce(channel_id: str, refresh: bool = False) -> bool:
+def enforce(channel_id: str, refresh: bool = False, mention: dict | None = None) -> bool:
     """Leave `channel_id` if it has no-agents-as-members. True when coolton must not act
-    there (it just left, or had already)."""
+    there (it just left, or had already). `mention` is the message mentioning coolton
+    being handled now, if that's why this is checked: when coolton was added to the
+    channel moments ago, that mention added it, and is told why in its thread."""
     if not channel_id or channel_id.startswith("D"):
         return False
     if tags_for(channel_id, refresh=refresh).has(MEMBERS):
-        leave(channel_id)
+        joined = _joined_at.get(channel_id)
+        just_added = joined is not None and time.time() - joined <= ADDED_BY_MENTION_SECONDS
+        leave(channel_id, mention if just_added else None)
         return True
     return False
 

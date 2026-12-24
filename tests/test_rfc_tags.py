@@ -163,13 +163,42 @@ def slack_posts(monkeypatch):
     return calls
 
 
-def test_coolton_leaves_a_members_tagged_channel_saying_why_once(slack_posts):
+def test_coolton_leaves_a_members_tagged_channel_without_a_word(slack_posts):
     tagged("C1", purpose="!--no-agents-as-members--!")
     assert rfc_tags.enforce("C1") and rfc_tags.enforce("C1")
     methods = [m for m, _ in slack_posts]
-    assert methods.count("chat.postMessage") == 1
+    assert "chat.postMessage" not in methods
     assert methods.count("conversations.leave") == 4  # bot and cooltonUser, each time
-    assert "no-agents-as-members" in slack_posts[0][1]["text"]
+
+
+def test_a_mention_that_just_added_coolton_is_told_why_in_its_thread(slack_posts, monkeypatch):
+    monkeypatch.setattr(rfc_tags, "JOIN_GRACE_SECONDS", 3600)  # the mention comes before the timer
+    monkeypatch.setattr(rfc_tags.threading, "Timer", Mock())
+    tagged("C1", topic="!--no-agents-as-members--!")
+    rfc_tags.added("C1")
+    assert rfc_tags.enforce("C1", mention={"ts": "5.5", "channel": "C1"})
+    ((method, body),) = [(m, b) for m, b in slack_posts if m == "chat.postMessage"]
+    assert body["thread_ts"] == "5.5" and "no-agents-as-members" in body["text"]
+    # Only that mention: a later one (coolton has left) gets nothing.
+    slack_posts.clear()
+    rfc_tags.enforce("C1", mention={"ts": "6.6", "channel": "C1"})
+    assert "chat.postMessage" not in [m for m, _ in slack_posts]
+
+
+def test_a_mention_in_a_thread_is_answered_in_that_thread(slack_posts, monkeypatch):
+    monkeypatch.setattr(rfc_tags, "JOIN_GRACE_SECONDS", 3600)
+    monkeypatch.setattr(rfc_tags.threading, "Timer", Mock())
+    tagged("C1", topic="!--no-agents-as-members--!")
+    rfc_tags.added("C1")
+    rfc_tags.enforce("C1", mention={"ts": "7.7", "thread_ts": "1.1"})
+    (body,) = [b for m, b in slack_posts if m == "chat.postMessage"]
+    assert body["thread_ts"] == "1.1"
+
+
+def test_a_mention_when_coolton_wasnt_just_added_gets_no_line(slack_posts):
+    tagged("C1", topic="!--no-agents-as-members--!")
+    rfc_tags.enforce("C1", mention={"ts": "5.5"})
+    assert "chat.postMessage" not in [m for m, _ in slack_posts]
 
 
 def test_leaving_stops_runs_already_going_there(slack_posts, monkeypatch):
