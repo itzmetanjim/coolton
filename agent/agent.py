@@ -3152,11 +3152,15 @@ def chain_model(prov_config: dict, http_client=None):
     if model_name.lower().startswith("anthropic/"):
         return _claude_through_gateway(prov_config, http_client)
     from pydantic_ai.models.openai import OpenAIChatModel
+    from pydantic_ai.profiles.openai import OpenAIModelProfile
     from pydantic_ai.providers.openai import OpenAIProvider
 
+    # pydantic-ai refuses, before sending, tools with reasoning on for bare GPT-6 names
+    # (OpenAI's own Chat Completions rejects them); the gateways coolton uses take them
+    # (CoArena's gpt-6-luna returned tool calls, 2026-12-24), so the check stays off here.
     return OpenAIChatModel(model_name, provider=OpenAIProvider(
         base_url=prov_config["base_url"], api_key=prov_config["api_key"], http_client=http_client,
-    ))
+    ), profile=OpenAIModelProfile(openai_chat_function_tools_require_reasoning_off=False))
 
 
 def _without_written_out_calls(messages):

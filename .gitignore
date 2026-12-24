@@ -138,3 +138,6 @@ triggers.json
 thread_pins.json
 feature_guide_canvas.json
 polls.json
+
+# local helper: counts model text in the server logs (python3 log_chars.py)
+log_chars.py

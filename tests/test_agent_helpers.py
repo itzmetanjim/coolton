@@ -2548,6 +2548,38 @@ def test_an_anthropic_style_gateway_gets_claudes_own_api_with_per_message_cachin
     assert "anthropic_effort" not in agent_mod.anthropic_gateway_settings({}, fast=True)
 
 
+def test_a_gateway_serving_gpt_6_gets_tool_requests_sent():
+    """pydantic-ai refuses tools with reasoning on for bare GPT-6 names before sending
+    anything (OpenAI's own Chat Completions rejects them); a gateway like CoArena takes
+    them, so the request has to reach it."""
+    import httpx
+    from pydantic_ai import Agent
+
+    sent = []
+
+    def handle(request):
+        sent.append(request)
+        return httpx.Response(200, json={
+            "id": "c1", "object": "chat.completion", "created": 0, "model": "gpt-6-luna",
+            "choices": [{"index": 0, "finish_reason": "stop",
+                         "message": {"role": "assistant", "content": "hi"}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        })
+
+    model = agent_mod.chain_model(
+        {"model": "gpt-6-luna", "base_url": "https://gw.test/v1", "api_key": "k"},
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+    )
+    probe = Agent(model)
+
+    @probe.tool_plain
+    def add(a: int, b: int) -> int:
+        return a + b
+
+    assert probe.run_sync("hi").output == "hi"
+    assert len(sent) == 1 and b'"tools"' in sent[0].content
+
+
 def test_a_run_has_no_step_limit(isolated_config, monkeypatch, clean_env):
     """pydantic-ai stops a run at its 50th model request unless told otherwise; a coolton
     run goes until it's done or `!stop` (agent.loop_check watches for one going in circles)."""
