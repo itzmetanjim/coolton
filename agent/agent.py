@@ -755,15 +755,18 @@ def get_slack_file_tool(ctx: RunContext[AgentDeps], file: str, filename: str = "
     )
 
 
+_IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+
+
 @agent.tool
 def upload_file_from_sandbox(
     ctx: RunContext[AgentDeps], filepath: str, title: str = "", initial_comment: str = "",
 ) -> str:
-    """Upload a file from the sandbox and post its hosted link in the current channel/thread.
+    """Post a file from the sandbox in the current channel/thread.
 
-    Files are hosted on Bucky (bucky.hackclub.com), Hack Club's public file host.
-    Slack's own file upload API silently drops shares in this workspace, so the
-    file is hosted there instead and the link is posted with chat.postMessage.
+    An image (png, jpg, gif, webp) shows in the thread itself: uploaded to Slack, or as an
+    image if that upload doesn't go through. Other files are hosted on Bucky
+    (bucky.hackclub.com), Hack Club's public file host, and their link is posted.
     """
     channel_id = ctx.deps.channel_id
     thread_ts = ctx.deps.thread_ts
@@ -778,6 +781,9 @@ def upload_file_from_sandbox(
         except ValueError as e:
             return f"Error: {e}"
         filename = os.path.basename(filepath)
+        surface = _surface(ctx.deps)
+        if filename.lower().endswith(_IMAGE_SUFFIXES) and hasattr(surface, "upload_image"):
+            return surface.upload_image(file_content, filename, title=title, comment=initial_comment)
 
         from agent.bucky_client import upload_to_bucky
 

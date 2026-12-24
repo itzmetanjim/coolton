@@ -66,6 +66,59 @@ class SlackSurface:
         from agent.agent import _post_image_to_channel
         return _post_image_to_channel(self.channel_id, self.thread_ts, image_url, alt_text)
 
+    def upload_image(self, content: bytes, filename: str, title: str = "", comment: str = "") -> str:
+        """Post an image so it shows in the thread: uploaded as a Slack file, or, if Slack
+        doesn't share the upload here within a few seconds (it has dropped shares in this
+        workspace), as an image block of the file hosted on Bucky."""
+        from agent.mentions import defuse_mass_mentions
+
+        label = title or filename
+        comment = defuse_mass_mentions(_redact(comment, context="image comment")) if comment else ""
+        try:
+            resp = self.client.files_upload_v2(
+                channel=self.channel_id, thread_ts=self.thread_ts or None, content=content,
+                filename=filename, title=label, initial_comment=comment or None,
+            )
+            file_id = (resp.get("file") or {}).get("id") or ""
+            if file_id and self._shared_here(file_id):
+                return f"Uploaded {filename} to the thread as an image."
+            logger.warning("Slack didn't share the upload of %s in %s; posting it as an image block",
+                           filename, self.channel_id)
+            if file_id:  # so it can't turn up later beside the image block
+                try:
+                    self.client.files_delete(file=file_id)
+                except Exception:
+                    logger.debug("Couldn't delete the unshared upload %s", file_id, exc_info=True)
+        except Exception as e:
+            logger.warning("Uploading %s to Slack failed (%s); posting it as an image block", filename, e)
+        from agent.bucky_client import upload_to_bucky
+
+        url = upload_to_bucky(content, filename)
+        blocks = ([{"type": "markdown", "text": comment}] if comment else []) + [
+            {"type": "image", "image_url": url, "alt_text": label[:2000],
+             "title": {"type": "plain_text", "text": label[:2000]}}]
+        try:
+            self.client.chat_postMessage(channel=self.channel_id, thread_ts=self.thread_ts or None,
+                                         text=f"{label}: {url}", blocks=blocks)
+        except Exception as e:
+            return self.post_file_link(url, filename, title=title, comment=comment) + f" (image block failed: {e})"
+        return f"Posted {filename} in the thread as an image ({url})."
+
+    def _shared_here(self, file_id: str, attempts: int = 8) -> bool:
+        """Whether Slack shows the uploaded file in this conversation yet."""
+        import time
+
+        for attempt in range(attempts):
+            try:
+                shares = (self.client.files_info(file=file_id).get("file") or {}).get("shares") or {}
+            except Exception:
+                shares = {}
+            if any(self.channel_id in (shares.get(kind) or {}) for kind in ("public", "private")):
+                return True
+            if attempt < attempts - 1:
+                time.sleep(1)
+        return False
+
     def post_file_link(self, url: str, filename: str, title: str = "", comment: str = "") -> str:
         label = title or filename
         message = f"{comment}\n\n📄 *{label}*: {url}" if comment else f"📄 *{label}*: {url}"
