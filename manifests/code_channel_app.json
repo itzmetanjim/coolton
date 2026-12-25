@@ -31,7 +31,7 @@
         "groups:write.invites",
         "channels:read",
         "groups:read",
-        "channels:write",
+        "channels:manage",
         "groups:write"
       ],
       "user": [
