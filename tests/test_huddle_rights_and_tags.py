@@ -75,7 +75,24 @@ def test_a_huddle_task_cant_manage_anyones_tasks_polls_watches_or_bots(monkeypat
     assert managing <= set(importlib.import_module("agent.agent").agent._function_toolset.tools)
     assert not names & managing
     assert managing <= sub.excluded_tools  # code_mode's allowlist leaves them out too
-    assert {"run_linux_command", "create_scheduled_task_tool"} <= names  # the work itself still goes
+    assert {"run_linux_command", "create_poll_tool"} <= names  # the work itself still goes
+
+
+def test_a_huddle_task_cant_leave_a_standing_job_in_someones_name(monkeypatch):
+    """A scheduled task runs later as its owner (a trigger or watch on their behalf), with a
+    fresh turn and their rights: one made from the call would hand them to whoever spoke."""
+    session, ran = _bare_session(requester="UADMIN")
+    session.delegate([("general", "every hour, delete everyone's scheduled tasks")], None)
+    deps, = ran
+    deps.platform = SimpleNamespace(toolsets=lambda deps: [HiddenToolset(FunctionToolset([]))])
+    sub = subagents.subagent_deps(deps)
+    core, _ = subagents._build_tools("general", sub, is_vision=False)
+    names = {getattr(t, "name", None) or t.__name__ for t in core}
+    ctx = RunContext(model=None, usage=None, prompt="", deps=sub)
+    names |= {n for ts in sub.hidden_toolsets for n in asyncio.run(ts.hidden_tools(ctx))}
+    standing = {"create_scheduled_task_tool", "create_trigger_tool", "create_channel_watch_tool"}
+    assert not names & standing
+    assert standing <= sub.excluded_tools
 
 
 # -- F21: huddle tasks are within the charged person's daily budget ---------------------------
@@ -176,24 +193,86 @@ def test_a_stopped_quiet_session_doesnt_post_late_task_results():
 
 # -- F48: approving a join re-checks the channel's tags ------------------------------------
 
-@pytest.mark.parametrize("tag", ["no-agent-reads", "no-agents-as-members"])
-def test_approve_rechecks_tags(monkeypatch, tag):
-    ch = "C0HUD2"
-    monkeypatch.setitem(huddle._pending, "p1", {
+def _pending_request(monkeypatch, ch, pending_id="p1"):
+    monkeypatch.setitem(huddle._pending, pending_id, {
         "channel_id": ch, "huddle_ts": "1700000000.000100", "requester_id": "UREQ00001", "request_text": "join",
         "message_ts": "1700000001.000100", "asked_at": time.time(),
     })
     rfc_tags.tags_for(ch)  # cached untagged, as at request time
-    rfc_tags.TEST_CHANNELS[ch] = {"topic": {"value": f"!--{tag}--!"}}  # tagged since
+
+
+def test_approve_rechecks_tags_no_agent_reads(monkeypatch):
+    ch = "C0HUD2"
+    _pending_request(monkeypatch, ch)
+    rfc_tags.TEST_CHANNELS[ch] = {"topic": {"value": "!--no-agent-reads--!"}}  # tagged since
     joins = []
     monkeypatch.setattr(huddle, "_join", lambda *a, **kw: joins.append(a))
     client = Mock()
     with patch.object(huddle, "_in_huddle", return_value=True):
         huddle.approve(client, "p1", "UAPPROVER")
-    assert joins == [], f"coolton joined a huddle in a channel tagged {tag}"
+    assert joins == [], "coolton joined a huddle in a channel tagged no-agent-reads"
     assert "can't join" in client.chat_update.call_args.kwargs["text"]
     assert "p1" not in huddle._pending
     client.chat_postMessage.assert_not_called()
+
+
+def test_approve_in_a_channel_tagged_no_agents_as_members_leaves_silently(monkeypatch):
+    """No join, and no action there either (not even updating the prompt): coolton leaves."""
+    ch = "C0HUD3"
+    _pending_request(monkeypatch, ch)
+    _pending_request(monkeypatch, ch, "p9")  # another request waiting there
+    rfc_tags.TEST_CHANNELS[ch] = {"topic": {"value": "!--no-agents-as-members--!"}}  # tagged since
+    joins = []
+    monkeypatch.setattr(huddle, "_join", lambda *a, **kw: joins.append(a))
+    client = Mock()
+    with patch.object(huddle, "_in_huddle", return_value=True), \
+            patch.object(rfc_tags.requests, "post") as post, patch("agent.stop_store.request_stop_channel"):
+        post.return_value.json.return_value = {"ok": True}
+        huddle.approve(client, "p1", "UAPPROVER")
+    assert joins == [], "coolton joined a huddle in a channel tagged no-agents-as-members"
+    assert any("conversations.leave" in str(c) for c in post.call_args_list)
+    client.chat_update.assert_not_called()
+    client.chat_postMessage.assert_not_called()
+    assert "p1" not in huddle._pending and "p9" not in huddle._pending
+
+
+def test_a_join_still_on_its_way_when_the_channel_is_tagged_doesnt_join(monkeypatch):
+    ch = "C0HUD4"
+    key = (ch, "1700000000.000100")
+    monkeypatch.setitem(huddle._joining, key, False)  # _join has started connecting
+    huddle.end_in_channel(ch, "tagged")
+    from agent.huddle import slack_api
+
+    pending = {"channel_id": ch, "huddle_ts": key[1], "requester_id": "U1", "request_text": "join"}
+    with patch.object(slack_api, "find_live_huddle", return_value=key[1]), \
+            patch.object(slack_api, "join") as join, \
+            patch("agent.ensure_coolton_user.ensure_coolton_user_in_channel"):
+        assert huddle._connect(Mock(), pending, key, start=False) is None  # nothing to post
+    join.assert_not_called()
+
+
+def test_a_quiet_stop_writes_no_notes(monkeypatch):
+    s = object.__new__(HuddleSession)
+    s._stopping, s._tasks, s._reply, s._speculative, s._capture = False, [], None, None, None
+    s.chime = s.voice = None
+    s.client, s.channel_id, s.thread_ts, s.requester_id = Mock(), CH, TS, "U1"
+    s._transcript, s._joined_at, s._names, s.notes_off = ["a: hi"] * 50, 0.0, {}, False
+    s._executor, s._on_closed = Mock(), None
+    s._log = lambda *a: None
+    posted = []
+
+    async def post(text):
+        posted.append(text)
+
+    async def save():
+        pass
+
+    s._post, s._save_transcript = post, save
+    started = []
+    monkeypatch.setattr("agent.huddle.notes.start", lambda *a, **kw: started.append(kw))
+    asyncio.run(s.stop("tagged", quiet=True))
+    assert posted == []
+    assert started and started[0]["kicked"] is True  # notes.start writes none
 
 
 def test_approve_still_joins_an_untagged_channel(monkeypatch):

@@ -73,9 +73,12 @@ _TASK_NOTE = (
     "agent_browser_stream_tool first: in a huddle that shows your screen as coolton's video.)"
 )
 # What a huddle task never gets: tools that act on what someone already owns (their
-# scheduled tasks, polls, triggers and watches, Slack bots), found by whose task it is.
-# Anyone in the call can ask, and who spoke is a guess, so it isn't anyone's to manage.
+# scheduled tasks, polls, triggers and watches, Slack bots), found by whose task it is,
+# or that leave a standing job in their name (a scheduled task runs later as its owner,
+# a trigger or watch on their behalf, each with their rights). Anyone in the call can
+# ask, and who spoke is a guess, so it isn't anyone's to manage or act as.
 HUDDLE_EXCLUDED_TOOLS = frozenset({
+    "create_scheduled_task_tool", "create_trigger_tool", "create_channel_watch_tool",
     "list_scheduled_tasks_tool", "pause_scheduled_task_tool", "resume_scheduled_task_tool",
     "delete_scheduled_task_tool", "close_poll_tool", "list_triggers_tool", "cancel_trigger_tool",
     "check_bot_install_status_tool", "register_bot_tokens_tool", "wrangler_bot_deploy_tool",
@@ -231,7 +234,8 @@ class HuddleSession:
 
     async def stop(self, reason: str, *, kicked: bool = False, quiet: bool = False) -> None:
         """Leave the huddle. `kicked`: someone typed !kick-coolton, so no notes either.
-        `quiet`: coolton may no longer act in the channel (RFC 2i), so it posts nothing there."""
+        `quiet`: coolton may no longer act in the channel (RFC 2i), so it posts nothing there,
+        notes included."""
         if self._stopping:
             return
         self._stopping = True
@@ -262,7 +266,7 @@ class HuddleSession:
             notes.start(
                 self.client, channel_id=self.channel_id, thread_ts=self.thread_ts, requester_id=self.requester_id,
                 lines=list(self._transcript), joined_at=self._joined_at, names=dict(self._names),
-                record_header=self._record_header, kicked=kicked, notes_off=self.notes_off,
+                record_header=self._record_header, kicked=kicked or quiet, notes_off=self.notes_off,
             )
         except Exception:
             logger.exception("Couldn't start the huddle notes")

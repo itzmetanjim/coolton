@@ -54,7 +54,10 @@ def _forget(session) -> None:
 # thread), mapped to whether it was kicked meanwhile. Without this, every request or approval
 # during that window started another coolton in the same call, each one replacing the last
 # in _sessions so kicks and restarts could only reach the newest.
-_joining: dict[tuple[str, str], bool] = {}
+_joining: dict[tuple[str, str], bool | str] = {}
+# A _joining value: coolton may no longer act in the channel (end_in_channel), so a join
+# still connecting stops without posting anything (True: it was kicked or asked to leave).
+_QUIET = "quiet"
 _APPROVAL_TTL = 15 * 60
 # Join requests waiting for someone in the huddle to approve them, by id (the buttons' value).
 _pending: dict[str, dict] = {}
@@ -195,7 +198,7 @@ def end_in_channel(channel_id: str, reason: str) -> None:
         for pending_id in [i for i, p in _pending.items() if p["channel_id"] == channel_id]:
             del _pending[pending_id]
         for key in [key for key in _joining if key[0] == channel_id]:
-            _joining[key] = True  # _connect leaves once it's connected
+            _joining[key] = _QUIET  # _connect doesn't join, or leaves quietly once connected
     for session in sessions:
         asyncio.run_coroutine_threadsafe(session.stop(reason, quiet=True), session.loop)
 
@@ -280,7 +283,11 @@ def approve(client, pending_id: str, approver_id: str) -> None:
     if pending is None:
         return
     # The channel's tags may have changed since the request (up to _APPROVAL_TTL ago).
-    refused = tags_refusal(pending["channel_id"], refresh=True)
+    from agent import rfc_tags
+
+    if rfc_tags.enforce(pending["channel_id"], refresh=True):
+        return  # no-agents-as-members: coolton left without a word (and dropped the requests)
+    refused = tags_refusal(pending["channel_id"])
     if refused:
         with _lock:
             for i in [i for i, p in _pending.items() if p["channel_id"] == pending["channel_id"]]:
@@ -348,6 +355,9 @@ def _connect(client, pending: dict, key: tuple[str, str], start: bool) -> str | 
             return "someone started a huddle here just now; ask again to join it."
         if not start and live != pending["huddle_ts"]:
             return "That huddle has ended, so coolton didn't join."
+        with _lock:
+            if _joining.get(key) == _QUIET:
+                return None  # the channel was tagged while this was on its way (end_in_channel)
         ensure_coolton_user_in_channel(client, channel_id)
         joined = slack_api.join(channel_id)
         if joined.thread_ts and (channel_id, joined.thread_ts) != key:
@@ -381,7 +391,9 @@ def _connect(client, pending: dict, key: tuple[str, str], start: bool) -> str | 
         return f"coolton joined the huddle but couldn't connect its audio: {reason}"
     with _lock:
         kicked = _joining.get(key) or _joining.get((session.channel_id, session.thread_ts))
-    if kicked:  # someone kicked coolton while it was still connecting
+    if kicked == _QUIET:
+        asyncio.run_coroutine_threadsafe(session.stop("tagged while it was joining", quiet=True), loop)
+    elif kicked:  # someone kicked coolton while it was still connecting
         asyncio.run_coroutine_threadsafe(session.stop("kicked while it was joining", kicked=True), loop)
     return None
 
