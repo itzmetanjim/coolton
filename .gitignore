@@ -141,3 +141,5 @@ polls.json
 
 # local helper: counts model text in the server logs (python3 log_chars.py)
 log_chars.py
+maintenance_state.json
+provider_probe_history.json

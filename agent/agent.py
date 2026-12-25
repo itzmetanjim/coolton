@@ -42,7 +42,7 @@ from agent.keyed_locks import KeyedLocks
 from agent.tool_args import parse_json_object_param
 from agent.usage_budget import person_of
 from agent import tool_groups
-from agent.tool_groups import agentmail, code_channels, huddles, skills, slack_bots  # noqa: F401  (tool_groups.*)
+from agent.tool_groups import agentmail, code_channels, huddles, maintenance, skills, slack_bots  # noqa: F401  (tool_groups.*)
 from agent.tool_proxy import (
     build_sandbox_module,
     format_signatures,
@@ -491,6 +491,7 @@ def kill_background_command_tool(ctx: RunContext[AgentDeps], job_id: str) -> str
 # Tools a `code_mode` program may NOT call: recursion back into the sandbox, the tool itself,
 # or run-control tools that make no sense from a sandboxed loop.
 CODE_MODE_EXCLUDED_TOOLS = {
+    *tool_groups.maintenance.TOOL_NAMES,
     "code_mode",
     "complete_scheduled_task_tool",
     "run_linux_command",
@@ -2791,6 +2792,10 @@ _register(
     tool_groups.skills.delete_skill,
 )
 
+# Last in the list, and only in a maintenance run (run_agent leaves them out otherwise), so
+# every other turn's tool definitions, and its cached prefix, stay as they were.
+_register(*tool_groups.maintenance.TOOLS)
+
 
 class _SkipResult:
     """Minimal run result for a turn that was halted (skip / !stop)."""
@@ -2877,6 +2882,8 @@ def run_agent(text, deps, message_history=None, images=None, resume_from=None):
     all_tools = list(agent._function_toolset.tools.values())
     if not is_vision:
         all_tools = [t for t in all_tools if t.name != "see_image_from_sandbox"]
+    if not deps.maintenance:
+        all_tools = [t for t in all_tools if t.name not in tool_groups.maintenance.TOOL_NAMES]
     # call_tool keeps its own retry budget (a wrong name or bad arguments gets retried).
     core_functions = [t if t.name == CALL_TOOL else t.function for t in all_tools if t.name not in DEFERRED_TOOLS]
     deferred_functions = [t.function for t in all_tools if t.name in DEFERRED_TOOLS]

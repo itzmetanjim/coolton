@@ -768,6 +768,20 @@ FEATURES: tuple[Feature, ...] = (
         admin_only=True,
         commands=("!ban", "!unban", "!threadrip", "[!DONTFLAGTHIS"),
     ),
+    Feature(
+        "maintenance", "Weekly maintenance run", "Admin only",
+        "Once a week a coolton agent looks after coolton itself and opens pull requests for what it finds.",
+        "- Every Monday at 15:00 UTC (later if HCAI is down: it waits until HCAI is up), in the maintainer's "
+        "DM: it checks every provider for newer and retired models, reads all feedback and the week's "
+        "conversations to find and fix what went wrong, and checks the Python packages for updates and "
+        "vulnerabilities.\n"
+        "- Only this run can read feedback and conversation logs; nothing it reads goes into its pull "
+        "requests. It never merges. Writing in its thread continues it.\n"
+        "- App Home's \"Run maintenance now\" starts one early.",
+        admin_only=True,
+        tools=tuple(sorted(("maintenance_read_feedback", "maintenance_list_conversations", "maintenance_read_conversation",
+                            "maintenance_provider_probes", "maintenance_provider_models", "maintenance_try_model"))),
+    ),
 )
 
 BY_ID = {f.id: f for f in FEATURES}

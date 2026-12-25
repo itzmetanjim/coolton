@@ -224,6 +224,10 @@ def _build_tools(target: str, sub: AgentDeps, is_vision: bool) -> tuple[list, li
     names -= SUBAGENT_EXCLUDED_TOOLS | {SEARCH_TOOL, CALL_TOOL}
     if not is_vision:
         names.discard("see_image_from_sandbox")
+    if not sub.maintenance:
+        from agent.tool_groups.maintenance import TOOL_NAMES as MAINTENANCE_TOOLS
+
+        names -= MAINTENANCE_TOOLS
     missing = [n for n in names if n not in tools]
     if missing:
         logger.warning("subagents: %s tools not found on the main agent: %s", target, ", ".join(sorted(missing)))

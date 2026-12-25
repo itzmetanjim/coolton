@@ -232,6 +232,7 @@ This is the same list as the public feature guide canvas, "coolton: everything i
 
 ### Admin only
 - **Admin tools**: A few controls only coolton's admins can use. `!ban <@person> [reason] [!duration 7d]` and `!unban <@person>`. `!threadrip [link]` deletes every message coolton posted in a thread. `[!DONTFLAGTHIS]` skips the are-you-a-person check for one message, for testing. App Home buttons to test providers and to resync this guide.
+- **Weekly maintenance run**: Once a week a coolton agent looks after coolton itself and opens pull requests for what it finds. Every Monday at 15:00 UTC (later if HCAI is down: it waits until HCAI is up), in the maintainer's DM: it checks every provider for newer and retired models, reads all feedback and the week's conversations to find and fix what went wrong, and checks the Python packages for updates and vulnerabilities. Only this run can read feedback and conversation logs; nothing it reads goes into its pull requests. It never merges. Writing in its thread continues it. App Home's "Run maintenance now" starts one early.
 <!-- feature-guide:end -->
 
 ## The rules (from the policy canvas)

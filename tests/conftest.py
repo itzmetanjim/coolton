@@ -97,6 +97,15 @@ def _no_real_upstream_prices(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_maintenance_files(tmp_path, monkeypatch):
+    """The maintenance run's state and the probe history live in tmp, never the repo."""
+    from agent import maintenance, provider_probe
+
+    monkeypatch.setattr(maintenance, "STATE_FILE", str(tmp_path / "maintenance_state.json"))
+    monkeypatch.setattr(provider_probe, "PROBE_HISTORY_FILE", str(tmp_path / "provider_probe_history.json"))
+
+
+@pytest.fixture(autouse=True)
 def _isolated_usage_budget(tmp_path, monkeypatch):
     """Turns count tokens and sandbox time per person (agent.usage_budget), and every
     message is checked against triggers (agent.triggers)."""

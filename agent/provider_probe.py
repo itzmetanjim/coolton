@@ -178,3 +178,33 @@ def refresh_fallback_cache() -> None:
     results = [(name, True if ok else (None if is_rate_limited(detail) else False))
                for name, ok, _, _, detail in full_results]
     refresh_from_results(results)
+    record_probe_run(full_results)
+
+
+PROBE_HISTORY_FILE = "provider_probe_history.json"
+PROBE_HISTORY_RUNS = 3
+
+
+def record_probe_run(full_results) -> None:
+    """Keep the last PROBE_HISTORY_RUNS probe passes in full (secrets redacted) for the
+    maintenance agent (agent.maintenance), which reads them to spot dead or broken models."""
+    from agent.json_file import load_json, save_json
+
+    run = {
+        "at": time.time(),
+        "results": [
+            {"name": name, "ok": ok, "display": display, "seconds": round(elapsed, 2), "detail": redact(str(detail))[:4000]}
+            for name, ok, display, elapsed, detail in full_results
+        ],
+    }
+    try:
+        runs = (load_json(PROBE_HISTORY_FILE).get("runs") or [])[-(PROBE_HISTORY_RUNS - 1):]
+        save_json(PROBE_HISTORY_FILE, {"runs": runs + [run]})
+    except Exception:
+        logger.exception("Couldn't save the provider probe history")
+
+
+def recent_probe_runs() -> list[dict]:
+    from agent.json_file import load_json
+
+    return load_json(PROBE_HISTORY_FILE).get("runs") or []

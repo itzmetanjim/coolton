@@ -247,6 +247,8 @@ def build_app_home_view(
             {"type": "button", "text": {"type": "plain_text", "text": "Test a Provider", "emoji": True}, "action_id": "test_provider_open"},
             # agent.feature_guide_canvas: re-renders and re-uploads the feature guide canvas.
             {"type": "button", "text": {"type": "plain_text", "text": "Resync feature guide", "emoji": True}, "action_id": "feature_guide_resync"},
+            # agent.maintenance: the weekly maintenance run, now (still only while HCAI is up).
+            {"type": "button", "text": {"type": "plain_text", "text": "Run maintenance now", "emoji": True}, "action_id": "maintenance_run_now"},
         ]
         blocks.append({"type": "actions", "elements": cache_buttons})
 

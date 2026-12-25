@@ -31,6 +31,9 @@ class AgentDeps:
     # status, and `scheduled_task_id` is the task complete_scheduled_task_tool may end.
     quiet: bool = False
     scheduled_task_id: str = ""
+    # A weekly maintenance run (agent.maintenance), or the maintainer's turn in its thread:
+    # the only runs that get the maintenance tools (feedback, conversation logs, probes).
+    maintenance: bool = False
     # Set for kevinton's runs: skill changes it makes always go through
     # maintainer review, whoever's turn it was reading (agent.skill_review).
     skill_review_required: bool = False

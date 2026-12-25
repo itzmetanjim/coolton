@@ -42,3 +42,19 @@ def handle_feature_guide_resync(ack: Ack, body: dict, client, context: BoltConte
         client.chat_postMessage(channel=user_id, text=f"feature guide resync: {result}")
 
     start_background_sync(client, force=True, on_done=report)
+
+
+def handle_maintenance_run_now(ack: Ack, body: dict, client, context: BoltContext):
+    """The maintainer's "Run maintenance now" button: start the weekly maintenance run in
+    their DM (agent.maintenance), if HCAI is up; DM them either way."""
+    ack()
+    from agent.admin_alerts import MAINTAINER_ID
+
+    user_id = context.user_id
+    if not user_id or user_id != MAINTAINER_ID:
+        return
+    from agent import maintenance
+
+    up, why = maintenance.hcai_up()
+    result = maintenance.start(reason="run now") if up else f"not started: {why}. It only runs while HCAI is up."
+    client.chat_postMessage(channel=user_id, text=f"maintenance run: {result}")

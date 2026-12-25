@@ -52,9 +52,21 @@ def test_general_subagent_gets_every_tool_but_the_turns_own():
     reachable = _core_names(core) | _hidden_names(sub)
 
     everything = set(agent_mod.agent._function_toolset.tools)
-    assert reachable == (everything - subagents.SUBAGENT_EXCLUDED_TOOLS) | {"slack_read_canvas", "slack_send_message", "run_custom_thing"}
+    from agent.tool_groups.maintenance import TOOL_NAMES as MAINTENANCE_TOOLS
+
+    assert reachable == ((everything - subagents.SUBAGENT_EXCLUDED_TOOLS - MAINTENANCE_TOOLS)
+                         | {"slack_read_canvas", "slack_send_message", "run_custom_thing"})
     # Rarely used tools stay behind search_tools/call_tool, as in the main agent.
     assert "agentmail_send_email" not in _core_names(core) and "agentmail_send_email" in reachable
+
+
+def test_only_a_maintenance_runs_subagent_gets_the_maintenance_tools():
+    from agent.tool_groups.maintenance import TOOL_NAMES as MAINTENANCE_TOOLS
+
+    deps = _deps(platform=_mcp_platform())
+    deps.maintenance = True
+    core, _ = subagents._build_tools("general", subagents.subagent_deps(deps), is_vision=True)
+    assert MAINTENANCE_TOOLS <= _core_names(core)
 
 
 def test_research_subagent_only_reads_and_clones_repos():

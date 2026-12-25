@@ -1099,6 +1099,18 @@ def start_scheduler(app):
     _scheduler.add_job(
         poll_rfc_tags_job, "interval", seconds=10 * 60, id="poll_rfc_tags", next_run_time=_datetime.now(),
     )
+
+    def maintenance_tick_job():
+        # The weekly maintenance run (agent.maintenance): starts once due and HCAI is up.
+        try:
+            from agent.maintenance import tick
+
+            tick()
+        except Exception:
+            logger.exception("Maintenance check failed")
+
+    from agent.maintenance import CHECK_EVERY_SECONDS as MAINTENANCE_CHECK_SECONDS
+    _scheduler.add_job(maintenance_tick_job, "interval", seconds=MAINTENANCE_CHECK_SECONDS, id="maintenance_tick")
     _scheduler.start()
     _sync_cron_jobs()
     _sync_wait_jobs()

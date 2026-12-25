@@ -23,7 +23,7 @@ from .human_control_actions import handle_human_control_done
 from .card_prompt_actions import handle_card_prompt
 from .edit_actions import handle_edit_reanswer
 from .skill_review_actions import handle_skill_review_approve, handle_skill_review_reject
-from .prefs_actions import handle_feature_guide_resync, handle_tips_select, handle_trace_style_select
+from .prefs_actions import handle_feature_guide_resync, handle_maintenance_run_now, handle_tips_select, handle_trace_style_select
 from .poll_actions import handle_poll_close, handle_poll_vote
 from .schedule_actions import (
     handle_reminder_cancel, handle_sched_task_delete, handle_sched_task_pause, handle_sched_task_resume,
@@ -43,6 +43,7 @@ def register(app: App):
     app.action("trace_style_select")(handle_trace_style_select)
     app.action("tips_select")(handle_tips_select)
     app.action("feature_guide_resync")(handle_feature_guide_resync)
+    app.action("maintenance_run_now")(handle_maintenance_run_now)
     app.action("reminder_cancel")(handle_reminder_cancel)
     app.action("sched_task_pause")(handle_sched_task_pause)
     app.action("sched_task_resume")(handle_sched_task_resume)

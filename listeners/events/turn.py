@@ -168,6 +168,7 @@ def run_agent_turn(
     quiet: bool = False,
     scheduled_task_id: str = "",
     tips: bool = True,
+    maintenance: bool = False,
     _stranded_recursion_depth: int = 0,
 ) -> str:
     """Run one agent turn: status → plan message → run → stream → history → kevinton.
@@ -251,7 +252,13 @@ def run_agent_turn(
             from agent.hcai_status import check_and_warn_async
             check_and_warn_async(client, channel_id, thread_ts, run_started_at)
 
+        # The weekly maintenance run's own tools (agent.maintenance): its run, and the
+        # maintainer's later turns in its thread, never anyone else's.
+        from agent.maintenance import maintenance_turn
+        maintenance = maintenance or maintenance_turn(channel_id, thread_ts, user_id, on_behalf_of)
+
         deps = AgentDeps(
+            maintenance=maintenance,
             client=client,
             user_id=user_id,
             channel_id=channel_id,
