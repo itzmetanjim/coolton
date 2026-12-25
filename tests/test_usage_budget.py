@@ -146,3 +146,20 @@ def test_the_turn_error_text_passes_the_budget_message_through():
     from agent import turn_errors
 
     assert turn_errors.user_text(ub.OverBudget("you've used today's budget")) == ":hourglass: you've used today's budget"
+
+
+def test_an_over_budget_summary_never_falls_back_to_cooltons_model(monkeypatch):
+    """A handoff brief or observation for a byok_only run whose own model fails must not
+    be retried on coolton's providers."""
+    from agent import observational_memory
+
+    def failing_subagent(target, task, deps):
+        raise ub.OverBudget("your own model couldn't be loaded")
+
+    called = []
+    monkeypatch.setattr("agent.subagents.run_subagent", failing_subagent)
+    monkeypatch.setattr("pydantic_ai.direct.model_request_sync", lambda *a, **k: called.append(a))
+    monkeypatch.setattr("agent.provider_config.get_model_from_config", lambda: "coolton-model")
+
+    assert observational_memory._ask("summarize", SimpleNamespace(byok_only=True)) == ""
+    assert called == []

@@ -268,3 +268,15 @@ def test_a_card_button_labelled_as_an_admin_command_never_runs_it_as_the_admin_w
     assert applied == []
     turn.assert_called_once()  # still answered, as a normal request
     assert turn.call_args.kwargs["text"].startswith(label)
+
+
+def test_a_dontflagthis_marker_in_a_card_label_doesnt_count_as_the_admin_who_clicks(monkeypatch):
+    """The marker is an admin's own; on a card anyone could have asked for, it isn't."""
+    from agent import admin_alerts
+    from listeners.events.shared import skips_private_hooks
+
+    monkeypatch.setattr(admin_alerts, "ADMIN_USER_IDS", {"UADMIN"})
+    text = "[!DONTFLAGTHIS] do it\n[from a button click: ...]"
+
+    assert skips_private_hooks({"user": "UADMIN", "text": text})
+    assert not skips_private_hooks({"user": "UADMIN", "text": text, "card_click": True})

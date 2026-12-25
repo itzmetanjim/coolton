@@ -237,6 +237,9 @@ def _ask(task: str, deps) -> str:
             return answer
     except Exception:
         logger.exception("Observational memory: summarizer subagent failed, falling back")
+    # Over today's budget, only their own model may answer (agent.usage_budget.check_turn).
+    if getattr(deps, "byok_only", False):
+        return ""
     from pydantic_ai.direct import model_request_sync
 
     from agent.provider_config import get_model_from_config
