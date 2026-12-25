@@ -108,7 +108,7 @@ def dm_error(target: Target) -> str | None:
     """Why the message can't be taken into the person's DM, or None: its channel has
     `no-agent-reads` (RFC 2i), or its tags are unknown, so coolton can't tell it hasn't."""
     tags = rfc_tags.tags_for(target.channel_id)
-    if not tags.known:
+    if not tags.verified:
         return ("coolton can't see this conversation's topic and description, so it can't tell "
                 "whether its RFC 2i tags let coolton read it.")
     reason = rfc_tags.read_error(target.channel_id)

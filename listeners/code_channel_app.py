@@ -67,6 +67,12 @@ def handle_code_channel_app_mention(event: dict, app_client: WebClient, coolton:
 
     if is_banned(user_id):
         return
+    from agent import rfc_tags
+
+    if rfc_tags.member_error(channel_id):
+        # RFC 2i no-agents-as-members: coolton never rejoins (and takes no action there).
+        rfc_tags.leave(channel_id)
+        return
     _add_coolton(app_client, channel_id)
     _register_if_code_channel(coolton, channel_id, user_id)
 
@@ -107,10 +113,11 @@ def _hand_to_coolton(coolton: WebClient, app_client: WebClient, channel_id: str,
     """Post `notice` in the channel as coolton, then answer `text` as `user_id`'s message there.
     Nothing for a banned user, and the notice (which quotes what they typed) never pings a
     group (agent.mentions)."""
+    from agent import rfc_tags
     from agent.ban_store import is_banned
     from agent.mentions import defuse_mass_mentions
 
-    if is_banned(user_id):
+    if is_banned(user_id) or rfc_tags.member_error(channel_id):  # RFC 2i: no action in a tagged channel
         return
     try:
         ts = coolton.chat_postMessage(channel=channel_id, text=defuse_mass_mentions(notice))["ts"]

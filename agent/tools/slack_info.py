@@ -260,9 +260,9 @@ def get_channel_info(channel_id: str) -> str:
 def post_message_to_target(channel_id: str, text: str, *, thread_ts: str = "") -> str:
     """Post a message to a Slack channel/thread/DM as the coolton bot.
 
-    There's no restriction on where: the caller (post_message_tool) has
-    already footed `text` with who asked (agent.attribution), which is what
-    keeps a post anywhere accountable.
+    Anywhere coolton may act: the caller (post_message_tool) has already footed
+    `text` with who asked (agent.attribution), which is what keeps a post anywhere
+    accountable. Only a channel tagged no-agents-as-members (RFC 2i) is refused.
 
     Args:
         channel_id: Target channel ID (or a user ID for a DM).
@@ -274,6 +274,11 @@ def post_message_to_target(channel_id: str, text: str, *, thread_ts: str = "") -
     token = os.environ.get("SLACK_BOT_TOKEN")
     if not token:
         return "Error: SLACK_BOT_TOKEN not configured"
+    from agent.slack_access import acting_target_error
+
+    denied = acting_target_error(channel_id)
+    if denied:
+        return f"Error: not posted to {channel_id}: {denied}."
 
     payload = {"channel": channel_id, "text": text}
     if thread_ts:

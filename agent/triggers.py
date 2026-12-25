@@ -386,7 +386,7 @@ def _tag_refusal(channel_id: str) -> str | None:
     from agent import rfc_tags
 
     tags = rfc_tags.tags_for(channel_id)
-    if not tags.known:
+    if not tags.verified:
         return f"couldn't read the channel's topic and description ({tags.error})"
     for rule in (rfc_tags.MEMBERS, rfc_tags.READS):
         if tags.has(rule):

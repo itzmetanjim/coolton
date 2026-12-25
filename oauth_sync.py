@@ -57,6 +57,11 @@ def sync_bot_membership(user_token, bot_user_id, dry_run=False):
             name = ch.get("name") or cid
             if ch.get("is_im"):
                 continue
+            from agent import rfc_tags
+
+            if rfc_tags.from_channel(ch).has(rfc_tags.MEMBERS):  # RFC 2i: never rejoins it
+                skipped.append(f"{cid} ({name}): {rfc_tags.MEMBERS}")
+                continue
             if dry_run:
                 added.append(f"{cid} ({name})")
                 continue

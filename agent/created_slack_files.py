@@ -34,9 +34,15 @@ def remember(file_id: str, channel_id: str, user_id: str) -> None:
         save_json(CREATED_SLACK_FILES_FILE, files)
 
 
+# A Slack conversation id. Anything else (the web app's shared "web") is a pseudo-channel
+# many people's conversations have in common, so it says nothing about who may use a file.
+_SLACK_CONVERSATION = re.compile(r"^[CDG][A-Z0-9]+$")
+
+
 def created_for(file_id: str, channel_id: str, user_id: str) -> bool:
-    """Whether coolton created this file in `channel_id` or for `user_id`."""
+    """Whether coolton created this file in `channel_id` (a Slack conversation) or for `user_id`."""
     entry = load_json(CREATED_SLACK_FILES_FILE).get(file_id)
     if not entry:
         return False
-    return bool(channel_id and entry.get("channel_id") == channel_id) or bool(user_id and entry.get("user_id") == user_id)
+    same_channel = bool(channel_id and _SLACK_CONVERSATION.match(channel_id) and entry.get("channel_id") == channel_id)
+    return same_channel or bool(user_id and entry.get("user_id") == user_id)

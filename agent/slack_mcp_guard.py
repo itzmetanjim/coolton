@@ -15,7 +15,7 @@ tools:
 - creating a channel goes through slack_api_call's conversations.create instead,
   which posts who asked for it in the new channel (agent.change_notices);
 - anything that puts a new post in front of other people (scheduled
-  messages, file shares, new lists) carries the "(sent from <@user>)"
+  messages, file shares, new lists, list comments) carries the "(sent from <@user>)"
   footer (agent.attribution). Canvases don't: a canvas is one document
   edited over and over, so a footer per edit just piled up inside it
   (headings included), and Slack already records who edited it;
@@ -61,9 +61,13 @@ _FILE_READ_TOOLS = {
     "slack_update_list": "list_id",
     "slack_add_list_record": "list_id",
     "slack_update_list_record": "list_id",
+    "slack_read_list_comments": "list_id",
+    "slack_add_list_comment": "list_id",
+    "slack_update_list_comment": "list_id",
 }
 
-_FILE_EDIT_TOOLS = {"slack_update_canvas", "slack_update_list", "slack_add_list_record", "slack_update_list_record"}
+_FILE_EDIT_TOOLS = {"slack_update_canvas", "slack_update_list", "slack_add_list_record", "slack_update_list_record",
+                    "slack_add_list_comment", "slack_update_list_comment"}
 
 _FILE_CREATE_TOOLS = {"slack_create_canvas", "slack_create_list"}
 
@@ -101,9 +105,9 @@ def guard_args(name: str, args: dict[str, Any], deps: Any) -> tuple[dict[str, An
     elif args.get("channel_id"):
         # Anything else naming a channel acts in it (posting, scheduling, reacting,
         # uploading): never in one tagged no-agents-as-members (RFC 2i).
-        from agent.rfc_tags import member_error
+        from agent.slack_access import acting_target_error
 
-        denied = member_error(str(args["channel_id"]))
+        denied = acting_target_error(str(args["channel_id"]))
         if denied:
             return None, f"Error: {name} refused — {denied}."
     if name in _CHANNEL_LISTING_TOOLS:
@@ -133,6 +137,8 @@ def guard_args(name: str, args: dict[str, Any], deps: Any) -> tuple[dict[str, An
         args["message"] = attribute_text(str(args.get("message") or ""), credited)
     elif name == "slack_create_list":
         args["description"] = attribute_text(str(args.get("description") or ""), credited).strip()
+    elif name == "slack_add_list_comment":
+        args["comment_text"] = attribute_text(str(args.get("comment_text") or ""), credited)
     elif name == "slack_complete_file_upload" and args.get("channel_id"):
         args["initial_comment"] = attribute_text(str(args.get("initial_comment") or ""), credited).strip()
     return args, None

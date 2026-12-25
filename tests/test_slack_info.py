@@ -118,8 +118,8 @@ def test_get_channel_info_team_access_guidance(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# post_message_to_target — no "where" restriction: the text is already footed
-# with who asked (agent.attribution), which is what keeps a post accountable.
+# post_message_to_target — anywhere but a no-agents-as-members channel: the text is
+# already footed with who asked (agent.attribution), which keeps a post accountable.
 # ---------------------------------------------------------------------------
 
 

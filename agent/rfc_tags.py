@@ -30,7 +30,8 @@ usergroup-ping rule. Metadata (name, topic, description) stays readable everywhe
 A channel's tags are cached for CACHE_SECONDS, dropped on a topic or description change
 event (forget) and refreshed for every channel coolton's bot or cooltonUser is in by
 poll_memberships, since Slack sends no events for channels coolton isn't in. A channel
-whose metadata can't be read has unknown tags: coolton won't join it.
+whose metadata can't be read has unknown tags: coolton won't join it. A failed lookup of
+a channel whose tags were already read keeps those tags (still no join without a fresh read).
 
 `ignored_text` is the other half of RFC 2i: a message whose raw text starts with `;;`,
 `aside ##` (any case) or RFC i's `##`, after leading whitespace, is never answered or
@@ -44,7 +45,7 @@ import os
 import re
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import requests
 
@@ -66,6 +67,10 @@ ADDED_BY_MENTION_SECONDS = 120
 # Added to a tagged channel, coolton waits this long before leaving, so the mention that
 # added it can still be answered from inside (a private channel can't be posted in after).
 JOIN_GRACE_SECONDS = 5.0
+# Slack doesn't order a mention's event before or after the member_joined_channel event of
+# the join it caused, and Bolt handles them on separate threads: a mention in a tagged
+# channel coolton has no recent join for waits this long for that event before leaving.
+MENTION_JOIN_WAIT_SECONDS = 3.0
 
 _TAG_CHAR_LO, _TAG_CHAR_HI = 0xE0020, 0xE007F
 _ANY_TAG_CHAR = re.compile("[\U000e0000-\U000e007f]")
@@ -144,7 +149,7 @@ class ChannelTags:
     is_dm: bool = False
     found: list[Found] = field(default_factory=list)
     ignored: list[Ignored] = field(default_factory=list)
-    error: str = ""
+    error: str = ""          # why the last lookup failed (with known=True: these are the last known tags)
 
     @property
     def rules(self) -> set[str]:
@@ -152,6 +157,11 @@ class ChannelTags:
 
     def has(self, rule: str) -> bool:
         return rule in self.rules
+
+    @property
+    def verified(self) -> bool:
+        """Read from Slack by the last lookup: not unknown, nor last known tags kept through a failed one."""
+        return self.known and not self.error
 
 
 def from_channel(channel: dict) -> ChannelTags:
@@ -208,15 +218,19 @@ def tags_for(channel_id: str, refresh: bool = False) -> ChannelTags:
     metadata can't be read comes back with known=False."""
     if not channel_id or channel_id.startswith("D"):
         return ChannelTags(channel_id, is_dm=True)
-    if not refresh:
-        with _lock:
-            cached = _cache.get(channel_id)
-        if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
-            return cached[1]
+    with _lock:
+        cached = _cache.get(channel_id)
+    if not refresh and cached and time.monotonic() - cached[0] < CACHE_SECONDS:
+        return cached[1]
     try:
         tags = from_channel({"id": channel_id, **_info(channel_id)})
     except Exception as e:
-        tags = ChannelTags(channel_id, known=False, error=str(e))
+        if cached and cached[1].known:
+            # One failed lookup (a rate limit, say) doesn't forget tags already read: they
+            # keep applying, marked with the error so join_error still wants a fresh read.
+            tags = replace(cached[1], error=str(e))
+        else:
+            tags = ChannelTags(channel_id, known=False, error=str(e))
     remember(tags)
     return tags
 
@@ -237,10 +251,10 @@ def join_error(channel_id: str) -> str | None:
     tags = tags_for(channel_id, refresh=True)
     if tags.is_dm:
         return None
-    if not tags.known:
-        return f"couldn't read this channel's topic and description ({tags.error}), so coolton won't join it"
     if tags.has(MEMBERS):
         return f"this channel's topic or description has `!--{MEMBERS}--!` (RFC 2i), so coolton never joins it"
+    if not tags.verified:
+        return f"couldn't read this channel's topic and description ({tags.error}), so coolton won't join it"
     return None
 
 
@@ -367,6 +381,19 @@ def leave(channel_id: str, mention: dict | None = None) -> None:
     logger.info("rfc_tags: left %s (%s)", channel_id, MEMBERS)
 
 
+def _just_added(channel_id: str, wait: float = 0) -> bool:
+    """Whether coolton was added to `channel_id` within ADDED_BY_MENTION_SECONDS, waiting up
+    to `wait` seconds for the join's event to be seen."""
+    deadline = time.monotonic() + wait
+    while True:
+        joined = _joined_at.get(channel_id)
+        if joined is not None and time.time() - joined <= ADDED_BY_MENTION_SECONDS:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+
+
 def enforce(channel_id: str, refresh: bool = False, mention: dict | None = None) -> bool:
     """Leave `channel_id` if it has no-agents-as-members. True when coolton must not act
     there (it just left, or had already). `mention` is the message mentioning coolton
@@ -375,8 +402,7 @@ def enforce(channel_id: str, refresh: bool = False, mention: dict | None = None)
     if not channel_id or channel_id.startswith("D"):
         return False
     if tags_for(channel_id, refresh=refresh).has(MEMBERS):
-        joined = _joined_at.get(channel_id)
-        just_added = joined is not None and time.time() - joined <= ADDED_BY_MENTION_SECONDS
+        just_added = _just_added(channel_id, wait=MENTION_JOIN_WAIT_SECONDS if mention else 0)
         if just_added and mention:
             leave(channel_id, mention)
         else:
