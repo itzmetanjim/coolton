@@ -71,3 +71,67 @@ def test_it_can_be_turned_off(asked, monkeypatch):
     group = [msg("1", "U1", "a"), msg("2", "U2", "b")]
     assert gate.should_answer(client_with(group), "C1", "1", "3", "U1", "c", BOT) is True
     assert calls == []
+
+
+HCAI_PRELOAD = ("hcai_0", {"model": "openai/gpt-oss-20b", "base_url": "https://ai.hackclub.com/proxy/v1",
+                           "api_key": "k", "openrouter_routing": True})
+
+
+def fake_small_model(monkeypatch, output):
+    """The preload model as providers.json has it (a bare name behind HCAI's base_url),
+    with Agent.run_sync faked so only the model building is real."""
+    from types import SimpleNamespace
+
+    from pydantic_ai import Agent
+
+    from agent import tool_preload, upstream_prices
+
+    monkeypatch.setattr(tool_preload, "_usable_llm", lambda: HCAI_PRELOAD)
+    monkeypatch.setattr(upstream_prices, "_fetch", lambda slug, timeout: ["Pricey"])
+    runs = []
+
+    def run_sync(self, prompt, **kwargs):
+        runs.append((self.model, kwargs.get("model_settings") or {}))
+        return SimpleNamespace(output=output)
+
+    monkeypatch.setattr(Agent, "run_sync", run_sync)
+    return runs
+
+
+def test_the_small_model_behind_hcai_can_say_no(monkeypatch):
+    from types import SimpleNamespace
+
+    runs = fake_small_model(monkeypatch, SimpleNamespace(meant_for_coolton=False))
+    group = [msg("1", "U1", "a"), msg("2", "U2", "b"), msg("3", "U1", "c")]
+    assert gate.should_answer(client_with(group), "C1", "1", "4", "U2", "lol", BOT) is False
+    model, settings = runs[0]
+    assert "ai.hackclub.com" in str(model.client.base_url)
+    assert settings["extra_body"]["provider"]["ignore"] == ["Pricey"]
+
+
+def test_asides_and_side_questions_never_reach_the_small_model(asked, monkeypatch):
+    monkeypatch.setenv("COOLTON_BOT_ID", BOT)
+    calls, result = asked
+    thread = [msg("1", "U1", "help with the deploy"), msg("2", BOT, "done", bot=True),
+              msg("3", "U2", "## my salary is 123456"), msg("4", "U2", ";; also private"),
+              msg("5", "U4", "aside ## a secret"), msg("6", "U2", f"<@{BOT}> !btw what's a deploy key"),
+              msg("7", "U3", "ok what next")]
+    gate.should_answer(client_with(thread), "C1", "1", "8", "U2", "and then?", BOT)
+    assert "ok what next" in calls[0]
+    for private in ("123456", "also private", "a secret", "deploy key"):
+        assert private not in calls[0]
+
+
+def test_a_long_thread_is_judged_on_its_latest_messages(asked):
+    calls, result = asked
+    pages = [{"messages": [msg("1", "U1", "start")] + [msg(f"1.{i:03d}", "U2", f"old {i}") for i in range(199)],
+              "response_metadata": {"next_cursor": "c2"}},
+             {"messages": [msg("1", "U1", "start"), msg("2.001", "U2", "recent one"),
+                           msg("2.002", "U3", "recent two")]}]
+    client = Mock()
+    client.conversations_replies.side_effect = pages
+    gate.should_answer(client, "C1", "1", "3", "U2", "so?", BOT)
+    assert client.conversations_replies.call_args_list[1].kwargs["cursor"] == "c2"
+    lines = calls[0].splitlines()
+    assert lines[-2:] == ["[U2] recent one", "[U3] recent two"] and len(lines) == gate.RECENT_MESSAGES
+    assert "start" not in calls[0]

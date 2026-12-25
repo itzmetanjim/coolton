@@ -639,6 +639,8 @@ def download_slack_attachments(
     falls back to conversations.history (the channel's own top-level
     messages) instead.
     """
+    from thread_context.thread_history import _in_context
+
     tokens = [t for t in dict.fromkeys([user_token or os.environ.get("SLACK_USER_TOKEN"),
                                         os.environ.get("SLACK_BOT_TOKEN")]) if t]
     if not tokens:
@@ -672,6 +674,10 @@ def download_slack_attachments(
                 return f"Slack API error: {res_json}"
             messages = res_json.get("messages", [])
             for message in messages:
+                # Never an aside's or a !btw question's files, nor (in channels tagged for
+                # it) those of a message that doesn't mention coolton: like its text.
+                if not _in_context(channel_id, message):
+                    continue
                 for f in message.get("files") or []:
                     files.append(f)
                     if len(files) >= limit:

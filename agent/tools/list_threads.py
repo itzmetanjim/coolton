@@ -41,7 +41,11 @@ def list_channel_threads(channel_id: str, limit: int = 10, user_token: str | Non
             return f"Slack API error: {data}"
 
         messages = data.get("messages", [])
-        thread_parents = [m for m in messages if int(m.get("reply_count", 0)) > 0]
+        from agent.rfc_tags import ignored_text
+
+        # An aside parent (`##`, `;;`, `aside ##`) is never read, so it isn't listed either.
+        thread_parents = [m for m in messages
+                          if int(m.get("reply_count", 0)) > 0 and not ignored_text(m.get("text") or "")]
 
         if not thread_parents:
             return "No threads found in this channel."

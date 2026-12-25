@@ -416,3 +416,22 @@ def test_a_watch_stops_firing_once_its_channel_is_shared_with_another_org(watch)
     client.conversations_info.return_value = {"channel": {"id": WATCHED, "is_member": True, "is_ext_shared": True}}
     post(client, "hello from another org", ts="13.1", user="U0PERSON1")
     assert dispatched == []
+
+def test_the_preflight_runs_on_the_small_model_behind_hcai(monkeypatch):
+    """The preload model is a bare name behind HCAI's base_url: it has to be built as such
+    (not through provider_config.build_model, which can't resolve it), or no watch with a
+    question would ever fire."""
+    from types import SimpleNamespace
+
+    from pydantic_ai import Agent
+
+    from agent import tool_preload
+
+    monkeypatch.setattr(tool_preload, "_usable_llm", lambda: (
+        "hcai_0", {"model": "openai/gpt-oss-20b", "base_url": "https://ai.hackclub.com/proxy/v1",
+                   "api_key": "k", "openrouter_routing": True}))
+    models = []
+    monkeypatch.setattr(Agent, "run_sync", lambda self, prompt, **k: models.append(self.model)
+                        or SimpleNamespace(output=SimpleNamespace(answer=True)))
+    assert triggers._preflight("is it a bug report?", "the app crashes on login") is True
+    assert "ai.hackclub.com" in str(models[0].client.base_url)

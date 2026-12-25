@@ -582,17 +582,17 @@ def _preflight(question: str, text: str) -> bool:
         from pydantic import BaseModel
         from pydantic_ai import Agent
 
-        from agent.provider_config import build_model
+        from agent.agent import chain_model, with_ignored_upstreams
 
         class Decision(BaseModel):
             answer: bool
 
         _, config = picked
-        agent = Agent(build_model(config["model"], config.get("api_key") or None), output_type=Decision,
-                      instructions=_PREFLIGHT_INSTRUCTIONS, retries=0)
+        agent = Agent(chain_model(config), output_type=Decision, instructions=_PREFLIGHT_INSTRUCTIONS, retries=0)
         prompt = (f"<question>{question}</question>\n\n"
                   f"<message>\n{_untagged(' '.join(text.split())[:2000], 'message')}\n</message>")
-        result = agent.run_sync(prompt, model_settings={"temperature": 0, "timeout": TIMEOUT_SECONDS})
+        result = agent.run_sync(prompt, model_settings=with_ignored_upstreams(
+            config, {"temperature": 0, "timeout": TIMEOUT_SECONDS}))
         return result.output.answer is True
     except Exception:
         logger.warning("Channel watch preflight failed; not firing", exc_info=True)

@@ -43,10 +43,29 @@ def _names_coolton(text: str) -> bool:
     return bool(re.search(r"\bcoolton\b", text, re.IGNORECASE))
 
 
+_MAX_PAGES = 10
+
+
 def _recent(client, channel_id: str, thread_ts: str, message_ts: str) -> list[dict]:
-    response = client.conversations_replies(channel=channel_id, ts=thread_ts, limit=200, latest=message_ts,
-                                            inclusive=True)
-    return [m for m in response.get("messages", []) if m.get("ts") != message_ts][-RECENT_MESSAGES:]
+    """The thread's last RECENT_MESSAGES messages before `message_ts` that may be read as
+    context (thread_history._in_context: no asides, no `!btw` questions). Slack pages
+    replies oldest first, so a long thread is paged to its end (up to _MAX_PAGES)."""
+    from thread_context.thread_history import _in_context
+
+    by_ts: dict[str, dict] = {}
+    cursor = None
+    for _ in range(_MAX_PAGES):
+        kwargs = {"cursor": cursor} if cursor else {}
+        response = client.conversations_replies(channel=channel_id, ts=thread_ts, limit=200, latest=message_ts,
+                                                inclusive=True, **kwargs)
+        for m in response.get("messages", []):
+            if m.get("ts") and m["ts"] != message_ts:
+                by_ts[m["ts"]] = m
+        cursor = (response.get("response_metadata") or {}).get("next_cursor")
+        if not cursor:
+            break
+    ordered = sorted(by_ts.values(), key=lambda m: float(m["ts"]))
+    return [m for m in ordered if _in_context(channel_id, m)][-RECENT_MESSAGES:]
 
 
 def _is_coolton(message: dict, bot_user_id: str) -> bool:
@@ -73,17 +92,19 @@ def _ask_model(transcript: str, user_id: str, text: str) -> bool | None:
     from pydantic import BaseModel
     from pydantic_ai import Agent
 
-    from agent.provider_config import build_model
+    from agent.agent import chain_model, with_ignored_upstreams
 
     class Decision(BaseModel):
         meant_for_coolton: bool
 
     _, config = picked
-    agent = Agent(build_model(config["model"], config.get("api_key") or None), output_type=Decision,
-                  instructions=_INSTRUCTIONS, retries=0)
+    # chain_model, not build_model: the preload model sits behind a base_url (HCAI) under a
+    # bare name build_model can't resolve.
+    agent = Agent(chain_model(config), output_type=Decision, instructions=_INSTRUCTIONS, retries=0)
     prompt = (f"<thread_latest>\n{transcript}\n</thread_latest>\n\n"
               f"<new_message from=\"{user_id}\">\n{' '.join(text.split())[:2000]}\n</new_message>")
-    result = agent.run_sync(prompt, model_settings={"temperature": 0, "timeout": TIMEOUT_SECONDS})
+    result = agent.run_sync(prompt, model_settings=with_ignored_upstreams(
+        config, {"temperature": 0, "timeout": TIMEOUT_SECONDS}))
     return result.output.meant_for_coolton
 
 
