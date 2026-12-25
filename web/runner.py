@@ -164,6 +164,13 @@ def wake_conversation(
     """
     from web import conversation_log as log
 
+    # Every wake (background jobs, waits, subagents, triggers) ends up here. A
+    # deleted conversation's log would be re-created and a turn (and sandbox)
+    # started that its owner can no longer see or stop.
+    if log.get_conversation_meta(conversation_id) is None:
+        logger.info("Not waking deleted web conversation %s", conversation_id)
+        return
+
     event = log.append_event(conversation_id, {
         "type": "agent_message", "variant": "final", "text": banner_text,
     })
