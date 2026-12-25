@@ -103,7 +103,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr("agent.ban_store.is_banned", lambda user: False)
     monkeypatch.setattr("agent.active_runs.is_run_active", lambda c, t: False)
     monkeypatch.setattr("agent.steering_store.queue_steering_message",
-                        lambda c, t, text, user_id, message_ts="", owner_id="": out["steered"].append((c, t, text)))
+                        lambda c, t, text, user_id, message_ts="", owner="": out["steered"].append((c, t, text)))
     return out
 
 
