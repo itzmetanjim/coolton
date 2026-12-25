@@ -140,7 +140,14 @@ def _drop_reply_if_stopped(result, deps):
         return result
     from pydantic_ai.messages import ModelResponse
 
+    from pydantic_ai.messages import ModelRequest, ToolReturnPart
+
     messages = list(result.all_messages())
+    # A reply given through an output tool (text_only_response) ends with the run's own
+    # "Final result processed." return after the response that carries it: drop both.
+    if messages and isinstance(messages[-1], ModelRequest) and messages[-1].parts \
+            and all(isinstance(p, ToolReturnPart) for p in messages[-1].parts):
+        messages.pop()
     if messages and isinstance(messages[-1], ModelResponse):
         messages.pop()
     deps.should_skip = True
@@ -169,6 +176,7 @@ def run_agent_turn(
     scheduled_task_id: str = "",
     tips: bool = True,
     maintenance: bool = False,
+    reserved_at: float | None = None,
     _stranded_recursion_depth: int = 0,
 ) -> str:
     """Run one agent turn: status → plan message → run → stream → history → kevinton.
@@ -177,7 +185,9 @@ def run_agent_turn(
     error handling) and never propagate. Returns how the turn ended, for callers
     that care (agent.scheduler counts a scheduled task's failures and shows the
     last run): "ok", "skipped" (skip() threw the turn away), "stopped" (!stop),
-    "refused" (banned), "over_budget" (the person's daily budget ran out, not a fault),
+    "refused" (banned), "busy" (another turn is already running in the thread: this one's
+    text was queued for it as steering, except a scheduled task's, which skips the run),
+    "over_budget" (the person's daily budget ran out, not a fault),
     "unavailable" (no AI model answered: an outage, not the request's fault) or
     "error:<what the thread was told>" (a bad directive, or the turn failed).
 
@@ -197,6 +207,9 @@ def run_agent_turn(
     scheduled task this run belongs to (complete_scheduled_task_tool).
 
     `tips` False leaves the usage tip off the reply (_reply_tip says which turns get one).
+
+    `reserved_at` is the reservation a message handler took for this thread when it
+    decided to answer (listeners.events.shared.steer_or_reserve); it is this run's start.
     """
     from agent.ban_store import is_banned
     if is_banned(user_id) or (on_behalf_of and is_banned(on_behalf_of)):
@@ -219,11 +232,34 @@ def run_agent_turn(
 
     deps = None
     outcome = "ok"
-    from agent.active_runs import mark_run_finished, mark_run_started
+    from agent.active_runs import mark_run_finished, mark_run_started, start_unless_active
+    from agent.background_jobs_poller import AUTOMATED_USER_ID
     from agent.inflight_runs import record_finished as _record_inflight_finished, record_start as _record_inflight_start
     turn_started = time.perf_counter()
-    run_started_at = time.time()
-    mark_run_started(channel_id, thread_ts, run_started_at)
+    if reserved_at is not None:
+        run_started_at = reserved_at
+        mark_run_started(channel_id, thread_ts, run_started_at)
+    elif is_slack:
+        # Callers that checked is_run_active earlier (the scheduler, job and subagent
+        # wakes, PR watch, a stranded message's turn) can lose a race with a turn that
+        # started since: claim the thread in one step, and steer into that turn otherwise.
+        run_started_at = time.time()
+
+        def _steer_into_running_turn():
+            if scheduled_task_id:
+                return  # like agent.scheduler's own check: this run is skipped
+            from agent.steering_store import queue_steering_message
+            if user_id == AUTOMATED_USER_ID:
+                queue_steering_message(channel_id, thread_ts, text, "", "", owner_id=on_behalf_of)
+            else:
+                queue_steering_message(channel_id, thread_ts, text, user_id, message_ts)
+
+        if not start_unless_active(channel_id, thread_ts, run_started_at, _steer_into_running_turn):
+            logger.info(f"A turn is already running in {channel_id}/{thread_ts}; not starting another")
+            return "busy"
+    else:
+        run_started_at = time.time()
+        mark_run_started(channel_id, thread_ts, run_started_at)
     _record_inflight_start(
         channel_id, thread_ts, message_ts=message_ts, user_id=user_id, text=text, is_slack=is_slack,
         on_behalf_of=on_behalf_of, quiet=quiet, scheduled_task_id=scheduled_task_id, tips=tips,
@@ -231,12 +267,17 @@ def run_agent_turn(
     try:
         from agent.debug_timing import TurnTimer, extract_debug_directive
         from listeners.events.shared import strip_dont_flag
-        text, debug = extract_debug_directive(strip_dont_flag(text))
+        text = strip_dont_flag(text)
+        debug, fast, tag_filter, tag_error = False, False, None, None
+        # Directives are a person's own: an automated wake's prompt is coolton's, and quotes
+        # what others wrote (a watched message, PR comments, job output), so it has none.
+        if user_id != AUTOMATED_USER_ID:
+            text, debug = extract_debug_directive(text)
+            from agent.fast_mode import extract_fast_directive
+            text, fast = extract_fast_directive(text)
+            from agent.provider_config import extract_tag_directive
+            text, tag_filter, tag_error = extract_tag_directive(text, user_id)
         debug_timer = TurnTimer() if debug else None
-        from agent.fast_mode import extract_fast_directive
-        text, fast = extract_fast_directive(text)
-        from agent.provider_config import extract_tag_directive
-        text, tag_filter, tag_error = extract_tag_directive(text, user_id)
         if tag_error:
             if say:
                 say(text=tag_error, thread_ts=thread_ts)
@@ -407,6 +448,9 @@ def run_agent_turn(
                 answered_messages.record(channel_id, message_ts, thread_ts, user_id)
 
         conv_surface.finish_turn(deps)
+        # The reply is out: a restart from here on must not answer the message again
+        # (resume_orphaned_runs). The finally below clears it too, for the other ways out.
+        _record_inflight_finished(channel_id, thread_ts)
         if debug_timer:
             debug_timer.record("phase", "posting the reply", post_started, time.perf_counter())
         history_started = time.perf_counter()
@@ -486,42 +530,97 @@ def run_agent_turn(
         # discarding it here (the old behavior) silently drops it — the thread then
         # looks like it stopped answering anything at all. Drain and actually answer
         # it with a fresh turn instead, each sender's messages in their own turn.
-        from agent.steering_store import take_next_sender_messages
-        stranded = take_next_sender_messages(channel_id, thread_ts)
-        if stranded and _stranded_recursion_depth >= _MAX_STRANDED_RECURSION_DEPTH:
+        _answer_stranded(
+            client=client, logger=logger, channel_id=channel_id, thread_ts=thread_ts, say=say,
+            say_stream=say_stream, surface=surface, user_token=user_token,
+            owner=on_behalf_of or ("" if user_id == AUTOMATED_USER_ID else user_id),
+            stopped=outcome == "stopped", depth=_stranded_recursion_depth,
+        )
+    return outcome
+
+
+def _answer_stranded(*, client, logger, channel_id: str, thread_ts: str, say, say_stream, surface,
+                     user_token, owner: str, stopped: bool, depth: int) -> None:
+    """Give what's left in the thread's steering queue a turn: the first sender's messages
+    (one turn's worth); that turn's own end picks up the rest the same way. `owner` is the
+    person the ending turn was for, the fallback owner of a system note that names none.
+
+    Not what was queued before a !stop that ended the turn: the stop was meant for it too.
+    A person's messages are first given to private_hooks.hold_turn, like any message that
+    would start a turn (steering skips it only because it joins a turn already going). A
+    system note (a job, wait or subagent ending; user_id "") runs as an automated turn for
+    its owner, as agent.background_jobs_poller's wake does, and is dropped with no owner."""
+    from agent.background_jobs_poller import AUTOMATED_USER_ID
+    from agent.steering_store import clear_steering_messages, drop_queued_before, take_next_sender_messages
+
+    if stopped:
+        from agent.stop_store import stopped_at
+        stop_time = stopped_at(channel_id, thread_ts)
+        if stop_time is not None and (dropped := drop_queued_before(channel_id, thread_ts, stop_time)):
+            logger.info("Dropped %d message(s) queued before the !stop in %s/%s", dropped, channel_id, thread_ts)
+    is_slack = surface is None or getattr(surface, "name", "slack") == "slack"
+    while stranded := take_next_sender_messages(channel_id, thread_ts):
+        if depth >= _MAX_STRANDED_RECURSION_DEPTH:
             # Give up recursing rather than risk an unbounded stack — this
             # should never actually happen (it would take that many turns
             # each stranding another message in the narrow window between
             # this turn ending and the queue being drained), but dropping
             # what's left is still better than a crash, and it's logged so a
             # real pathological case is visible.
-            from agent.steering_store import clear_steering_messages
             clear_steering_messages(channel_id, thread_ts)
             logger.error(
                 "Stranded-steering recursion hit its depth limit (%d) in %s/%s; "
                 "dropping the rest of the queue instead of recursing further.",
                 _MAX_STRANDED_RECURSION_DEPTH, channel_id, thread_ts,
             )
-        elif stranded:
-            # One sender's messages make one turn; anyone after them stays queued,
-            # and that turn's own end picks them up the same way.
-            last = stranded[-1]
-            run_agent_turn(
-                client=client,
-                say_stream=say_stream,
-                say=say,
-                surface=surface,
-                logger=logger,
-                channel_id=channel_id,
-                thread_ts=thread_ts,
-                message_ts=last["message_ts"] or thread_ts,
-                user_id=last["user_id"],
-                user_token=user_token,
-                text="\n\n".join(m["text"] for m in stranded),
-                history=conversation_store.get_history(channel_id, thread_ts),
-                _stranded_recursion_depth=_stranded_recursion_depth + 1,
-            )
-    return outcome
+            return
+        last = stranded[-1]
+        text = "\n\n".join(m["text"] for m in stranded)
+        message_ts = last["message_ts"] or thread_ts
+        user_id, on_behalf_of = last["user_id"], ""
+        if not user_id:
+            on_behalf_of = last.get("owner_id") or owner
+            if not on_behalf_of:
+                logger.warning("Dropping a stranded system note with no owner in %s/%s", channel_id, thread_ts)
+                continue
+            user_id = AUTOMATED_USER_ID
+        elif is_slack:
+            from listeners.events.shared import held_by_private_hooks
+            event = {"type": "message", "user": user_id, "text": text, "ts": message_ts,
+                     "channel": channel_id, "thread_ts": thread_ts}
+            if held_by_private_hooks(client, event, channel_id, thread_ts):
+                continue
+        run_agent_turn(
+            client=client,
+            say_stream=say_stream,
+            say=say,
+            surface=surface,
+            logger=logger,
+            channel_id=channel_id,
+            thread_ts=thread_ts,
+            message_ts=message_ts,
+            user_id=user_id,
+            on_behalf_of=on_behalf_of,
+            user_token=user_token,
+            text=text,
+            history=conversation_store.get_history(channel_id, thread_ts),
+            _stranded_recursion_depth=depth + 1,
+        )
+        return
+
+
+def release_reservation(*, client, logger, channel_id: str, thread_ts: str, reserved_at: float,
+                        say=None, say_stream=None, user_token=None) -> None:
+    """For a handler that reserved the thread (shared.steer_or_reserve): free it once the
+    handler is done. A no-op when run_agent_turn ran (it frees the thread itself); when it
+    didn't (private_hooks held the message, or a failure before it), whatever was steered
+    into the reservation meanwhile gets its turn, as at the end of a run."""
+    from agent.active_runs import mark_run_finished
+
+    if mark_run_finished(channel_id, thread_ts, reserved_at):
+        _answer_stranded(client=client, logger=logger, channel_id=channel_id, thread_ts=thread_ts, say=say,
+                         say_stream=say_stream, surface=None, user_token=user_token, owner="",
+                         stopped=False, depth=0)
 
 
 _RESUME_NOTICE = "_coolton restarted mid-response, picking up where it left off..._"
@@ -570,6 +669,14 @@ def resume_orphaned_runs(client: WebClient, logger: Logger) -> set[str]:
 
             def _resume(channel_id=channel_id, thread_ts=thread_ts, message_ts=message_ts, user_id=user_id, text=text,
                         checkpoint=checkpoint, on_behalf_of=on_behalf_of, resume_kwargs=resume_kwargs):
+                from slack_bolt import Say, SayStream
+
+                from agent.rfc_tags import member_error
+                # Tagged no-agents-as-members (RFC 2i) while coolton was down: it takes no
+                # action there (rfc_tags.poll_memberships leaves the channel).
+                if member_error(channel_id):
+                    logger.warning("Resume: not resuming %s/%s: tagged no-agents-as-members", channel_id, thread_ts)
+                    return
                 # A quiet run posts nothing unless it has something to report, a notice included.
                 if not resume_kwargs["quiet"]:
                     try:
@@ -580,7 +687,11 @@ def resume_orphaned_runs(client: WebClient, logger: Logger) -> set[str]:
                     client=client, logger=logger, channel_id=channel_id, thread_ts=thread_ts,
                     message_ts=message_ts, user_id=user_id, user_token=None, text=text,
                     history=conversation_store.get_history(channel_id, thread_ts),
-                    on_behalf_of=on_behalf_of, resume_messages=checkpoint, **resume_kwargs,
+                    on_behalf_of=on_behalf_of, resume_messages=checkpoint,
+                    # How a refusal, an error or the reply reaches the thread, as for a scheduled run.
+                    say=Say(client=client, channel=channel_id, thread_ts=thread_ts or None),
+                    say_stream=SayStream(client=client, channel=channel_id, thread_ts=thread_ts or None),
+                    **resume_kwargs,
                 )
 
             threading.Thread(target=_resume, daemon=True, name="resume-orphaned-turn").start()

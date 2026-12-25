@@ -1,7 +1,7 @@
 """`!btw <question>`: a quick side question about a thread, answered only to the asker.
 
 Every message in a thread coolton is working in is folded into the running turn as
-steering (listeners.events.shared.steered_into_active_run), so "wait, what's that error?"
+steering (listeners.events.shared.steer_or_reserve), so "wait, what's that error?"
 could derail a long run. A `!btw` question is instead answered ephemerally by one
 tool-less request to the main provider chain (agent.agent.usable_chain_configs), from the thread's
 stored history and, while a turn runs, its checkpoint (agent.inflight_runs). Neither the

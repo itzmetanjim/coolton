@@ -15,12 +15,15 @@ _queued: dict[tuple[str, str], list[dict]] = {}
 
 
 def queue_steering_message(
-    channel_id: str, thread_ts: str, text: str, user_id: str, message_ts: str = ""
+    channel_id: str, thread_ts: str, text: str, user_id: str, message_ts: str = "", owner_id: str = ""
 ) -> None:
-    """Record a message sent into a thread coolton is already working in."""
+    """Record a message sent into a thread coolton is already working in. A system note
+    (user_id "") names in `owner_id` whose job, wait or subagent it is: if it outlives the
+    run, its own turn runs for them (listeners.events.turn)."""
     with _lock:
         _queued.setdefault((channel_id, thread_ts), []).append({
             "text": text, "user_id": user_id, "message_ts": message_ts, "queued_at": time.time(),
+            "owner_id": owner_id,
         })
 
 
@@ -49,19 +52,36 @@ def take_steering_messages(channel_id: str, thread_ts: str, only_from: set[str] 
 
 def take_next_sender_messages(channel_id: str, thread_ts: str) -> list[dict]:
     """Remove and return the first queued message and every message right after it
-    from the same sender (one turn's worth); the rest stay queued, in order."""
+    from the same sender (one turn's worth; system notes, by the same owner); the rest
+    stay queued, in order."""
+    def sender(m: dict) -> tuple[str, str]:
+        return m["user_id"], m.get("owner_id", "")
+
     with _lock:
         queued = _queued.get((channel_id, thread_ts), [])
         if not queued:
             return []
-        sender = queued[0]["user_id"]
-        count = next((i for i, m in enumerate(queued) if m["user_id"] != sender), len(queued))
+        first = sender(queued[0])
+        count = next((i for i, m in enumerate(queued) if sender(m) != first), len(queued))
         taken, left = queued[:count], queued[count:]
         if left:
             _queued[(channel_id, thread_ts)] = left
         else:
             _queued.pop((channel_id, thread_ts), None)
         return taken
+
+
+def drop_queued_before(channel_id: str, thread_ts: str, before: float) -> int:
+    """Drop what was queued at or before `before` (a !stop's time), keeping anything sent
+    after it. Returns how many were dropped."""
+    with _lock:
+        queued = _queued.get((channel_id, thread_ts), [])
+        left = [m for m in queued if m["queued_at"] > before]
+        if left:
+            _queued[(channel_id, thread_ts)] = left
+        else:
+            _queued.pop((channel_id, thread_ts), None)
+        return len(queued) - len(left)
 
 
 def clear_steering_messages(channel_id: str, thread_ts: str) -> None:

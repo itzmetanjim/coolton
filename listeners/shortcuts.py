@@ -168,8 +168,9 @@ def _event(user_id: str, channel_id: str, thread_ts: str, message_ts: str, text:
     return event
 
 
-def _run_turn(client, context, event: dict, team_id: str, history) -> None:
-    """Start a turn the way an @mention does, unless private_hooks holds it."""
+def _run_turn(client, context, event: dict, team_id: str, history, reserved_at: float | None = None) -> None:
+    """Start a turn the way an @mention does, unless private_hooks holds it. `reserved_at`
+    is the thread's reservation from shared.steer_or_reserve, if one was taken."""
     from listeners.events.shared import held_by_private_hooks
     from listeners.events.turn import run_agent_turn
 
@@ -179,7 +180,7 @@ def _run_turn(client, context, event: dict, team_id: str, history) -> None:
     run_agent_turn(
         client=client, logger=logger, channel_id=channel_id, thread_ts=thread_ts,
         message_ts=event["ts"], user_id=user_id, user_token=getattr(context, "user_token", None),
-        text=event["text"], history=history,
+        text=event["text"], history=history, reserved_at=reserved_at,
         say=Say(client=client, channel=channel_id, thread_ts=thread_ts),
         say_stream=SayStream(client=client, channel=channel_id, thread_ts=thread_ts,
                              recipient_team_id=team_id or None, recipient_user_id=user_id),
@@ -328,7 +329,8 @@ def _ask_text(user_id: str, target: Target, permalink: str, prompt: str) -> str:
 
 def _ask_in_thread(client, context, user_id: str, team_id: str, target: Target, prompt: str) -> None:
     """A visible post in the message's thread saying who asked, then a turn there."""
-    from listeners.events.shared import steered_into_active_run
+    from listeners.events.shared import steer_or_reserve
+    from listeners.events.turn import release_reservation
     from thread_context import conversation_store
 
     permalink = _permalink(client, target)
@@ -353,24 +355,31 @@ def _ask_in_thread(client, context, user_id: str, team_id: str, target: Target, 
         if not held_by_private_hooks(client, event, channel_id, thread_ts):
             huddle.route_chat(channel_id, thread_ts, user_id, text)
         return
-    if steered_into_active_run(client, logger, channel_id, thread_ts, text, user_id, posted_ts):
+    reserved_at = steer_or_reserve(client, logger, channel_id, thread_ts, text, user_id, posted_ts)
+    if reserved_at is None:
         return
-    history = conversation_store.get_history(channel_id, thread_ts)
-    if history is None and target.has_thread:
-        from thread_context.thread_history import build_thread_context
+    try:
+        history = conversation_store.get_history(channel_id, thread_ts)
+        if history is None and target.has_thread:
+            from thread_context.thread_history import build_thread_context
 
-        history = build_thread_context(client, channel_id, thread_ts, exclude_ts=posted_ts)
-    elif history is not None:
-        # People may have kept talking since coolton's last turn here (as app_mentioned).
-        last_seen_ts = conversation_store.get_last_seen_ts(channel_id, thread_ts)
-        if last_seen_ts:
-            from thread_context.thread_history import build_unseen_messages
+            history = build_thread_context(client, channel_id, thread_ts, exclude_ts=posted_ts)
+        elif history is not None:
+            # People may have kept talking since coolton's last turn here (as app_mentioned).
+            last_seen_ts = conversation_store.get_last_seen_ts(channel_id, thread_ts)
+            if last_seen_ts:
+                from thread_context.thread_history import build_unseen_messages
 
-            unseen = build_unseen_messages(client, channel_id, thread_ts, last_seen_ts,
-                                           exclude_ts=posted_ts, history=history)
-            if unseen:
-                history = [*history, *unseen]
-    _run_turn(client, context, event, team_id, history)
+                unseen = build_unseen_messages(client, channel_id, thread_ts, last_seen_ts,
+                                               exclude_ts=posted_ts, history=history)
+                if unseen:
+                    history = [*history, *unseen]
+        _run_turn(client, context, event, team_id, history, reserved_at)
+    finally:
+        release_reservation(client=client, logger=logger, channel_id=channel_id, thread_ts=thread_ts,
+                            reserved_at=reserved_at, say=Say(client=client, channel=channel_id, thread_ts=thread_ts),
+                            say_stream=SayStream(client=client, channel=channel_id, thread_ts=thread_ts),
+                            user_token=getattr(context, "user_token", None))
 
 
 def _thread_history_for_dm(client, target: Target, dm: str):

@@ -47,9 +47,10 @@ def test_a_result_is_folded_into_a_running_turn(monkeypatch):
     queued = []
     monkeypatch.setattr("agent.active_runs.is_run_active", lambda c, t: True)
     monkeypatch.setattr("agent.steering_store.queue_steering_message",
-                        lambda c, t, text, user_id, message_ts: queued.append((c, t, text, user_id)))
+                        lambda c, t, text, user_id, message_ts, owner_id="": queued.append((c, t, text, user_id, owner_id)))
     bg._run("abc", "general", "build it", deps(), "U1")
     assert queued and queued[0][3] == "" and "found it" in queued[0][2]
+    assert queued[0][4] == "U1"
 
 
 def test_a_banned_owner_gets_nothing(monkeypatch):

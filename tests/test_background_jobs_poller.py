@@ -106,9 +106,11 @@ def test_an_abandoned_job_is_folded_into_a_running_turn(monkeypatch):
     monkeypatch.setattr("agent.active_runs.is_run_active", lambda c, t: True)
     queued = []
     monkeypatch.setattr("agent.steering_store.queue_steering_message",
-                        lambda c, t, text, user_id, message_ts: queued.append(text))
-    poller._poll_one(_job(started_at=time.time() - poller._MAX_JOB_AGE_SECONDS - 1))
-    assert "no longer tracked" in queued[0]
+                        lambda c, t, text, user_id, message_ts, owner_id="": queued.append((text, owner_id)))
+    job = _job(started_at=time.time() - poller._MAX_JOB_AGE_SECONDS - 1)
+    poller._poll_one(job)
+    assert "no longer tracked" in queued[0][0]
+    assert queued[0][1] == job["user_id"]  # whose job: if the run ends first, the note's turn is theirs
 
 
 # ---------------------------------------------------------------------------

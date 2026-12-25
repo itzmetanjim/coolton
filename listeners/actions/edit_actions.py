@@ -105,9 +105,9 @@ def _answer(client, body: dict, message: dict, channel_id: str, thread_ts: str, 
     from agent.policy_consent import ensure_consent
     from agent.tools.vision import download_attached_images
     from listeners.events.shared import (
-        held_by_private_hooks, pass_to_private_hooks, report_failure, steered_into_active_run,
+        held_by_private_hooks, pass_to_private_hooks, report_failure, steer_or_reserve,
     )
-    from listeners.events.turn import run_agent_turn
+    from listeners.events.turn import release_reservation, run_agent_turn
     from thread_context import conversation_store
     from thread_context.message_text import extra_text
 
@@ -123,19 +123,24 @@ def _answer(client, body: dict, message: dict, channel_id: str, thread_ts: str, 
                           message_ts=message_ts):
         return
     text = REANSWER_NOTE + (message.get("text") or "") + extra_text(event)
-    if steered_into_active_run(client, logger, channel_id, thread_ts, text, user_id, message_ts):
+    reserved_at = steer_or_reserve(client, logger, channel_id, thread_ts, text, user_id, message_ts)
+    if reserved_at is None:
         return
-    if held_by_private_hooks(client, event, channel_id, thread_ts):
-        return
+    say_stream = SayStream(client=client, channel=channel_id, thread_ts=thread_ts,
+                           recipient_team_id=(body.get("team") or {}).get("id"), recipient_user_id=user_id)
     try:
+        if held_by_private_hooks(client, event, channel_id, thread_ts):
+            return
         run_agent_turn(
             client=client, logger=logger, channel_id=channel_id, thread_ts=thread_ts,
             message_ts=message_ts, user_id=user_id, user_token=os.environ.get("SLACK_USER_TOKEN"),
             text=text, history=conversation_store.get_history(channel_id, thread_ts),
             images=download_attached_images(client, message.get("files")),
-            say=say,
-            say_stream=SayStream(client=client, channel=channel_id, thread_ts=thread_ts,
-                                 recipient_team_id=(body.get("team") or {}).get("id"), recipient_user_id=user_id),
+            say=say, say_stream=say_stream, reserved_at=reserved_at,
         )
     except Exception as e:
         report_failure(say, logger, event, e)
+    finally:
+        release_reservation(client=client, logger=logger, channel_id=channel_id, thread_ts=thread_ts,
+                            reserved_at=reserved_at, say=say, say_stream=say_stream,
+                            user_token=os.environ.get("SLACK_USER_TOKEN"))

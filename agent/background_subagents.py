@@ -93,7 +93,7 @@ def _deliver(job_id: str, target: str, task: str, output: str, channel_id: str, 
         queue_steering_message(
             channel_id, thread_ts,
             f"[SYSTEM: background subagent `{job_id}` ({target}) finished. Its task: {task_line}\n\nResult:]\n\n{output}",
-            user_id="", message_ts="",
+            user_id="", message_ts="", owner_id=owner,
         )
         return
     from agent.background_jobs_poller import AUTOMATED_USER_ID, _dispatch_wake

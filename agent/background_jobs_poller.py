@@ -107,7 +107,7 @@ def _notify_finished(job: dict, output: str) -> None:
         # this isn't a message "from" whoever started the job, and
         # _steering_note would otherwise flag it as being from a different
         # person than the one running the turn.
-        queue_steering_message(channel_id, thread_ts, text, user_id="", message_ts="")
+        queue_steering_message(channel_id, thread_ts, text, user_id="", message_ts="", owner_id=user_id)
         return
 
     _wake_executor.submit(_wake, channel_id, thread_ts, user_id, job_id, command, output)
@@ -129,7 +129,8 @@ def _notify_abandoned(job: dict) -> None:
     if is_run_active(channel_id, thread_ts):
         queue_steering_message(channel_id, thread_ts, f"[SYSTEM: background job `{job['job_id']}` (`{shown}`) "
                                f"ran past {hours} hours and is no longer tracked; it'll freeze when the "
-                               "sandbox pauses.]", user_id="", message_ts="")
+                               "sandbox pauses.]", user_id="", message_ts="",
+                               owner_id=job.get("user_id", ""))
         return
     try:
         from web.runner import WEB_CHANNEL_ID
