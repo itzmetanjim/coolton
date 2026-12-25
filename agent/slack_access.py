@@ -185,7 +185,7 @@ def acting_target_error(target: str) -> str | None:
         target = resolved
     if target[0] in "UW":  # a user id: a DM, which has no tags
         return None
-    if target[0] != "D" and not rfc_tags.tags_for(target).known:
+    if target[0] not in "CDG" and not rfc_tags.tags_for(target).known:
         # Looks like an id but couldn't be read: it may be a name in capitals, which Slack
         # can still post to, so check the public channel of that name if there is one.
         resolved = _resolve_channel_id("#" + target.lower())

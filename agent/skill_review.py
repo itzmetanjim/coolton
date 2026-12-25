@@ -62,7 +62,9 @@ def note_auto_accepted(deps, description: str) -> None:
     that would otherwise have waited for their review."""
     if not (_review_policy_applies(deps) and auto_accept_enabled()):
         return
-    who = "kevinton" if getattr(deps, "skill_review_required", False) else f"<@{getattr(deps, 'user_id', '') or '?'}>"
+    who = (getattr(deps, "skill_review_source", "")
+           or ("kevinton" if getattr(deps, "skill_review_required", False) else "")
+           or f"<@{getattr(deps, 'user_id', '') or '?'}>")
     notify_admin(f":mag: Skill change auto-accepted (AUTO_ACCEPT_SKILLS) from {who}: {description}")
 
 
@@ -110,7 +112,9 @@ def submit(spec: dict, deps, description: str, preview: str = "") -> str:
     """Store a proposed skill change, DM it to the maintainer for review, and
     return the message for the model to relay."""
     proposal_id = uuid.uuid4().hex[:10]
-    from_kevinton = bool(getattr(deps, "skill_review_required", False))
+    source = getattr(deps, "skill_review_source", "")
+    # skill_review_required with no named source is kevinton (its deps predate the field).
+    from_kevinton = source == "kevinton" or (not source and bool(getattr(deps, "skill_review_required", False)))
     requested_by = getattr(deps, "user_id", "") or ""
     with _lock:
         data = _load()
@@ -130,7 +134,7 @@ def submit(spec: dict, deps, description: str, preview: str = "") -> str:
             "created_at": time.time(),
         }
         _save(data)
-    who = "kevinton" if from_kevinton else f"<@{requested_by}>"
+    who = "kevinton" if from_kevinton else (getattr(deps, "skill_review_source", "") or f"<@{requested_by}>")
     summary = f":mag: *Skill change for review* (`{proposal_id}`) from {who}:\n{description}"
     notify_admin(f"Skill change for review from {who}: {description}", blocks=_review_blocks(proposal_id, summary, preview))
     return (

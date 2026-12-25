@@ -206,6 +206,7 @@ def run_kevinton(
         # finished turn's deps object itself isn't changed.
         deps = copy.copy(deps)
         deps.skill_review_required = True
+        deps.skill_review_source = "kevinton"
         # Nobody asked for this run and its input is a transcript others shaped (messages,
         # fetched pages): none of the requester's admin rights or personal MCP tools, and
         # never the maintenance tools (agent.turn_guard).

@@ -132,3 +132,34 @@ def test_a_web_task_skips_a_run_while_its_conversation_is_busy(slack_posts, monk
 
 def test_a_web_tasks_run_link_is_not_a_slack_permalink():
     assert scheduler._run_link("web", "abc123", "") == ""
+
+
+def test_a_refused_scheduled_run_doesnt_free_a_queued_users_turn(monkeypatch):
+    """run_scheduled_turn used to take the mark of a turn queued for the same conversation
+    and clear it when the scheduled run was refused, so the conversation looked idle while
+    the user's turn still waited and the next message queued a second one beside it."""
+    from agent import active_runs
+    from web import runner
+
+    conversation_id = log.create_conversation(OWNER)
+    queued = []
+    monkeypatch.setattr(runner._executor, "submit", lambda fn, *a, **k: queued.append(a))
+    runner._submit_turn(conversation_id, OWNER, "hi", 1, [])
+    assert active_runs.is_run_active("web", conversation_id)
+
+    # The scheduler checked earlier; by now the user's turn is queued: the task is busy.
+    monkeypatch.setattr("listeners.events.turn.run_agent_turn", lambda **k: "refused")
+    assert runner.run_scheduled_turn(conversation_id, OWNER, "digest", None, True, "t1") == "busy"
+    assert active_runs.is_run_active("web", conversation_id)
+
+
+def test_a_scheduled_run_claims_its_conversation_and_frees_it_after(monkeypatch):
+    from agent import active_runs
+    from web import runner
+
+    conversation_id = log.create_conversation(OWNER)
+    seen = []
+    monkeypatch.setattr("listeners.events.turn.run_agent_turn",
+                        lambda **k: seen.append(active_runs.is_run_active("web", conversation_id)) or "refused")
+    assert runner.run_scheduled_turn(conversation_id, OWNER, "digest", None, True, "t1") == "refused"
+    assert seen == [True] and not active_runs.is_run_active("web", conversation_id)

@@ -37,6 +37,7 @@ class AgentDeps:
     # Set for kevinton's runs: skill changes it makes always go through
     # maintainer review, whoever's turn it was reading (agent.skill_review).
     skill_review_required: bool = False
+    skill_review_source: str = ""  # who a reviewed skill change comes from: kevinton, the maintenance run
     custom_instructions: str = ""
     # The custom-instructions block run_agent put in this turn's prompt (agent.turn_guard.kept_from_others).
     custom_instructions_block: str = ""

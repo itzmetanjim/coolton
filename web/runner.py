@@ -204,11 +204,25 @@ def run_scheduled_turn(
     """
     from web import conversation_log as log
 
-    if banner_text:
-        seq = log.append_event(conversation_id, {"type": "agent_message", "variant": "final", "text": banner_text})["seq"]
-    else:
-        seq = log.last_seq(conversation_id)
-    return _run_turn(conversation_id, user_id, prompt, seq, [], quiet=quiet, scheduled_task_id=task_id)
+    # Claim the conversation the way _submit_turn does, under the same lock: the
+    # scheduler's is_run_active check was made earlier, on another thread.
+    with _submit_lock:
+        if is_run_active(WEB_CHANNEL_ID, conversation_id):
+            return "busy"
+        claimed_at = time.time()
+        mark_run_started(WEB_CHANNEL_ID, conversation_id, claimed_at)
+    try:
+        if banner_text:
+            seq = log.append_event(conversation_id, {"type": "agent_message", "variant": "final",
+                                                     "text": banner_text})["seq"]
+        else:
+            seq = log.last_seq(conversation_id)
+        # _run_turn_body, not _run_turn: _run_turn would take another queued turn's mark.
+        return _run_turn_body(conversation_id, user_id, prompt, seq, [], "", None,
+                              quiet=quiet, scheduled_task_id=task_id) or "skipped"
+    finally:
+        # Only still ours if run_agent_turn never replaced it with its own mark.
+        mark_run_finished(WEB_CHANNEL_ID, conversation_id, claimed_at)
 
 
 def _run_turn(
@@ -243,7 +257,7 @@ def _run_turn_body(
         # Deleted while this turn waited for a worker: running it would re-create
         # the log and a sandbox nobody can see or stop.
         logger.info("Not running a queued turn for deleted web conversation %s", conversation_id)
-        return
+        return "error:the web conversation was deleted"
 
     surface = WebSurface(conversation_id, user_id)
     surface.set_target_message(message_seq)

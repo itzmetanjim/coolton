@@ -240,24 +240,24 @@ def run_agent_turn(
     from agent.background_jobs_poller import AUTOMATED_USER_ID
     from agent.inflight_runs import record_finished as _record_inflight_finished, record_start as _record_inflight_start
     turn_started = time.perf_counter()
+    def _steer_into_running_turn():
+        if scheduled_task_id:
+            return  # like agent.scheduler's own check: this run is skipped
+        from agent.steering_store import queue_steering_message
+        if user_id == AUTOMATED_USER_ID:
+            queue_steering_message(channel_id, thread_ts, text, "", "", owner=on_behalf_of, steered_by=steered_by)
+        else:
+            queue_steering_message(channel_id, thread_ts, text, user_id, message_ts)
+
     if reserved_at is not None:
         run_started_at = reserved_at
         mark_run_started(channel_id, thread_ts, run_started_at)
-    elif is_slack:
+    elif is_slack or _stranded_recursion_depth:
         # Callers that checked is_run_active earlier (the scheduler, job and subagent
-        # wakes, PR watch, a stranded message's turn) can lose a race with a turn that
-        # started since: claim the thread in one step, and steer into that turn otherwise.
+        # wakes, PR watch, a stranded message's turn, on the web too: web.runner may have
+        # queued a turn since the last one ended) can lose a race with a turn that started
+        # since: claim the thread in one step, and steer into that turn otherwise.
         run_started_at = time.time()
-
-        def _steer_into_running_turn():
-            if scheduled_task_id:
-                return  # like agent.scheduler's own check: this run is skipped
-            from agent.steering_store import queue_steering_message
-            if user_id == AUTOMATED_USER_ID:
-                queue_steering_message(channel_id, thread_ts, text, "", "", owner=on_behalf_of)
-            else:
-                queue_steering_message(channel_id, thread_ts, text, user_id, message_ts)
-
         if not start_unless_active(channel_id, thread_ts, run_started_at, _steer_into_running_turn):
             logger.info(f"A turn is already running in {channel_id}/{thread_ts}; not starting another")
             return "busy"
@@ -337,6 +337,7 @@ def run_agent_turn(
             from agent.turn_guard import guard_of
             guard_of(deps).no_requester = "the maintenance run"
             deps.skill_review_required = True
+            deps.skill_review_source = "the maintenance run"
         if steered_by:
             from agent.turn_guard import guard_of
             guard_of(deps).steered_by_other = steered_by
@@ -736,9 +737,10 @@ def resume_orphaned_runs(client: WebClient, logger: Logger) -> set[str]:
                 from web.runner import resume_turn
 
                 try:
-                    log.append_event(conversation_id, {
-                        "type": "agent_message", "variant": "final", "text": _RESUME_NOTICE,
-                    })
+                    if not resume_kwargs["quiet"]:  # a quiet run shows nothing unless it reports
+                        log.append_event(conversation_id, {
+                            "type": "agent_message", "variant": "final", "text": _RESUME_NOTICE,
+                        })
                 except Exception:
                     logger.exception("Resume: failed to log the restart notice for conversation %s", conversation_id)
                 resume_turn(conversation_id, user_id, text, message_seq, on_behalf_of=on_behalf_of,

@@ -43,7 +43,7 @@ def _names_coolton(text: str) -> bool:
     return bool(re.search(r"\bcoolton\b", text, re.IGNORECASE))
 
 
-_MAX_PAGES = 10
+_MAX_PAGES = 3
 
 
 def _recent(client, channel_id: str, thread_ts: str, message_ts: str) -> list[dict]:
