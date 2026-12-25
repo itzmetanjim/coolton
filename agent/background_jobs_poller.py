@@ -58,6 +58,17 @@ def _poll_one(job: dict) -> None:
     channel_id = job["channel_id"]
     thread_ts = job["thread_ts"]
 
+    from web.runner import WEB_CHANNEL_ID
+    if channel_id == WEB_CHANNEL_ID:
+        from web import conversation_log as log
+        if log.get_conversation_meta(thread_ts) is None:
+            # Its conversation was deleted (and its sandbox killed): checking the
+            # job would provision a fresh sandbox just to find it gone.
+            logger.info("Background job %s: web conversation %s was deleted; no longer tracking it",
+                        job_id, thread_ts)
+            unregister_job(job_id)
+            return
+
     if time.time() - job.get("started_at", 0) > _MAX_JOB_AGE_SECONDS:
         logger.warning("Background job %s abandoned after %ds; no longer tracking it", job_id, _MAX_JOB_AGE_SECONDS)
         unregister_job(job_id)

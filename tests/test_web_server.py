@@ -99,3 +99,74 @@ def test_a_write_from_another_site_is_refused(monkeypatch):
     assert refused.status_code == 403
     allowed = client.post("/api/conversations", headers={"origin": "http://testserver"})
     assert allowed.status_code != 403
+
+
+# uvicorn's default websockets backend warns about websockets' legacy API.
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_a_closed_websocket_on_an_idle_conversation_frees_its_handler(monkeypatch):
+    """The page closes its socket on every tab hide. On a conversation with no new
+    events the handler used to wait on its queue forever (uvicorn never cancels
+    it), keeping a coroutine and a log subscriber per closed socket. Runs a real
+    local uvicorn, since that's where a dropped connection goes unnoticed."""
+    import asyncio
+    import json
+    import socket
+    import threading
+    import time
+
+    import uvicorn
+    import websockets
+    from fastapi import FastAPI
+
+    from web import conversation_log as log
+    from web import conversations
+
+    monkeypatch.setattr(conversations, "require_slack_id", lambda ws: "U1")
+    monkeypatch.setattr(conversations, "_request_host", lambda ws: "127.0.0.1")
+    monkeypatch.setattr(log, "is_owner", lambda cid, owner: True)
+    monkeypatch.setattr(log, "read_events", lambda cid, after=0: [])
+    ws_app = FastAPI()
+    ws_app.include_router(conversations.router)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(ws_app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.time() + 10
+    while not server.started and time.time() < deadline:
+        time.sleep(0.02)
+    cid = "idle-conversation"
+
+    def subscribers():
+        with log._subscribers_guard:
+            return len(log._subscribers.get(cid, []))
+
+    async def open_and_close(n):
+        for _ in range(n):
+            async with websockets.connect(f"ws://127.0.0.1:{port}/ws/conversations/{cid}",
+                                          origin=f"http://127.0.0.1:{port}"):
+                await asyncio.sleep(0.05)
+
+    async def live_event_arrives():
+        async with websockets.connect(f"ws://127.0.0.1:{port}/ws/conversations/{cid}",
+                                      origin=f"http://127.0.0.1:{port}") as ws:
+            while not subscribers():
+                await asyncio.sleep(0.01)
+            log._notify_subscribers(cid, {"seq": 1, "type": "turn_status"})
+            return json.loads(await asyncio.wait_for(ws.recv(), 5))
+
+    try:
+        assert (asyncio.run(live_event_arrives()))["type"] == "turn_status"
+        asyncio.run(open_and_close(3))
+        deadline = time.time() + 3
+        while subscribers() and time.time() < deadline:
+            time.sleep(0.05)
+        assert subscribers() == 0
+    finally:
+        server.should_exit = True
+        with log._subscribers_guard:
+            parked = list(log._subscribers.get(cid, []))
+        for callback in parked:  # unblock any parked handler so the server can stop
+            callback({"seq": 10**9, "type": "x"})
+        thread.join(timeout=10)

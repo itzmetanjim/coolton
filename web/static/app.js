@@ -81,15 +81,21 @@
     return text.replace(/:([a-z0-9_+\-]+):/gi, (match, name) => emojiFor(name) || match);
   }
 
-  // Same as convertShortcodes, but for text headed into innerHTML: unresolved
-  // names become an <img> for a custom emoji instead of staying as ":name:".
-  function convertShortcodesHTML(text) {
-    if (!EMOJI_MAP || !text) return text;
-    return text.replace(/:([a-z0-9_+\-]+):/gi, (match, name) => {
-      const glyph = emojiFor(name);
-      if (glyph) return glyph;
-      return `<img class="emoji-img" src="${CUSTOM_EMOJI_URL(name)}" alt="${match}" title="${match}">`;
-    });
+  // Same as convertShortcodes, but for rendered HTML: unresolved names become an
+  // <img> for a custom emoji instead of staying as ":name:". Runs after Markdown,
+  // only on text outside tags and code, so a code block shows its colons as
+  // written; a shortcode touching a digit (the ":05:" in 14:05:33) is a time,
+  // not an emoji, and an unknown all-digit name is never a custom emoji.
+  const SHORTCODE_IN_TEXT = /(?<![0-9]):([a-z0-9_+\-]+):(?![0-9])/gi;
+  function convertShortcodesHTML(html) {
+    if (!EMOJI_MAP || !html) return html;
+    return html.split(/(<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>|<[^>]*>)/i).map((part, i) => (i % 2 ? part
+      : part.replace(SHORTCODE_IN_TEXT, (match, name) => {
+        const glyph = emojiFor(name);
+        if (glyph) return glyph;
+        if (/^[0-9]+$/.test(name)) return match;
+        return `<img class="emoji-img" src="${CUSTOM_EMOJI_URL(name)}" alt="${match}" title="${match}">`;
+      }))).join('');
   }
 
   // Model output can carry an image built to leak something (a prompt-injected
@@ -107,7 +113,7 @@
   }
 
   function renderMarkdown(text, opts) {
-    const raw = marked.parse(convertShortcodesHTML(text || ''), (opts && opts.breaks) ? { breaks: true } : undefined);
+    const raw = convertShortcodesHTML(marked.parse(text || '', (opts && opts.breaks) ? { breaks: true } : undefined));
     // A <template> parses without loading anything, so blocked images never fetch.
     const template = document.createElement('template');
     template.innerHTML = DOMPurify.sanitize(raw, { ADD_ATTR: ['target', 'rel'] });
@@ -186,6 +192,8 @@
   let me = null;
   let currentConversationId = null;
   let eventSource = null;
+  let stopStream = null; // ends the current connectStream: its socket, reconnects and listeners
+  let selectionCount = 0; // selectConversation calls so far, to drop a load something newer replaced
   let activeTurnEl = null;
   let spineNodeByStepId = new Map();
   let stepStartTs = new Map();
@@ -458,7 +466,8 @@
   // nothing hits the network) until the first message actually sends — see
   // the composer submit handler, the only place that calls createConversation.
   function showDraftState(opts) {
-    if (eventSource) { eventSource.close(); eventSource = null; }
+    closeStream();
+    selectionCount++;
     flushDraft();
     dropPendingSends();
     currentConversationId = null;
@@ -493,7 +502,7 @@
   }
 
   async function selectConversation(id, opts) {
-    if (eventSource) { eventSource.close(); eventSource = null; }
+    closeStream();
     const keepPending = !!(opts && opts.keepPending);
     if (opts && opts.fromDraft) adoptDraftFor(id); else { flushDraft(); loadDraft(id); }
     if (!keepPending) dropPendingSends();
@@ -515,7 +524,11 @@
     }
 
     transcriptEl.innerHTML = '';
+    const load = ++selectionCount;
     const data = await apiJson(`/api/conversations/${id}`);
+    // Something else was picked (even this same conversation again) while this
+    // one loaded: drawing it now would mix it into that view.
+    if (load !== selectionCount) return;
     statusTitleEl.textContent = (data.meta && data.meta.title) || UNTITLED;
 
     let lastSeq = 0;
@@ -549,14 +562,29 @@
     connectStream(id, lastSeq);
   }
 
+  function closeStream() {
+    if (stopStream) { stopStream(); stopStream = null; }
+    if (eventSource) { eventSource.close(); eventSource = null; }
+  }
+
   function connectStream(id, after) {
     let lastSeq = after;
     let socket = null;
     let reconnectTimer = null;
     const seenSeqs = new Set();
+    // Each stream's listeners used to outlive it: coming back to a conversation
+    // and then showing the tab again reopened one socket per earlier visit, and
+    // every event rendered once per socket.
+    closeStream();
+    const stream = new AbortController();
+    stopStream = () => stream.abort();
+    stream.signal.addEventListener('abort', () => {
+      clearTimeout(reconnectTimer);
+      if (socket) socket.close();
+    });
 
     function open() {
-      if (id !== currentConversationId || document.hidden) return;
+      if (stream.signal.aborted || id !== currentConversationId || document.hidden) return;
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
       socket = new WebSocket(`${protocol}//${location.host}/ws/conversations/${encodeURIComponent(id)}?after=${lastSeq}`);
       eventSource = socket;
@@ -576,7 +604,7 @@
       };
 
       socket.onclose = () => {
-        if (id !== currentConversationId) return;
+        if (stream.signal.aborted || id !== currentConversationId) return;
         if (eventSource === socket) eventSource = null;
         clearTimeout(reconnectTimer);
         if (!document.hidden) reconnectTimer = setTimeout(open, 2000);
@@ -589,7 +617,7 @@
     window.addEventListener('beforeunload', () => {
       clearTimeout(reconnectTimer);
       if (socket) socket.close();
-    }, { once: true });
+    }, { once: true, signal: stream.signal });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         clearTimeout(reconnectTimer);
@@ -598,7 +626,7 @@
         clearTimeout(reconnectTimer);
         open();
       }
-    });
+    }, { signal: stream.signal });
   }
 
   function scrollToBottom() {

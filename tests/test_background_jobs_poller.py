@@ -399,3 +399,59 @@ def test_no_answer_from_the_sandbox_is_checked_again_not_reported(monkeypatch):
     poller._poll_one(_job())
 
     assert finished == [] and lost == [] and unregistered == []
+
+def test_a_deleted_web_conversation_is_never_woken_or_given_a_new_sandbox(tmp_path, monkeypatch):
+    """Deleting a conversation kills its sandbox but leaves its background job
+    registered: the next poll must drop the job, not provision a new sandbox,
+    re-create the conversation's log and start a turn its owner can't see."""
+    import os
+    from unittest.mock import MagicMock, patch
+
+    from agent import background_jobs_store
+    from agent.tools import sandbox_background
+    from web import conversation_log as log
+    from web import runner
+
+    monkeypatch.setattr(background_jobs_store, "BACKGROUND_JOBS_FILE", str(tmp_path / "bg.json"))
+    cid = log.create_conversation("UOWNER0001", "build stuff")
+    log.append_event(cid, {"type": "user_message", "text": "build it in the background"})
+    background_jobs_store.register_job("abcdef12", runner.WEB_CHANNEL_ID, cid, "UOWNER0001", "make all")
+    with patch("agent.sandbox_helpers.kill_thread_sandbox"):
+        assert log.delete_conversation(cid)
+
+    provisioned, submitted = [], []
+    monkeypatch.setattr(sandbox_background, "get_or_create_sandbox",
+                        lambda c, t: provisioned.append((c, t)) or (MagicMock(), {}))
+    monkeypatch.setattr(sandbox_background, "_status_report",
+                        lambda s, j, n: {"status": "UNKNOWN", "exit_code": None, "stdout": "", "stderr": "", "pid": None})
+    monkeypatch.setattr(sandbox_background, "_rearm_or_pause", lambda *a, **k: None)
+    monkeypatch.setattr(poller._wake_executor, "submit", lambda fn, *a, **k: fn(*a, **k))
+    monkeypatch.setattr(runner._executor, "submit", lambda fn, *a, **k: submitted.append(a))
+
+    poller.poll_background_jobs()
+
+    assert provisioned == []
+    assert submitted == []
+    assert not os.path.exists(log._path(cid))
+    assert background_jobs_store.list_jobs() == []
+
+
+def test_a_wait_or_subagent_finishing_never_wakes_a_deleted_web_conversation(monkeypatch):
+    """Waits, subagents and triggers all wake a web conversation through
+    wake_conversation; a deleted one stays deleted."""
+    import os
+    from unittest.mock import patch
+
+    from web import conversation_log as log
+    from web import runner
+
+    cid = log.create_conversation("UOWNER0001", "x")
+    with patch("agent.sandbox_helpers.kill_thread_sandbox"):
+        log.delete_conversation(cid)
+    submitted = []
+    monkeypatch.setattr(runner._executor, "submit", lambda fn, *a, **k: submitted.append(a))
+
+    poller._dispatch_wake(runner.WEB_CHANNEL_ID, cid, poller.AUTOMATED_USER_ID, "banner", "prompt", "UOWNER0001")
+
+    assert submitted == []
+    assert not os.path.exists(log._path(cid))
