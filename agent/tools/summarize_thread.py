@@ -55,12 +55,20 @@ def _fetch_thread_messages(channel_id: str, thread_ts: str, token: str) -> list[
         data = resp.json()
         if not data.get("ok"):
             raise Exception(f"Slack API error: {data}")
-        all_messages.extend(data.get("messages", []))
+        all_messages.extend(m for m in data.get("messages", []) if _in_context(channel_id, m))
         cursor = data.get("response_metadata", {}).get("next_cursor")
         if not cursor:
             break
 
     return all_messages
+
+
+def _in_context(channel_id: str, message: dict) -> bool:
+    """Asides (`##`, `;;`, `aside ##`), `!btw` questions and, in channels tagged for it,
+    messages that don't mention coolton are never read (thread_history._in_context)."""
+    from thread_context.thread_history import _in_context as allowed
+
+    return allowed(channel_id, message)
 
 
 def _format_messages(messages: list[dict]) -> str:

@@ -388,3 +388,23 @@ def test_a_thread_subscription_tag_sends_an_in_thread_watch_back_to_its_setup_th
     rfc_tags.forget(WATCHED)
     post(client, ts="14.1", user="U0PERSON1")
     assert [(d["channel"], d["thread"]) for d in dispatched] == [("C0HOME", "9.9")]
+
+
+def test_the_preflight_runs_on_the_small_model_behind_hcai(monkeypatch):
+    """The preload model is a bare name behind HCAI's base_url: it has to be built as such
+    (not through provider_config.build_model, which can't resolve it), or no watch with a
+    question would ever fire."""
+    from types import SimpleNamespace
+
+    from pydantic_ai import Agent
+
+    from agent import tool_preload
+
+    monkeypatch.setattr(tool_preload, "_usable_llm", lambda: (
+        "hcai_0", {"model": "openai/gpt-oss-20b", "base_url": "https://ai.hackclub.com/proxy/v1",
+                   "api_key": "k", "openrouter_routing": True}))
+    models = []
+    monkeypatch.setattr(Agent, "run_sync", lambda self, prompt, **k: models.append(self.model)
+                        or SimpleNamespace(output=SimpleNamespace(answer=True)))
+    assert triggers._preflight("is it a bug report?", "the app crashes on login") is True
+    assert "ai.hackclub.com" in str(models[0].client.base_url)
