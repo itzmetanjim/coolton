@@ -91,6 +91,9 @@ def stop(channel_id: str, thread_ts: str) -> bool:
         from agent.sandbox_helpers import pause_if_running
 
         if not is_run_active(channel_id, thread_ts):  # a running turn pauses it when it ends
+            from agent import sandbox_keepalive
+
+            sandbox_keepalive.cancel(channel_id, thread_ts)  # the one control armed
             pause_if_running(channel_id, thread_ts)
     except Exception:
         logger.exception("Couldn't pause the sandbox after desktop control in %s/%s", channel_id, thread_ts)

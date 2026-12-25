@@ -42,7 +42,9 @@ import re
 import shlex
 import uuid
 
-from agent.sandbox_helpers import _proxy_env, get_or_create_sandbox, pause_if_idle, run_command
+from agent.sandbox_helpers import (
+    SandboxGone, _proxy_env, get_live_sandbox, get_or_create_sandbox, pause_if_idle, run_command,
+)
 
 JOBS_DIR = "/home/user/.coolton/jobs"
 _OLD_BG_DIR = "~/.coolton_bg"
@@ -54,6 +56,7 @@ WAIT_CHUNK = 20         # seconds per waiting call, between stop checks
 QUIET_TICKS = 6         # half-second checks without output before "waiting for input" counts
 OUTPUT_LIMIT = 100_000  # characters of each stream returned for a finished command
 PREVIEW_LINES = 40      # lines of each stream shown when a command is backgrounded
+MAX_TAIL_LINES = 2000   # most lines of each stream a status check returns
 
 # How long the sandbox stays warm after each "still running" check before it
 # would auto-pause with nothing re-arming it — comfortably longer than the
@@ -135,8 +138,9 @@ if [ "$status" = DONE ] || [ "$status" = GONE ]; then
   if [ "$cleanup" = 1 ]; then big=0; for n in $sizes; do [ "$n" -gt OUTPUT_LIMIT ] && big=1; done
     [ "$big" = 0 ] && rm -rf "$d"; fi
 else
-  echo "$m STDOUT"; tail -n PREVIEW_LINES "$d/stdout" 2>/dev/null
-  echo; echo "$m STDERR"; tail -n PREVIEW_LINES "$d/stderr" 2>/dev/null
+  # Byte-capped too: a stream with no newlines is one "line" however big it is.
+  echo "$m STDOUT"; tail -c OUTPUT_LIMIT "$d/stdout" 2>/dev/null | tail -n PREVIEW_LINES
+  echo; echo "$m STDERR"; tail -c OUTPUT_LIMIT "$d/stderr" 2>/dev/null | tail -n PREVIEW_LINES
 fi
 echo; echo "$m END"
 '''.replace("QUIET_TICKS", str(QUIET_TICKS)).replace("OUTPUT_LIMIT", str(OUTPUT_LIMIT)).replace(
@@ -161,7 +165,8 @@ def _rearm_or_pause(sandbox, channel_id: str, thread_ts: str, still_running: boo
     from agent.background_jobs_store import has_pending_jobs
 
     if still_running or has_pending_jobs(channel_id, thread_ts):
-        sandbox_keepalive.arm(channel_id, thread_ts, BG_JOB_KEEPALIVE_SECONDS)
+        # Keeps it warm without cutting short a live stream's longer countdown.
+        sandbox_keepalive.keep_warm(channel_id, thread_ts, BG_JOB_KEEPALIVE_SECONDS)
     else:
         pause_if_idle(channel_id, thread_ts, sandbox)
 
@@ -367,22 +372,27 @@ def _status_report(sandbox, job_id: str, tail_lines: int) -> dict:
     """{"status": RUNNING|EXITED|KILLED|UNKNOWN, "exit_code", "stdout", "stderr", "pid"} for a job."""
     d = shlex.quote(job_dir(job_id))
     marker = f"COOLTON_JOB_{uuid.uuid4().hex}"
-    n = max(1, int(tail_lines))
+    n = max(1, min(int(tail_lines), MAX_TAIL_LINES))
+    # Each stream's tail is byte-capped as well: one with no newlines is a single "line".
+    tail = f"tail -c {OUTPUT_LIMIT}"
     script = "\n".join([
         f"m={marker}; d={d}; old={_OLD_BG_DIR}/{job_id}",
         'if [ -f "$d/pid" ]; then',
         '  pid=$(cat "$d/pid")',
         '  if [ -f "$d/exit_code" ]; then s=EXITED; elif kill -0 "$pid" 2>/dev/null; then s=RUNNING; else s=KILLED; fi',
         '  echo "$m STATUS $s $(cat "$d/exit_code" 2>/dev/null)"; echo "$m PID $pid"',
-        f'  echo "$m STDOUT"; tail -n {n} "$d/stdout" 2>/dev/null; echo; echo "$m STDERR"; tail -n {n} "$d/stderr" 2>/dev/null',
+        f'  echo "$m STDOUT"; {tail} "$d/stdout" 2>/dev/null | tail -n {n}; echo; echo "$m STDERR"; {tail} "$d/stderr" 2>/dev/null | tail -n {n}',
         'elif [ -f "$old.pid" ]; then',
         '  pid=$(cat "$old.pid"); if kill -0 "$pid" 2>/dev/null; then s=RUNNING; else s=EXITED; fi',
         '  echo "$m STATUS $s"; echo "$m PID $pid"',
-        f'  echo "$m STDOUT"; tail -n {n} "$old.log" 2>/dev/null',
+        f'  echo "$m STDOUT"; {tail} "$old.log" 2>/dev/null | tail -n {n}',
         'else echo "$m STATUS UNKNOWN"; fi',
         'echo; echo "$m END"',
     ])
     result = run_command(sandbox, script, timeout=20)
+    if f"{marker} STATUS" not in (result.stdout or ""):
+        # Not "no such job": the script itself didn't answer (it always prints a status).
+        raise RuntimeError(f"no status from the sandbox (exit {getattr(result, 'exit_code', '?')})")
     report = _parse(result.stdout, marker)
     pid_match = re.search(rf"{marker} PID (\d+)", result.stdout or "")
     report["pid"] = pid_match.group(1) if pid_match else ""
@@ -392,21 +402,32 @@ def _status_report(sandbox, job_id: str, tail_lines: int) -> dict:
 def get_job_status(channel_id: str, thread_ts: str, job_id: str, tail_lines: int = _DEFAULT_TAIL_LINES):
     """One job's status and recent output, updating the keepalive and the job registry to match.
 
-    Returns (status, output) with status "RUNNING", "EXITED" or "UNKNOWN" (a killed job counts
-    as EXITED), or an error string (invalid job id / sandbox connect failure)."""
+    Returns (status, output) with status "RUNNING", "EXITED" (a killed job counts) or "LOST"
+    (its sandbox was recycled or replaced, so the job is gone), or an error string (invalid
+    job id, sandbox connect failure, no answer from the sandbox: try again later). It
+    never makes a new sandbox: the job can't be in one."""
+    from agent.background_jobs_store import unregister_job
+
     if not _JOB_ID_RE.match(job_id or ""):
         return f"Error: invalid job id {job_id!r}."
-    sandbox, err = _get_sandbox(channel_id, thread_ts)
-    if err:
-        return err
+    try:
+        sandbox = get_live_sandbox(channel_id, thread_ts)[0]
+    except SandboxGone:
+        unregister_job(job_id)
+        return "LOST", "Its sandbox was recycled (E2B ends a sandbox after its maximum lifetime), so the job is gone."
+    except Exception as e:
+        return f"Error: {e}"
     try:
         report = _status_report(sandbox, job_id, tail_lines)
     except Exception as e:
         _rearm_or_pause(sandbox, channel_id, thread_ts, still_running=False)
         return f"Error checking background command: {e}"
+    if report["status"] == "UNKNOWN":  # no folder for it: the sandbox was replaced since it started
+        unregister_job(job_id)
+        _rearm_or_pause(sandbox, channel_id, thread_ts, still_running=False)
+        return "LOST", "Its sandbox was replaced since it started, so the job is gone."
     status = "EXITED" if report["status"] == "KILLED" else report["status"]
     if status != "RUNNING":
-        from agent.background_jobs_store import unregister_job
         unregister_job(job_id)
     _rearm_or_pause(sandbox, channel_id, thread_ts, still_running=(status == "RUNNING"))
     output = _streams_text(report, "Last output")

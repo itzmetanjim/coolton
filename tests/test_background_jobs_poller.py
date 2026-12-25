@@ -330,3 +330,72 @@ def test_wake_slack_banner_post_failure_does_not_start_a_turn(monkeypatch):
 
     poller._wake_slack("C1", "1.1", "U1", "banner", "prompt")  # must not raise
     assert turn_calls == []
+
+
+# ---------------------------------------------------------------------------
+# A job whose sandbox is gone: lost, not finished, and no new sandbox for it
+# ---------------------------------------------------------------------------
+
+
+def test_polling_a_recycled_sandbox_never_creates_a_new_one(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from e2b.exceptions import SandboxNotFoundException
+
+    from agent import sandbox_helpers
+    from agent.tools import sandbox_background
+
+    monkeypatch.setattr(sandbox_helpers, "get_thread_sandbox_id", lambda c, t: "sbx-old")
+    monkeypatch.setattr(sandbox_helpers, "connect_sandbox",
+                        MagicMock(side_effect=SandboxNotFoundException("sandbox not found")))
+    monkeypatch.setattr(sandbox_helpers, "delete_thread_sandbox_id", lambda c, t: None)
+    monkeypatch.setattr(sandbox_helpers, "_forget_proxy_tokens", lambda s: None)
+    create = MagicMock(side_effect=RuntimeError("Sandbox.create called"))
+    monkeypatch.setattr(sandbox_helpers.Sandbox, "create", create)
+    unregistered = []
+    monkeypatch.setattr("agent.background_jobs_store.unregister_job", unregistered.append)
+
+    status, _ = sandbox_background.get_job_status("C1", "1.1", "abcd1234")
+
+    assert not create.called
+    assert status == "LOST" and unregistered == ["abcd1234"]
+
+
+def _lost_job_env(monkeypatch, status_report):
+    from types import SimpleNamespace
+
+    from agent.tools import sandbox_background
+
+    monkeypatch.setattr(sandbox_background, "get_live_sandbox", lambda c, t: (SimpleNamespace(), {}))
+    monkeypatch.setattr(sandbox_background, "_status_report", status_report)
+    monkeypatch.setattr(sandbox_background, "_rearm_or_pause", lambda *a, **k: None)
+    unregistered, finished, lost = [], [], []
+    monkeypatch.setattr("agent.background_jobs_store.unregister_job", unregistered.append)
+    monkeypatch.setattr(poller, "_notify_finished", lambda job, out: finished.append(out))
+    monkeypatch.setattr(poller, "_tell_thread", lambda job, text, steering: lost.append(text))
+    return unregistered, finished, lost
+
+
+def test_a_job_missing_from_its_sandbox_is_reported_lost_not_finished(monkeypatch):
+    unregistered, finished, lost = _lost_job_env(monkeypatch, lambda s, j, n: {
+        "status": "UNKNOWN", "exit_code": None, "stdout": "", "stderr": "", "pid": ""})
+
+    poller._poll_one(_job())
+
+    assert finished == []
+    assert unregistered == ["abcd1234"] and "npm run build" in lost[0] and "gone" in lost[0]
+
+
+def test_no_answer_from_the_sandbox_is_checked_again_not_reported(monkeypatch):
+    from types import SimpleNamespace
+
+    from agent.tools import sandbox_background
+
+    # the real script, but the sandbox printed nothing
+    unregistered, finished, lost = _lost_job_env(monkeypatch, sandbox_background._status_report)
+    monkeypatch.setattr(sandbox_background, "run_command",
+                        lambda *a, **k: SimpleNamespace(stdout="", stderr="", exit_code=1))
+
+    poller._poll_one(_job())
+
+    assert finished == [] and lost == [] and unregistered == []

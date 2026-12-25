@@ -58,6 +58,7 @@ def sandbox_env(monkeypatch):
     def _patch(respond=None):
         fake = FakeSandbox(respond)
         monkeypatch.setattr(bg, "get_or_create_sandbox", lambda c, t: (fake, {}))
+        monkeypatch.setattr(bg, "get_live_sandbox", lambda c, t: (fake, {}))
         return fake
 
     return _patch
@@ -72,6 +73,7 @@ def bg_store(monkeypatch):
     monkeypatch.setattr(background_jobs_store, "unregister_job", lambda job_id: state.unregistered.append(job_id))
     monkeypatch.setattr(background_jobs_store, "has_pending_jobs", lambda c, t: state.has_pending(c, t))
     monkeypatch.setattr(sandbox_keepalive, "arm", lambda c, t, s: state.armed.append((c, t, s)))
+    monkeypatch.setattr(sandbox_keepalive, "keep_warm", lambda c, t, s: state.armed.append((c, t, s)))
     return state
 
 

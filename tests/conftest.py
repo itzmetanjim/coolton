@@ -118,6 +118,7 @@ def _isolated_usage_budget(tmp_path, monkeypatch):
     monkeypatch.setattr(polls, "POLLS_FILE", str(tmp_path / "polls.json"))
     usage_budget._sandbox_payer.clear()
     usage_budget._running_since.clear()
+    usage_budget._last_connected.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -199,6 +200,20 @@ def _fresh_mention_claims():
     mention_ids._claimed.clear()
     yield
     mention_ids._claimed.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_leftover_keepalive():
+    """A keepalive countdown a test armed holds that thread's sandbox open
+    (sandbox_helpers.held_open), and tests reuse the same thread ids."""
+    yield
+    from agent import sandbox_keepalive
+
+    with sandbox_keepalive._lock:
+        for timer in sandbox_keepalive._timers.values():
+            timer.cancel()
+        sandbox_keepalive._timers.clear()
+        sandbox_keepalive._held_until.clear()
 
 
 @pytest.fixture(autouse=True)

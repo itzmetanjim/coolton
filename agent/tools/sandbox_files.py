@@ -7,9 +7,10 @@ run_linux_command (cat/sed/grep/find). Each function here is wrapped by a
 import os
 import shlex
 
+from e2b import FileType
 from e2b.exceptions import FileNotFoundException
 
-from agent.sandbox_helpers import get_or_create_sandbox
+from agent.sandbox_helpers import get_or_create_sandbox, holds_sandbox, read_capped
 
 _MAX_LINE_CHARS = 2000
 _DEFAULT_READ_LIMIT = 2000
@@ -38,6 +39,7 @@ def _decode(content) -> str:
 # ---------------------------------------------------------------------------
 
 
+@holds_sandbox
 def read_sandbox_file(
     channel_id: str, thread_ts: str, path: str, offset: int = 1, limit: int = _DEFAULT_READ_LIMIT,
 ) -> str:
@@ -59,18 +61,29 @@ def read_sandbox_file(
     offset = max(1, offset)
     limit = max(1, limit)
     end = offset - 1 + limit
+    if os.path.normpath(path).startswith(("/dev/", "/proc/", "/sys/")):
+        return f"Error: {path} is a device or kernel file; read it with run_linux_command (e.g. `head -c`)."
     try:
-        size = sandbox.files.get_info(path).size
+        info = sandbox.files.get_info(path)
     except FileNotFoundException:
         return f"Error: File not found at {path}"
     except Exception:
-        size = None
-    if isinstance(size, int) and size > _READ_WHOLE_MAX_BYTES:
+        info = None
+    if info is not None and info.type == FileType.DIR:
+        return f"Error: {path} is a directory."
+    # Only a regular file we know the size of is read whole into coolton's own memory
+    # (read_capped re-checks it). Anything else, a link included (its size is the link's,
+    # not the file's), is read a range at a time inside the sandbox.
+    regular = info is not None and info.type == FileType.FILE and not info.symlink_target
+    size = info.size if regular else None
+    if not isinstance(size, int) or size > _READ_WHOLE_MAX_BYTES:
         return _read_range_in_sandbox(sandbox, path, offset, limit, size)
     try:
-        content = sandbox.files.read(path)
+        content = read_capped(sandbox, path, _READ_WHOLE_MAX_BYTES)
     except FileNotFoundException:
         return f"Error: File not found at {path}"
+    except ValueError:  # replaced or grew since it was checked
+        return _read_range_in_sandbox(sandbox, path, offset, limit, None)
     except Exception as e:
         return f"Error reading file: {str(e)}"
 
@@ -96,7 +109,7 @@ def read_sandbox_file(
     return result
 
 
-def _read_range_in_sandbox(sandbox, path: str, offset: int, limit: int, size: int) -> str:
+def _read_range_in_sandbox(sandbox, path: str, offset: int, limit: int, size: int | None) -> str:
     """read_sandbox_file for a big file: the lines are picked (and long ones cut) by sed and
     cut inside the sandbox, so only those lines cross over."""
     quoted = shlex.quote(path)
@@ -122,7 +135,8 @@ def _read_range_in_sandbox(sandbox, path: str, offset: int, limit: int, size: in
         if len(line) > _MAX_LINE_CHARS:
             line = line[:_MAX_LINE_CHARS] + "... (line truncated)"
         out_lines.append(f"{i:6d}\t{line}")
-    result = f"({path} is {size / 1024 / 1024:.1f} MB; showing lines {offset}-{offset + len(selected) - 1})\n"
+    shown = f"lines {offset}-{offset + len(selected) - 1}"
+    result = f"({path} is {size / 1024 / 1024:.1f} MB; showing {shown})\n" if size is not None else f"(showing {shown})\n"
     result += "\n".join(out_lines)
     if total is not None and total > end:
         result += f"\n\n... about {total - end} more line(s) not shown. Re-read with offset={end + 1} to continue."
@@ -134,6 +148,7 @@ def _read_range_in_sandbox(sandbox, path: str, offset: int, limit: int, size: in
 # ---------------------------------------------------------------------------
 
 
+@holds_sandbox
 def write_sandbox_file(channel_id: str, thread_ts: str, path: str, content: str) -> str:
     """Write content to a file in the sandbox filesystem, overwriting it
     entirely if it already exists. Creates parent directories if needed.
@@ -166,6 +181,7 @@ def write_sandbox_file(channel_id: str, thread_ts: str, path: str, content: str)
 # ---------------------------------------------------------------------------
 
 
+@holds_sandbox
 def edit_sandbox_file(
     channel_id: str, thread_ts: str, path: str, old_string: str, new_string: str, replace_all: bool = False,
 ) -> str:
@@ -196,7 +212,6 @@ def edit_sandbox_file(
     sandbox, err = _get_sandbox(channel_id, thread_ts)
     if err:
         return err
-    from agent.sandbox_helpers import read_capped
 
     try:
         content = read_capped(sandbox, path, _READ_WHOLE_MAX_BYTES * 5)
@@ -239,6 +254,7 @@ def edit_sandbox_file(
 _GREP_OUTPUT_MODES = {"content", "files_with_matches", "count"}
 
 
+@holds_sandbox
 def search_sandbox_files(
     channel_id: str,
     thread_ts: str,
@@ -288,7 +304,7 @@ def search_sandbox_files(
     elif context_lines > 0:
         flags += ["-C", str(context_lines)]
 
-    cmd = f"grep {' '.join(flags)} {shlex.quote(pattern)} {shlex.quote(path)} 2>/dev/null | head -n {max(1, head_limit)}"
+    cmd = f"grep {' '.join(flags)} {shlex.quote(pattern)} {shlex.quote(path)} 2>/dev/null | head -n {max(1, head_limit)} | cut -c 1-{_MAX_LINE_CHARS}"
     try:
         result = sandbox.commands.run(cmd)
     except Exception as e:
@@ -311,6 +327,7 @@ def search_sandbox_files(
 # ---------------------------------------------------------------------------
 
 
+@holds_sandbox
 def list_sandbox_files(
     channel_id: str, thread_ts: str, pattern: str = "*", path: str = "/home/user", limit: int = _DEFAULT_GLOB_LIMIT,
 ) -> str:

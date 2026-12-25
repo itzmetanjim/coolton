@@ -153,3 +153,17 @@ def test_get_or_create_sandbox_is_called_even_without_a_prior_thread_sandbox(mon
 
     agent_mod.generate_image_tool(_ctx(), prompt="a cat")
     assert calls == [("C1", "1.1")]
+
+
+def test_inline_images_that_couldnt_be_saved_arent_handed_to_the_model(monkeypatch):
+    monkeypatch.setenv("E2B_API_KEY", "test-key")
+    inline = "data:image/png;base64," + "A" * 400_000
+    monkeypatch.setattr("agent.tools.image_gen.generate_image",
+                        lambda *a, **k: f"Generated 1 image(s):\n1. {inline}")
+    monkeypatch.setattr(agent_mod, "get_or_create_sandbox", lambda channel_id, thread_ts: (object(), {}))
+    monkeypatch.setattr("agent.tools.image_gen.save_images_to_sandbox", lambda sandbox, urls: [])
+
+    result = agent_mod.generate_image_tool(_ctx(), prompt="a cat")
+
+    assert inline not in result and len(result) < 1000
+    assert "Generated 1 image(s)" in result and "not shown" in result

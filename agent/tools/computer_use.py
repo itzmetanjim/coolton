@@ -6,7 +6,7 @@ how every other tool in this codebase splits "tools/*.py logic" from "agent.py w
 """
 
 from agent import desktop_helpers as dh
-from agent.sandbox_helpers import get_or_create_sandbox
+from agent.sandbox_helpers import get_or_create_sandbox, holds_sandbox
 
 VALID_ACTIONS = (
     "screenshot", "click", "right_click", "middle_click", "double_click",
@@ -14,6 +14,7 @@ VALID_ACTIONS = (
 )
 
 
+@holds_sandbox
 def computer_use(
     channel_id: str,
     thread_ts: str,

@@ -2,6 +2,7 @@
 falls back to the other quality) -> global OPENAI_API_KEY, in that order.
 """
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -15,6 +16,13 @@ class _FakeResp:
 
     def json(self):
         return self._payload
+
+    def iter_content(self, chunk_size=1):
+        import json
+        yield json.dumps(self._payload).encode()
+
+    def close(self):
+        pass
 
 
 @pytest.fixture(autouse=True)
@@ -41,7 +49,7 @@ def test_byok_endpoint_used_when_set_and_quality_ignored(monkeypatch):
     )
     captured = {}
 
-    def fake_post(url, json, headers, timeout, allow_redirects=True):
+    def fake_post(url, json, headers, timeout, allow_redirects=True, stream=False):
         captured["url"] = url
         captured["model"] = json["model"]
         return _FakeResp({"data": [{"url": "https://img.example/byok.png"}]})
@@ -65,7 +73,7 @@ def test_no_byok_falls_through_to_hcai_high_quality(monkeypatch):
     )
     captured = {}
 
-    def fake_post(url, json, headers, timeout, allow_redirects=True):
+    def fake_post(url, json, headers, timeout, allow_redirects=True, stream=False):
         captured["model"] = json["model"]
         return _FakeResp({"data": [{"url": "https://img.example/pro.png"}]})
 
@@ -87,7 +95,7 @@ def test_falls_back_to_the_other_quality_when_primary_fails(monkeypatch):
     )
     calls = []
 
-    def fake_post(url, json, headers, timeout, allow_redirects=True):
+    def fake_post(url, json, headers, timeout, allow_redirects=True, stream=False):
         calls.append(json["model"])
         if json["model"] == "pro-model":
             return _FakeResp({"error": {"message": "HCAI is down"}})
@@ -111,7 +119,7 @@ def test_falls_back_to_global_openai_key_when_both_hcai_models_fail(monkeypatch)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-global")
     calls = []
 
-    def fake_post(url, json, headers, timeout, allow_redirects=True):
+    def fake_post(url, json, headers, timeout, allow_redirects=True, stream=False):
         calls.append((url, json["model"]))
         if json["model"] == "pro-model":
             return _FakeResp({"error": {"message": "down"}})
@@ -133,7 +141,7 @@ def test_returns_the_last_error_when_nothing_succeeds(monkeypatch):
         ],
     )
 
-    def fake_post(url, json, headers, timeout, allow_redirects=True):
+    def fake_post(url, json, headers, timeout, allow_redirects=True, stream=False):
         return _FakeResp({"error": {"message": "still down"}})
 
     with patch.object(image_gen.requests, "post", side_effect=fake_post):
@@ -170,7 +178,7 @@ def test_daily_spending_limit_marks_hcai_dead_and_falls_through_to_openai(monkey
     monkeypatch.setenv("OPENAI_API_KEY", "sk-global")
     calls = []
 
-    def fake_post(url, json, headers, timeout, allow_redirects=True):
+    def fake_post(url, json, headers, timeout, allow_redirects=True, stream=False):
         calls.append(json["model"])
         if json["model"] == "pro-model":
             return _FakeResp({"error": {"message": "Daily spending limit of $3 reached. Need a higher limit? hey@mahadk.com"}})
@@ -198,7 +206,7 @@ def test_daily_spending_limit_on_first_hcai_model_skips_the_second_hcai_model_to
     )
     calls = []
 
-    def fake_post(url, json, headers, timeout, allow_redirects=True):
+    def fake_post(url, json, headers, timeout, allow_redirects=True, stream=False):
         calls.append(json["model"])
         return _FakeResp({"error": {"message": "Daily spending limit of $3 reached. Need a higher limit? hey@mahadk.com"}})
 
@@ -221,7 +229,7 @@ def test_hcai_already_marked_dead_is_skipped_without_any_request(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-global")
     calls = []
 
-    def fake_post(url, json, headers, timeout, allow_redirects=True):
+    def fake_post(url, json, headers, timeout, allow_redirects=True, stream=False):
         calls.append(json["model"])
         return _FakeResp({"data": [{"url": "https://img.example/dalle.png"}]})
 
@@ -241,7 +249,7 @@ def test_an_unrelated_error_does_not_mark_the_family_dead(monkeypatch):
         ],
     )
 
-    def fake_post(url, json, headers, timeout, allow_redirects=True):
+    def fake_post(url, json, headers, timeout, allow_redirects=True, stream=False):
         return _FakeResp({"error": {"message": "some other transient error"}})
 
     with patch.object(image_gen.requests, "post", side_effect=fake_post):
@@ -346,7 +354,7 @@ def test_edit_sends_the_prompt_and_every_reference_image(monkeypatch):
     _hcai_order(monkeypatch)
     captured = {}
 
-    def fake_post(url, json, headers, timeout, allow_redirects=True):
+    def fake_post(url, json, headers, timeout, allow_redirects=True, stream=False):
         captured["url"], captured["body"] = url, json
         return _FakeResp({"choices": [{"message": {"images": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,EDITED"}}]}}]})
 
@@ -367,7 +375,7 @@ def test_edit_falls_back_to_the_other_hcai_model_when_no_image_comes_back(monkey
     _hcai_order(monkeypatch)
     models = []
 
-    def fake_post(url, json, headers, timeout, allow_redirects=True):
+    def fake_post(url, json, headers, timeout, allow_redirects=True, stream=False):
         models.append(json["model"])
         if json["model"] == "flash-model":
             return _FakeResp({"choices": [{"message": {"content": "I can't edit that."}}]})
@@ -400,3 +408,58 @@ def test_edit_rejects_an_oversized_reference_without_calling_hcai(monkeypatch):
         result = image_gen.edit_images("x", [b"\x00" * (image_gen.MAX_REFERENCE_BYTES + 1)])
     assert result.startswith("Error: reference image 1 is")
     post.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Someone's own endpoint can reply with anything: the reply and the images in it
+# are size-capped before they're held in coolton's memory
+# ---------------------------------------------------------------------------
+
+
+class _EndlessReply:
+    """A streamed reply that never ends; counts what's been read of it."""
+
+    def __init__(self):
+        self.read = 0
+        self.closed = False
+
+    def iter_content(self, chunk_size=1):
+        self.read += 1
+        yield b'{"data": [{"b64_json": "'
+        while True:
+            self.read += chunk_size
+            yield b"A" * chunk_size
+
+    def json(self):
+        raise AssertionError("the whole reply was parsed")
+
+    def close(self):
+        self.closed = True
+
+
+def test_an_endless_reply_from_an_image_endpoint_is_cut_off(monkeypatch):
+    reply = _EndlessReply()
+    monkeypatch.setattr(image_gen.requests, "post", lambda *a, **k: reply)
+
+    result = image_gen._generate_openai_compatible("k", "https://byok.example/v1", "m", "p", 1, "1024x1024")
+
+    assert result.startswith("Error generating image") and "MB" in result
+    assert reply.read <= image_gen._MAX_REPLY_BYTES + 2 * 1024 * 1024 and reply.closed
+
+
+def test_an_oversized_inline_image_isnt_decoded(monkeypatch):
+    import base64
+
+    big = "data:image/png;base64," + base64.b64encode(b"\0" * (image_gen._MAX_IMAGE_BYTES + 3)).decode()
+    small = "data:image/png;base64," + base64.b64encode(b"png").decode()
+    decoded = []
+    real = base64.b64decode
+    monkeypatch.setattr(base64, "b64decode", lambda payload: decoded.append(len(payload)) or real(payload))
+    written = []
+    sandbox = SimpleNamespace(commands=SimpleNamespace(run=lambda *a, **k: SimpleNamespace(stdout="")),
+                              files=SimpleNamespace(write=lambda path, data: written.append(len(data))))
+
+    saved = image_gen.save_images_to_sandbox(sandbox, [big, small])
+
+    assert written == [3] and len(saved) == 1
+    assert all(n <= image_gen._MAX_IMAGE_B64_CHARS for n in decoded)

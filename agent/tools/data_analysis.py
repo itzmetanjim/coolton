@@ -1,7 +1,7 @@
 import json
 import shlex
 
-from agent.sandbox_helpers import get_or_create_sandbox, run_command
+from agent.sandbox_helpers import cap_output, get_or_create_sandbox, holds_sandbox, run_command
 
 
 def _get_sandbox(channel_id: str, thread_ts: str):
@@ -31,6 +31,7 @@ def _ensure_py_libs(sandbox, libs: list[str]) -> str | None:
     return None
 
 
+@holds_sandbox
 def extract_tar_gz_in_sandbox(channel_id: str, thread_ts: str, archive_path: str, extract_to: str = "/home/user/data") -> str:
     """Extract a .tar.gz or .tgz file in the sandbox.
     
@@ -76,6 +77,7 @@ def extract_tar_gz_in_sandbox(channel_id: str, thread_ts: str, archive_path: str
         return f"Error extracting archive: {str(e)}"
 
 
+@holds_sandbox
 def analyze_csv_in_sandbox(channel_id: str, thread_ts: str, csv_path: str, query: str = "") -> str:
     """Analyze a CSV file in the sandbox using Python/pandas.
     
@@ -145,7 +147,7 @@ except Exception as e:
     print(f"Error: {{e}}")
 """
         
-        result = run_command(sandbox, f"python3 -c {shlex.quote(script)}")
+        result = run_command(sandbox, cap_output(f"python3 -c {shlex.quote(script)}"))
         output = []
         if result.stdout:
             output.append(result.stdout)
@@ -157,6 +159,7 @@ except Exception as e:
         return f"Error analyzing CSV: {str(e)}"
 
 
+@holds_sandbox
 def run_sql_on_csv(channel_id: str, thread_ts: str, csv_path: str, sql_query: str) -> str:
     """Run SQL queries on CSV files using DuckDB in the sandbox.
     
@@ -194,7 +197,7 @@ def run_sql_on_csv(channel_id: str, thread_ts: str, csv_path: str, sql_query: st
             "    print(' | '.join(str(v) for v in row))\n"
             f"print(f'\\nRows returned: {{len(result)}}')"
         )
-        result = run_command(sandbox, f"python3 -c {shlex.quote(script)}")
+        result = run_command(sandbox, cap_output(f"python3 -c {shlex.quote(script)}"))
         output = []
         if result.stdout:
             output.append(result.stdout)
@@ -214,6 +217,7 @@ _OPENCODE_INSTALL = "npm install -g opencode-ai 2>&1 || curl -fsSL https://openc
 _OPENCODE_TIMEOUT = 280
 
 
+@holds_sandbox
 def run_opencode_in_sandbox(channel_id: str, thread_ts: str, task: str, model: str = "") -> str:
     """Run opencode in the sandbox to perform complex coding tasks.
     
@@ -252,7 +256,7 @@ def run_opencode_in_sandbox(channel_id: str, thread_ts: str, task: str, model: s
         cmd = (f"printf '%s' {shlex.quote(task)} | {_OPENCODE_PATH} OPENCODE_CONFIG_CONTENT={config} "
                f"timeout {_OPENCODE_TIMEOUT} opencode run --model {shlex.quote(model)} "
                "--print-logs --log-level ERROR 2>&1")
-        result = run_command(sandbox, cmd, timeout=_OPENCODE_TIMEOUT + 20)
+        result = run_command(sandbox, cap_output(cmd), timeout=_OPENCODE_TIMEOUT + 20)
         
         output = []
         if result.stdout:
@@ -265,6 +269,7 @@ def run_opencode_in_sandbox(channel_id: str, thread_ts: str, task: str, model: s
         return f"Error running opencode: {str(e)}"
 
 
+@holds_sandbox
 def install_opencode_in_sandbox(channel_id: str, thread_ts: str) -> str:
     """Install opencode in the sandbox if not already installed.
     
@@ -295,6 +300,7 @@ def install_opencode_in_sandbox(channel_id: str, thread_ts: str) -> str:
         return f"Error installing opencode: {str(e)}"
 
 
+@holds_sandbox
 def run_python_data_analysis(channel_id: str, thread_ts: str, code: str) -> str:
     """Run arbitrary Python data analysis code in the sandbox with pandas/numpy/duckdb pre-loaded.
     
@@ -325,7 +331,7 @@ conn = duckdb.connect()
 
 {code}
 """
-        result = run_command(sandbox, f"python3 -c {shlex.quote(wrapped_code)}", timeout=120)
+        result = run_command(sandbox, cap_output(f"python3 -c {shlex.quote(wrapped_code)}"), timeout=120)
         output = []
         if result.stdout:
             output.append(result.stdout)
