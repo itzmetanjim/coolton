@@ -142,3 +142,29 @@ def test_what_the_thread_stores_keeps_the_senders_own_data_from_the_next_person(
     assert "captain" not in prompt and "who: U_OWNER" in prompt and prompt.endswith("what's on my page?")
     returns = [p.content for p in kept[2].parts]
     assert "secret notion text" not in returns[0] and returns[1] == "public web text"
+
+
+def test_a_run_no_one_asked_for_has_no_admin_rights_and_no_personal_tools():
+    """The maintenance run and kevinton work from text other people wrote (agent.turn_guard)."""
+    from agent.turn_guard import admin_rights
+
+    ctx = _ctx(guard=TurnGuard(no_requester="the maintenance run"), user_id="UADMIN1")
+    assert admin_rights(_ctx(user_id="UADMIN1").deps, "UADMIN1")()
+    assert not admin_rights(ctx.deps, "UADMIN1")()
+    ts, inner = _toolset()
+    result = asyncio.run(ts.call_tool("notion_get", {}, ctx, None))
+    assert result.startswith("Error: the maintenance run") and "personal MCP tools" in result
+    inner.call_tool.assert_not_called()
+
+
+def test_a_run_no_one_asked_for_doesnt_load_personal_mcp_servers(monkeypatch):
+    from agent.platforms.slack import SlackPlatform
+
+    platform = SlackPlatform.__new__(SlackPlatform)
+    monkeypatch.setattr(SlackPlatform, "_user_mcp_toolsets", lambda self, user_id: ["PERSONAL"])
+
+    def deps(guard):
+        return SimpleNamespace(user_token="xoxp-test", user_id="UADMIN1", turn_guard=guard)
+
+    assert "PERSONAL" in platform.toolsets(deps(TurnGuard()))
+    assert "PERSONAL" not in platform.toolsets(deps(TurnGuard(no_requester="the maintenance run")))

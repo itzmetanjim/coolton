@@ -99,6 +99,52 @@ def test_the_prompt_says_when_the_last_run_was():
     assert "2026-12-21 15:00 UTC" in text and "{" not in text
 
 
+def test_the_prompt_has_no_live_directive_in_it():
+    """run_agent_turn parses directives out of the prompt like any message: a live
+    `[!WITH:tag]` there named an unknown tag and ended every run before it started."""
+    from agent.debug_timing import extract_debug_directive
+    from agent.fast_mode import extract_fast_directive
+    from agent.provider_config import extract_tag_directive
+
+    text, debug = extract_debug_directive(maintenance.prompt(_ts(2026, 12, 21, 15)))
+    text, fast = extract_fast_directive(text)
+    text, tag, error = extract_tag_directive(text, "UADMIN1")
+    assert (debug, fast, tag, error) == (False, False, None, None)
+    assert "so `[!WITH:tag]` keeps working" in text  # what the model reads
+
+
+def test_two_starts_at_once_start_one_run(monkeypatch):
+    """The scheduler's tick and App Home's button can call start() together: the check and
+    the set of `_running` are one step."""
+    import threading
+
+    class SlowEvent(threading.Event):  # lets the other thread run between is_set() and set()
+        def is_set(self):
+            value = super().is_set()
+            try:
+                barrier.wait(timeout=0.5)
+            except threading.BrokenBarrierError:
+                pass
+            return value
+
+    barrier = threading.Barrier(2)
+    monkeypatch.setattr("agent.admin_alerts.MAINTAINER_ID", "U0MAINT001")
+    monkeypatch.setattr(maintenance, "_running", SlowEvent())
+    runs = []
+    monkeypatch.setattr(maintenance, "_run", lambda reason: runs.append(reason))
+    results = []
+    threads = [threading.Thread(target=lambda r=r: results.append(maintenance.start(reason=r)))
+               for r in ("scheduled", "run now")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(5)
+    deadline = threading.Event()
+    deadline.wait(0.2)  # the started run's own thread
+    assert len(runs) == 1 and sorted(results) == ["A maintenance run is already going.",
+                                                  "Maintenance run started in your DM."]
+
+
 # --- who can use the tools -----------------------------------------------------------------
 
 @pytest.mark.parametrize("tool,args", [
@@ -133,6 +179,22 @@ def test_feedback_is_shown_with_secrets_redacted(monkeypatch):
                         lambda text: text.replace("sk-live-SECRETVALUE123", "***"))
     out = tools.maintenance_read_feedback(_ctx())
     assert "bad · from U1 in C1" in out and "comment: it printed ***" in out and "rated reply: here you go" in out
+
+
+def test_feedback_leaves_out_the_rated_reply_from_a_no_agent_reads_channel(tmp_path, monkeypatch):
+    from agent import feedback_store, rfc_tags
+
+    monkeypatch.setattr(feedback_store, "FEEDBACK_FILE", str(tmp_path / "feedback.json"))
+    rfc_tags.TEST_CHANNELS["C0SHUT0001"] = {"topic": {"value": "!--no-agent-reads--!"}}
+    feedback_store.record_rating("C0SHUT0001", "1.2", "U0BOB0001", "bad", thread_ts="1.0",
+                                 response_text="the quiet channel's plans")
+    feedback_store.add_comment("C0SHUT0001", "1.2", "U0BOB0001", "bad", "too long")
+    feedback_store.record_rating("C0OPEN0001", "2.2", "U0BOB0001", "good", response_text="the open reply")
+
+    out = tools.maintenance_read_feedback(_ctx())
+    assert "quiet channel's plans" not in out
+    assert "bad · from U0BOB0001 in C0SHUT0001" in out and "comment: too long" in out
+    assert "rated reply: the open reply" in out
 
 
 def _write_log(root, channel_id, text):

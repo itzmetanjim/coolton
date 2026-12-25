@@ -269,7 +269,9 @@ class SlackPlatform(PlatformAdapter):
                 )
 
         toolsets.append(_context7_toolset())
-        toolsets.extend(self._user_mcp_toolsets(getattr(deps, "user_id", None)))
+        from agent.turn_guard import guard_of
+        if not guard_of(deps).no_requester:  # a run no one asked for gets no personal MCP tools
+            toolsets.extend(self._user_mcp_toolsets(getattr(deps, "user_id", None)))
         return toolsets
 
     def _user_mcp_toolsets(self, user_id: str | None) -> list[Any]:

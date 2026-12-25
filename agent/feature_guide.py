@@ -730,7 +730,8 @@ FEATURES: tuple[Feature, ...] = (
         "kevinton", "kevinton, the self-improving part", "Your settings",
         "After every turn a quiet background helper, kevinton, decides whether the turn is worth saving as a "
         "skill and spots bugs in coolton's own code, which it fixes in a pull request for Lily.",
-        "- It never replies in threads, and if it fails your answer isn't affected.",
+        "- It never replies in threads, and if it fails your answer isn't affected. It works without your "
+        "admin rights or personal MCP servers, and its skill changes wait for the maintainer's review.",
         tip="coolton improves itself: after a turn, kevinton may save a new skill or open a fix for its own bugs.",
     ),
     # --- Rules and safety ---------------------------------------------------------------------
@@ -777,6 +778,8 @@ FEATURES: tuple[Feature, ...] = (
         "vulnerabilities.\n"
         "- Only this run can read feedback and conversation logs; nothing it reads goes into its pull "
         "requests. It never merges. Writing in its thread continues it.\n"
+        "- Since it reads what anyone could have written, it (and your turns in its thread) acts without "
+        "your admin rights or personal MCP servers, and its skill changes wait for your review.\n"
         "- App Home's \"Run maintenance now\" starts one early.",
         admin_only=True,
         tools=tuple(sorted(("maintenance_read_feedback", "maintenance_list_conversations", "maintenance_read_conversation",

@@ -5,7 +5,7 @@ They're in the tool list only when `AgentDeps.maintenance` is set (agent.agent a
 agent.subagents leave them out otherwise, and code_mode never offers them), and each
 refuses on its own too, so no other turn can reach coolton's logs or feedback. Secrets are
 redacted from everything they return. Conversations from channels tagged no-agent-reads
-(RFC 2i) are left out.
+(RFC 2i) are left out, and so are the rated replies feedback quotes from them.
 
 Registered on the agent in agent.agent; nothing here imports agent.agent at import time.
 """
@@ -78,7 +78,12 @@ def maintenance_read_feedback(ctx: RunContext[AgentDeps], since_days: int = 0) -
         if r.get("comment"):
             lines.append(f"  comment: {r['comment']}")
         if r.get("response_text"):
-            lines.append(f"  rated reply: {r['response_text']}")
+            # The rated reply is that thread's content: left out for no-agent-reads channels,
+            # like their conversations (the rating and the comment, written to coolton, stay).
+            if _channel_readable(r.get("channel_id") or ""):
+                lines.append(f"  rated reply: {r['response_text']}")
+            else:
+                lines.append("  rated reply: (left out: its channel is tagged no-agent-reads)")
     return redact("\n".join(lines)) if lines else "No feedback in that period."
 
 
@@ -101,11 +106,14 @@ def _summaries() -> list[dict]:
         return summaries
 
 
-def _readable(summary: dict) -> bool:
+def _channel_readable(channel_id: str) -> bool:
     from agent.rfc_tags import read_error
 
-    channel_id = summary.get("channel_id") or ""
     return channel_id.startswith("web:") or read_error(channel_id) is None
+
+
+def _readable(summary: dict) -> bool:
+    return _channel_readable(summary.get("channel_id") or "")
 
 
 def maintenance_list_conversations(ctx: RunContext[AgentDeps], days: int = 8, query: str = "",

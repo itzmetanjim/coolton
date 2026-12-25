@@ -79,3 +79,44 @@ def test_kevinton_runs_skill_scripts_in_the_sandbox_not_on_the_host():
         assert isinstance(executor, CallableSkillScriptExecutor)
         assert not isinstance(executor, LocalSkillScriptExecutor)
         assert executor._func is _run_skill_script_in_sandbox
+
+
+def test_kevinton_gets_no_maintenance_tools_admin_rights_or_personal_mcp_tools(monkeypatch):
+    """kevinton reads a transcript others shaped and nobody asked for its run: never the
+    maintenance tools, none of the requester's admin rights or personal MCP servers."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from agent import skill_review
+    from agent.deferred_tools import HiddenToolset
+    from agent.deps import AgentDeps
+    from agent.tool_groups.maintenance import TOOL_NAMES as MAINTENANCE_TOOLS
+    from agent.turn_guard import PersonalToolset, TurnGuard, admin_rights
+
+    agent, _ = kevinton.build_kevinton_agent()
+    tools = set(agent._function_toolset.tools)
+    assert "create_skill" in tools and not tools & MAINTENANCE_TOOLS
+
+    seen = {}
+
+    def fake_run_sync(**kwargs):
+        seen["deps"] = kwargs["deps"]
+        return SimpleNamespace(output="no skill needed")
+
+    monkeypatch.setattr(kevinton, "build_kevinton_agent", lambda: (SimpleNamespace(run_sync=fake_run_sync), []))
+    monkeypatch.setattr(kevinton, "_kevinton_model", lambda deps: "test-model")
+    monkeypatch.setattr(kevinton, "get_thread_sandbox_id", lambda c, t: None)
+    monkeypatch.setenv("AUTO_ACCEPT_SKILLS", "")
+    personal = HiddenToolset(PersonalToolset(Mock()))
+    slack = HiddenToolset(Mock())
+    guard = TurnGuard()
+    deps = AgentDeps(client=Mock(), user_id="UADMIN1", channel_id="C1", thread_ts="1.1", message_ts="1.1",
+                     maintenance=True, turn_guard=guard, hidden_toolsets=[personal, slack])
+    assert admin_rights(deps, "UADMIN1")()
+
+    assert kevinton.run_kevinton("hi", [], "C1", "1.1", deps) == "no skill needed"
+    used = seen["deps"]
+    assert used.maintenance is False and not admin_rights(used, "UADMIN1")()
+    assert skill_review.needs_review(used)
+    assert used.hidden_toolsets == [slack]
+    assert deps.maintenance and deps.turn_guard is guard and deps.hidden_toolsets == [personal, slack]

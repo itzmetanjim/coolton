@@ -8,6 +8,7 @@ from pydantic_ai.capabilities import PrepareTools
 from dataclasses import replace
 
 from agent.deps import AgentDeps
+from agent.turn_guard import PersonalToolset, TurnGuard
 from agent.agent import (
     get_thread_sandbox_id,
 )
@@ -159,8 +160,10 @@ def build_kevinton_agent() -> tuple[Agent[AgentDeps, str], list]:
     coolton bug — not just capture skills.
     """
     from agent.agent import agent as _coolton_agent, _hooks
+    from agent.tool_groups.maintenance import TOOL_NAMES as MAINTENANCE_TOOLS
     from agent.tool_groups.skills import build_skills_capability
-    kevinton_tools = list(_coolton_agent._function_toolset.tools.values())
+    # Never the maintenance run's tools (coolton's private feedback and conversation logs).
+    kevinton_tools = [t for t in _coolton_agent._function_toolset.tools.values() if t.name not in MAINTENANCE_TOOLS]
     agent = Agent(
         deps_type=AgentDeps,
         system_prompt=KEVINTON_SYSTEM_PROMPT,
@@ -203,6 +206,13 @@ def run_kevinton(
         # finished turn's deps object itself isn't changed.
         deps = copy.copy(deps)
         deps.skill_review_required = True
+        # Nobody asked for this run and its input is a transcript others shaped (messages,
+        # fetched pages): none of the requester's admin rights or personal MCP tools, and
+        # never the maintenance tools (agent.turn_guard).
+        deps.turn_guard = TurnGuard(no_requester="kevinton")
+        deps.maintenance = False
+        deps.hidden_toolsets = [t for t in getattr(deps, "hidden_toolsets", None) or []
+                                if not isinstance(getattr(t, "wrapped", None), PersonalToolset)]
         from agent import langfuse_tracing
 
         with langfuse_tracing.run(name="kevinton", user_id=deps.user_id, channel_id=channel_id,

@@ -280,6 +280,13 @@ def run_agent_turn(
             run_started_at=run_started_at,
             trace_style=_trace_style(on_behalf_of or user_id),
         )
+        if maintenance:
+            # It reads feedback and conversation logs anyone could have written, so it acts
+            # with none of the maintainer's admin rights or personal MCP tools, and its skill
+            # changes wait for review (agent.turn_guard, agent.skill_review).
+            from agent.turn_guard import guard_of
+            guard_of(deps).no_requester = "the maintenance run"
+            deps.skill_review_required = True
         # Jev decides which deferred tools this turn needs, in the background
         # while the rest of setup runs; run_agent collects it (agent.tool_preload).
         from agent.tool_preload import start_preload
@@ -437,8 +444,9 @@ def run_agent_turn(
             debug_timer.record("phase", "saving history", history_started, time.perf_counter())
             _post_debug_report(conv_surface, debug_timer, logger)
 
-        # kevinton: silent background skill-capture agent (runs after every turn)
-        if not deps.should_skip:
+        # kevinton: silent background skill-capture agent (runs after every turn but a
+        # maintenance one, whose trace is private feedback and conversation logs)
+        if not deps.should_skip and not maintenance:
             from agent.kevinton import spawn_kevinton
 
             spawn_kevinton(text, result.all_messages(), channel_id, thread_ts, deps)

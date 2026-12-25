@@ -125,9 +125,10 @@ def start(reason: str = "scheduled") -> str:
 
     if not MAINTAINER_ID:
         return "No maintainer is set (COOLTON_ADMIN_USER_IDS), so there's nowhere to run it."
-    if _running.is_set():
-        return "A maintenance run is already going."
-    _running.set()
+    with _lock:  # the scheduler's tick and App Home's button can both get here at once
+        if _running.is_set():
+            return "A maintenance run is already going."
+        _running.set()
     threading.Thread(target=_run, args=(reason,), daemon=True, name="maintenance-run").start()
     return "Maintenance run started in your DM."
 
@@ -194,6 +195,8 @@ def prompt(since: float) -> str:
     return MAINTENANCE_PROMPT.format(since=since_text, days=days)
 
 
+# Text in it that looks like a directive (`[!WITH:...]`, `[!FAST]`, `[!DEBUG]`) needs a
+# backslash in front: run_agent_turn parses directives out of this prompt like any message.
 MAINTENANCE_PROMPT = """\
 This is coolton's weekly maintenance run. You are looking after coolton itself; the maintainer
 reads this thread. The last run was {since} (about {days} days ago). Do all three parts, then end
@@ -236,7 +239,7 @@ says so; judge it as a report.
   served by the same provider, `maintenance_try_model` passes, and it isn't clearly more expensive.
   Compare the cached prompt price too: most of a coolton turn is cached input. Never move a model to
   an older version, and never add a provider or a paid model on your own; propose those in the
-  report. Keep each entry's tags, so `[!WITH:tag]` keeps working.
+  report. Keep each entry's tags, so `\\[!WITH:tag]` keeps working.
 
 ## 2. Feedback and conversations
 - `maintenance_read_feedback` has every rating, comment and submitted report.

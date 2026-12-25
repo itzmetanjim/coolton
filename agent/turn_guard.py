@@ -17,6 +17,10 @@ same way: a turn that someone else's message has been folded into acts as a non-
 (coolton is told, and stops to ask the admin for a new message if it needs them), and a
 turn that has used them folds in no one else's messages. See admin_rights.
 
+A run that no person asked for and that works from text anyone could have written (the
+weekly maintenance run and the maintainer's turns in its thread, kevinton) sets
+`no_requester`: it has no admin rights and no personal MCP tools at all.
+
 TurnGuard lives on AgentDeps (turn_guard). A subagent's deps are a shallow copy, so the
 subagent shares its turn's guard: it is refused the same way, and its use counts.
 """
@@ -34,6 +38,7 @@ class TurnGuard:
     used_personal_tools: bool = False  # a personal MCP tool was called this turn
     used_admin_rights: bool = False    # an admin-only check let this turn past (admin_rights)
     personal_call_ids: set = field(default_factory=set)  # those calls' tool_call_ids
+    no_requester: str = ""             # why this run acts on untrusted text with no one asking (see above)
 
 
 def guard_of(deps) -> TurnGuard:
@@ -62,7 +67,7 @@ def admin_rights(deps, user_id: str):
         from agent.admin_alerts import is_admin
 
         guard = guard_of(deps)
-        if guard.steered_by_other or not is_admin(user_id):
+        if guard.steered_by_other or guard.no_requester or not is_admin(user_id):
             return False
         guard.used_admin_rights = True
         return True
@@ -81,6 +86,9 @@ class PersonalToolset(WrapperToolset):
 
     async def call_tool(self, name, tool_args, ctx, tool):
         guard = guard_of(ctx.deps)
+        if guard.no_requester:
+            return (f"Error: {guard.no_requester} works from text other people wrote, so it can't use anyone's "
+                    "personal MCP tools.")
         if guard.steered_by_other:
             return refusal(guard.steered_by_other)
         guard.used_personal_tools = True

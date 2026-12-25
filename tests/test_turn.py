@@ -987,3 +987,37 @@ def test_no_model_answering_is_an_outage_not_an_error(mocks):
     with patch("agent.admin_alerts.notify_admin"):
         assert _run_turn(mocks) == "unavailable"
     assert "couldn't reach any of its AI models" in mocks.say.call_args.kwargs["text"]
+
+
+def test_a_maintenance_run_acts_with_none_of_the_maintainers_admin_powers(mocks, monkeypatch):
+    """The run reads feedback and logs anyone could have written: its prompt reaches the
+    model, but with no admin rights, skill changes going to review, and no kevinton (whose
+    input would be the run's private trace)."""
+    import time
+
+    import agent.kevinton as kev
+    from agent import maintenance, skill_review
+    from agent.turn_guard import admin_rights
+
+    monkeypatch.delenv("AUTO_ACCEPT_SKILLS", raising=False)
+
+    def run(**extra):
+        turn.run_agent.reset_mock()
+        kev.spawn_kevinton.reset_mock()
+        turn.run_agent_turn(
+            client=mocks.client, say_stream=mocks.say_stream, say=mocks.say, logger=mocks.logger,
+            channel_id="D0MAINT001", thread_ts="5.5", message_ts="5.5", user_id="UADMIN1",
+            user_token="xoxp-user", text=maintenance.prompt(time.time() - 7 * 86400), history=None, tips=False,
+            **extra,
+        )
+        turn.run_agent.assert_called_once()
+        return turn.run_agent.call_args.args[1]
+
+    deps = run()  # the same admin, asking in an ordinary turn
+    assert admin_rights(deps, "UADMIN1")() and not skill_review.needs_review(deps)
+    kev.spawn_kevinton.assert_called_once()
+
+    deps = run(maintenance=True)
+    assert not admin_rights(deps, "UADMIN1")()
+    assert skill_review.needs_review(deps)
+    kev.spawn_kevinton.assert_not_called()
