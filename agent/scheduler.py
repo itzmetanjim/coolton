@@ -149,6 +149,10 @@ def _resolve_tz(timezone: str):
     return zoneinfo.ZoneInfo(timezone)
 
 
+# croniter's random field ('R', 'R(0-29)', 'R/10'), not the r in a name like 'fri' or 'mar'.
+_RANDOM_FIELD = re.compile(r"(?<![a-z])r(?![a-z])", re.IGNORECASE)
+
+
 def _validate_cron(cron: str, timezone: str) -> tuple[bool, str, float | None]:
     """Validate a cron expression and return the next fire time (epoch float)."""
     try:
@@ -159,6 +163,10 @@ def _validate_cron(cron: str, timezone: str) -> tuple[bool, str, float | None]:
     from datetime import datetime
     from croniter import croniter
 
+    if _RANDOM_FIELD.search(cron):
+        # croniter picks a new value for R every time it reads the text, so the run time
+        # shown and the one that fires (and the gap checked below) would all differ.
+        return False, f"Refusing '{cron}': random (R) fields aren't supported. Pick a fixed time.", None
     try:
         iterator = croniter(cron, datetime.now(tz))
         t1 = iterator.get_next(float)
@@ -207,14 +215,22 @@ def _cron_trigger(cron: str, tz):
     from croniter import croniter
 
     class CroniterTrigger(BaseTrigger):
+        def __init__(self):
+            # One croniter for the job's life (a bad expression fails here, not when the
+            # scheduler asks for a time): a fresh one per run would pick a stored task's
+            # random 'R' field anew every time, so its runs could bunch up.
+            self._iter = croniter(cron, datetime.now(tz))
+            self._lock = threading.Lock()
+
         def get_next_fire_time(self, previous_fire_time, now):
             start = (previous_fire_time or now).astimezone(tz)
-            return croniter(cron, start).get_next(datetime)
+            with self._lock:
+                self._iter.set_current(start, force=True)
+                return self._iter.get_next(datetime)
 
         def __str__(self):
             return f"cron[{cron}]"
 
-    croniter(cron)  # a bad expression fails here, not when the scheduler asks for a time
     return CroniterTrigger()
 
 

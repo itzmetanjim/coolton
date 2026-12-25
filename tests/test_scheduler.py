@@ -158,6 +158,32 @@ def test_validate_cron_keeps_schedules_whose_runs_are_all_far_enough_apart():
         assert ok is True, (cron, err)
 
 
+def test_validate_cron_refuses_a_random_field_but_not_names_with_an_r():
+    """croniter picks a new value for 'R' each time it reads the text, so the run shown,
+    the gap checked and the run that fires would all be different minutes."""
+    for cron in ("R * * * *", "R(0-29) * * * *", "0 r * * *"):
+        ok, err, _ = scheduler._validate_cron(cron, "UTC")
+        assert ok is False and "random" in err, cron
+    for cron in ("0 9 * mar,apr fri", "@yearly"):
+        ok, err, _ = scheduler._validate_cron(cron, "UTC")
+        assert ok is True, (cron, err)
+
+
+def test_a_stored_random_cron_keeps_one_minute_instead_of_bunching_up():
+    """An 'R' task saved before validation refused it: the trigger must not re-pick the
+    minute every run (10:50, then 10:51...), which slipped past the 30-minute floor."""
+    import zoneinfo
+    from datetime import datetime, timezone
+
+    trigger = scheduler._cron_trigger("R * * * *", zoneinfo.ZoneInfo("UTC"))
+    fire = trigger.get_next_fire_time(None, datetime(2026, 12, 25, tzinfo=timezone.utc))
+    fires = [fire]
+    for _ in range(40):
+        fires.append(trigger.get_next_fire_time(fires[-1], fires[-1]))
+    assert {f.minute for f in fires} == {fire.minute}
+    assert all((b - a).total_seconds() == 3600 for a, b in zip(fires, fires[1:]))
+
+
 def _scheduled_job(monkeypatch, cron, timezone="UTC"):
     from apscheduler.schedulers.background import BackgroundScheduler
 
