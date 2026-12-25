@@ -21,6 +21,11 @@ A run that no person asked for and that works from text anyone could have writte
 weekly maintenance run and the maintainer's turns in its thread, kevinton) sets
 `no_requester`: it has no admin rights and no personal MCP tools at all.
 
+Other people's words reach a turn in other ways too, and count the same: a system note
+about someone else's background job or subagent (agent.steering_store's `owner`), and a
+channel watch's matched message, whose wake-up turn starts steered by its author
+(run_agent_turn's `steered_by`). Subagent transcripts are guarded like personal tools.
+
 TurnGuard lives on AgentDeps (turn_guard). A subagent's deps are a shallow copy, so the
 subagent shares its turn's guard: it is refused the same way, and its use counts.
 """

@@ -106,8 +106,9 @@ def _notify_finished(job: dict, output: str) -> None:
         # agent.plan_block._steering_note). user_id is deliberately blank:
         # this isn't a message "from" whoever started the job, and
         # _steering_note would otherwise flag it as being from a different
-        # person than the one running the turn.
-        queue_steering_message(channel_id, thread_ts, text, user_id="", message_ts="")
+        # person than the one running the turn. `owner` does that only when the
+        # turn isn't theirs: the output is their command's, so it's theirs to steer with.
+        queue_steering_message(channel_id, thread_ts, text, user_id="", message_ts="", owner=user_id)
         return
 
     _wake_executor.submit(_wake, channel_id, thread_ts, user_id, job_id, command, output)
@@ -129,7 +130,7 @@ def _notify_abandoned(job: dict) -> None:
     if is_run_active(channel_id, thread_ts):
         queue_steering_message(channel_id, thread_ts, f"[SYSTEM: background job `{job['job_id']}` (`{shown}`) "
                                f"ran past {hours} hours and is no longer tracked; it'll freeze when the "
-                               "sandbox pauses.]", user_id="", message_ts="")
+                               "sandbox pauses.]", user_id="", message_ts="", owner=job.get("user_id", ""))
         return
     try:
         from web.runner import WEB_CHANNEL_ID
@@ -159,6 +160,7 @@ def _wake(channel_id: str, thread_ts: str, user_id: str, job_id: str, command: s
 
 def _dispatch_wake(
     channel_id: str, thread_ts: str, user_id: str, banner: str, prompt: str, owner_id: str = "",
+    steered_by: str = "",
 ) -> None:
     """Post `banner` then run a fresh turn from `prompt` in (channel_id,
     thread_ts), dispatching to the web or Slack runner as appropriate.
@@ -169,27 +171,43 @@ def _dispatch_wake(
 
     `owner_id` is whoever started the job/wait — the turn runs as `user_id`
     (AUTOMATED), but anything it posts is credited to the owner.
+
+    `steered_by` is someone else whose words are in `prompt` (a channel watch's matched
+    message): the turn starts as one their message was folded into (agent.turn_guard),
+    so it has no admin rights or personal tools of the owner's.
+
+    A turn already running there gets the prompt as a system note on its next tool call
+    instead (agent.steering_store), the way a finished job's news does: two turns in one
+    thread would overwrite each other's history.
     """
+    from agent.active_runs import is_run_active
+    if is_run_active(channel_id, thread_ts):
+        from agent.steering_store import queue_steering_message
+        queue_steering_message(channel_id, thread_ts, prompt, user_id="", message_ts="",
+                               owner=owner_id, steered_by=steered_by)
+        return
     from web.runner import WEB_CHANNEL_ID
     if channel_id == WEB_CHANNEL_ID:
-        _wake_web(thread_ts, user_id, banner, prompt, owner_id)
+        _wake_web(thread_ts, user_id, banner, prompt, owner_id, steered_by)
     else:
         from agent.rfc_tags import member_error
         if member_error(channel_id):  # RFC 2i no-agents-as-members: coolton doesn't act there
             logger.warning("Not waking coolton in %s: tagged no-agents-as-members", channel_id)
             return
-        _wake_slack(channel_id, thread_ts, user_id, banner, prompt, owner_id)
+        _wake_slack(channel_id, thread_ts, user_id, banner, prompt, owner_id, steered_by)
 
 
-def _wake_web(conversation_id: str, user_id: str, banner: str, prompt: str, owner_id: str = "") -> None:
+def _wake_web(conversation_id: str, user_id: str, banner: str, prompt: str, owner_id: str = "",
+              steered_by: str = "") -> None:
     from web.runner import wake_conversation
     try:
-        wake_conversation(conversation_id, user_id, banner, prompt, owner_id)
+        wake_conversation(conversation_id, user_id, banner, prompt, owner_id, steered_by=steered_by)
     except Exception:
         logger.exception("Failed to wake web conversation %s for a finished background job", conversation_id)
 
 
-def _wake_slack(channel_id: str, thread_ts: str, user_id: str, banner: str, prompt: str, owner_id: str = "") -> None:
+def _wake_slack(channel_id: str, thread_ts: str, user_id: str, banner: str, prompt: str, owner_id: str = "",
+                steered_by: str = "") -> None:
     from slack_bolt import Say, SayStream
 
     from listeners.events.turn import run_agent_turn
@@ -221,7 +239,7 @@ def _wake_slack(channel_id: str, thread_ts: str, user_id: str, banner: str, prom
             logger=logger, channel_id=channel_id, thread_ts=turn_thread_ts, message_ts=message_ts,
             user_id=user_id, user_token=os.environ.get("SLACK_USER_TOKEN"),
             text=prompt, history=conversation_store.get_history(channel_id, turn_thread_ts),
-            on_behalf_of=owner_id,
+            on_behalf_of=owner_id, steered_by=steered_by,
         )
     except Exception:
         logger.exception("Background job wake-up turn failed for %s/%s", channel_id, thread_ts)

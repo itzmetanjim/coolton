@@ -104,7 +104,7 @@ def submit_message(conversation_id: str, user_id: str, text: str, attachments: l
 
 
 def resume_turn(conversation_id: str, user_id: str, text: str, message_seq: int,
-                on_behalf_of: str = "", resume_messages: list | None = None) -> None:
+                on_behalf_of: str = "", resume_messages: list | None = None, steered_by: str = "") -> None:
     """Re-run a turn that was still in flight when the process died mid-turn
     (see agent.inflight_runs / listeners.events.turn.resume_orphaned_runs).
 
@@ -116,11 +116,12 @@ def resume_turn(conversation_id: str, user_id: str, text: str, message_seq: int,
     could have started a run for this conversation.
     """
     _executor.submit(_run_turn, conversation_id, user_id, text, message_seq, [],
-                     on_behalf_of=on_behalf_of, resume_messages=resume_messages)
+                     on_behalf_of=on_behalf_of, resume_messages=resume_messages, steered_by=steered_by)
 
 
 def wake_conversation(
     conversation_id: str, user_id: str, banner_text: str, prompt_text: str, owner_id: str = "",
+    steered_by: str = "",
 ) -> None:
     """Start a fresh turn triggered by something other than a real user message
     (currently: a background job finishing while nothing was active — see
@@ -130,19 +131,21 @@ def wake_conversation(
     Only called when is_run_active(WEB_CHANNEL_ID, conversation_id) is already
     known False — same "don't race a live run" rule submit_message follows,
     just decided by the caller since it already checked for its own reasons.
-    `owner_id` is who started the job/wait — see run_agent_turn's on_behalf_of.
+    `owner_id` is who started the job/wait — see run_agent_turn's on_behalf_of, and
+    `steered_by` its steered_by.
     """
     from web import conversation_log as log
 
     event = log.append_event(conversation_id, {
         "type": "agent_message", "variant": "final", "text": banner_text,
     })
-    _executor.submit(_run_turn, conversation_id, user_id, prompt_text, event["seq"], [], owner_id)
+    _executor.submit(_run_turn, conversation_id, user_id, prompt_text, event["seq"], [], owner_id,
+                     steered_by=steered_by)
 
 
 def _run_turn(
     conversation_id: str, user_id: str, text: str, message_seq: int, attachments: list[dict],
-    on_behalf_of: str = "", resume_messages: list | None = None,
+    on_behalf_of: str = "", resume_messages: list | None = None, steered_by: str = "",
 ) -> None:
     from listeners.events.turn import run_agent_turn
     from web import conversation_log as log
@@ -180,6 +183,7 @@ def _run_turn(
             images=images,
             on_behalf_of=on_behalf_of,
             resume_messages=resume_messages,
+            steered_by=steered_by,
         )
     except Exception:
         # run_agent_turn already catches and reports its own errors (via

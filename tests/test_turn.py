@@ -469,6 +469,39 @@ def test_each_stranded_sender_gets_their_own_turn_in_order(mocks):
     assert later == [("first from U2\n\nmore from U2", "U2"), ("from U3", "U3")]
 
 
+def test_a_stranded_note_about_someones_background_work_runs_as_a_wake_up_for_them(mocks):
+    """A finished job or subagent held back from someone else's turn (agent.turn_guard)
+    gets the turn it would have had: automated, on behalf of its owner, and steered by
+    anyone whose words it quotes."""
+    from agent.steering_store import clear_steering_messages, queue_steering_message
+
+    queue_steering_message("C1", "1.1", "[SYSTEM: your job finished]", "", owner="U0OWNER1", steered_by="U0OTHER1")
+    try:
+        _run_turn(mocks)
+    finally:
+        clear_steering_messages("C1", "1.1")
+
+    second = turn.AgentDeps.call_args_list[1].kwargs
+    assert (second["user_id"], second["on_behalf_of"]) == ("AUTOMATED", "U0OWNER1")
+    from agent.turn_guard import guard_of
+    assert guard_of(turn.run_agent.call_args_list[1].args[1]).steered_by_other == "U0OTHER1"
+
+
+def test_a_turn_steered_from_the_start_has_no_admin_rights(mocks, monkeypatch):
+    """A channel watch's turn carries the matched message's author's words: it must act as
+    a non-admin even for an admin owner, the way a folded-in message from them would."""
+    from agent import admin_alerts
+    from agent.turn_guard import admin_rights
+
+    monkeypatch.setattr(admin_alerts, "ADMIN_USER_IDS", ("U0ADMIN01",))
+    turn.run_agent_turn(client=mocks.client, say_stream=mocks.say_stream, say=mocks.say, logger=mocks.logger,
+                        channel_id="C1", thread_ts="1.1", message_ts="111.111", user_id="AUTOMATED",
+                        user_token=None, text="[SYSTEM: the watch fired]", history=None,
+                        on_behalf_of="U0ADMIN01", steered_by="U0OTHER1")
+    deps = turn.run_agent.call_args.args[1]
+    assert admin_rights(deps, "U0ADMIN01")() is False
+
+
 def test_stopped_run_context_preserved_for_stranded_steering_message(mocks, monkeypatch):
     """!stop halts a run that already made real tool-call progress (deps.halted_messages).
     A message answered via the stranded-steering recovery must still see that progress

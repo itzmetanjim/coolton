@@ -246,7 +246,7 @@ def test_wake_conversation_posts_a_banner_and_starts_a_turn(conversation_id, mon
     from web import runner
 
     calls = []
-    monkeypatch.setattr(runner._executor, "submit", lambda fn, *a: calls.append((fn, a)))
+    monkeypatch.setattr(runner._executor, "submit", lambda fn, *a, **k: calls.append((fn, a)))
     runner.wake_conversation(conversation_id, "U1", "background job finished", "here's what happened", "U0OWNER")
 
     events = log.read_events(conversation_id)

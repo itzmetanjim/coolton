@@ -106,9 +106,9 @@ def test_an_abandoned_job_is_folded_into_a_running_turn(monkeypatch):
     monkeypatch.setattr("agent.active_runs.is_run_active", lambda c, t: True)
     queued = []
     monkeypatch.setattr("agent.steering_store.queue_steering_message",
-                        lambda c, t, text, user_id, message_ts: queued.append(text))
+                        lambda c, t, text, user_id, message_ts, owner="": queued.append((text, owner)))
     poller._poll_one(_job(started_at=time.time() - poller._MAX_JOB_AGE_SECONDS - 1))
-    assert "no longer tracked" in queued[0]
+    assert "no longer tracked" in queued[0][0] and queued[0][1] == _job()["user_id"]
 
 
 # ---------------------------------------------------------------------------
@@ -211,11 +211,11 @@ def test_wake_credits_posts_to_the_job_owner(monkeypatch):
     from web.runner import WEB_CHANNEL_ID
 
     poller._wake(WEB_CHANNEL_ID, "convo-1", "U1", "abcd1234", "npm run build", "done")
-    assert calls[0][1][-1] == "U1"
+    assert calls[0][1][-2:] == ("U1", "")  # owner, and no one else's words in it (steered_by)
 
     calls.clear()
     poller._wake("C1", "1.1", "U1", "abcd1234", "npm run build", "done")
-    assert calls[0][1][-1] == "U1"
+    assert calls[0][1][-2:] == ("U1", "")
 
 
 def test_wake_dispatches_to_slack_for_a_slack_channel(monkeypatch):
@@ -241,9 +241,9 @@ def test_wake_banner_says_coolton_is_resuming_and_keeps_job_details_for_the_mode
 
 def test_wake_web_calls_wake_conversation(monkeypatch):
     calls = []
-    monkeypatch.setattr("web.runner.wake_conversation", lambda *a: calls.append(a))
-    poller._wake_web("convo-1", "U1", "banner text", "prompt text", "U0OWNER")
-    assert calls == [("convo-1", "U1", "banner text", "prompt text", "U0OWNER")]
+    monkeypatch.setattr("web.runner.wake_conversation", lambda *a, **k: calls.append((a, k)))
+    poller._wake_web("convo-1", "U1", "banner text", "prompt text", "U0OWNER", "U0OTHER")
+    assert calls == [(("convo-1", "U1", "banner text", "prompt text", "U0OWNER"), {"steered_by": "U0OTHER"})]
 
 
 def test_wake_web_swallows_errors(monkeypatch):

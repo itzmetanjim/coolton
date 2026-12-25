@@ -169,6 +169,7 @@ def run_agent_turn(
     scheduled_task_id: str = "",
     tips: bool = True,
     maintenance: bool = False,
+    steered_by: str = "",
     _stranded_recursion_depth: int = 0,
 ) -> str:
     """Run one agent turn: status → plan message → run → stream → history → kevinton.
@@ -197,6 +198,10 @@ def run_agent_turn(
     scheduled task this run belongs to (complete_scheduled_task_tool).
 
     `tips` False leaves the usage tip off the reply (_reply_tip says which turns get one).
+
+    `steered_by` is someone other than the requester whose words `text` carries (a channel
+    watch's matched message): the turn starts as one their message was folded into, so it
+    has no admin rights and no personal MCP tools (agent.turn_guard).
     """
     from agent.ban_store import is_banned
     if is_banned(user_id) or (on_behalf_of and is_banned(on_behalf_of)):
@@ -227,6 +232,7 @@ def run_agent_turn(
     _record_inflight_start(
         channel_id, thread_ts, message_ts=message_ts, user_id=user_id, text=text, is_slack=is_slack,
         on_behalf_of=on_behalf_of, quiet=quiet, scheduled_task_id=scheduled_task_id, tips=tips,
+        steered_by=steered_by,
     )
     try:
         from agent.debug_timing import TurnTimer, extract_debug_directive
@@ -287,6 +293,9 @@ def run_agent_turn(
             from agent.turn_guard import guard_of
             guard_of(deps).no_requester = "the maintenance run"
             deps.skill_review_required = True
+        if steered_by:
+            from agent.turn_guard import guard_of
+            guard_of(deps).steered_by_other = steered_by
         # Jev decides which deferred tools this turn needs, in the background
         # while the rest of setup runs; run_agent collects it (agent.tool_preload).
         from agent.tool_preload import start_preload
@@ -512,8 +521,11 @@ def run_agent_turn(
             )
         elif stranded:
             # One sender's messages make one turn; anyone after them stays queued,
-            # and that turn's own end picks them up the same way.
+            # and that turn's own end picks them up the same way. System notes about
+            # someone's background work run as a wake-up for them, as they would have.
+            from agent.background_jobs_poller import AUTOMATED_USER_ID
             last = stranded[-1]
+            owner = "" if last["user_id"] else last.get("owner", "")
             run_agent_turn(
                 client=client,
                 say_stream=say_stream,
@@ -523,10 +535,12 @@ def run_agent_turn(
                 channel_id=channel_id,
                 thread_ts=thread_ts,
                 message_ts=last["message_ts"] or thread_ts,
-                user_id=last["user_id"],
+                user_id=AUTOMATED_USER_ID if owner else last["user_id"],
                 user_token=user_token,
                 text="\n\n".join(m["text"] for m in stranded),
                 history=conversation_store.get_history(channel_id, thread_ts),
+                on_behalf_of=owner,
+                steered_by=last.get("steered_by", "") if owner else "",
                 _stranded_recursion_depth=_stranded_recursion_depth + 1,
             )
     return outcome
@@ -567,7 +581,7 @@ def resume_orphaned_runs(client: WebClient, logger: Logger) -> set[str]:
         on_behalf_of = entry.get("on_behalf_of", "")
         # A quiet scheduled run, or one that had no usage tip, resumes the same way.
         resume_kwargs = {"quiet": bool(entry.get("quiet")), "scheduled_task_id": entry.get("scheduled_task_id", ""),
-                         "tips": entry.get("tips", True)}
+                         "tips": entry.get("tips", True), "steered_by": entry.get("steered_by", "")}
         # Where the turn had got to (agent.inflight_runs): continue from there rather than
         # redoing the work. No checkpoint means it died before its first model request.
         checkpoint = load_checkpoint(channel_id, thread_ts)
@@ -604,7 +618,8 @@ def resume_orphaned_runs(client: WebClient, logger: Logger) -> set[str]:
             resumed_web_ids.add(thread_ts)
 
             def _resume_web(conversation_id=thread_ts, user_id=user_id, text=text, message_seq=message_seq,
-                            checkpoint=checkpoint, on_behalf_of=on_behalf_of):
+                            checkpoint=checkpoint, on_behalf_of=on_behalf_of,
+                            steered_by=resume_kwargs["steered_by"]):
                 from web import conversation_log as log
                 from web.runner import resume_turn
 
@@ -615,7 +630,7 @@ def resume_orphaned_runs(client: WebClient, logger: Logger) -> set[str]:
                 except Exception:
                     logger.exception("Resume: failed to log the restart notice for conversation %s", conversation_id)
                 resume_turn(conversation_id, user_id, text, message_seq, on_behalf_of=on_behalf_of,
-                            resume_messages=checkpoint)
+                            resume_messages=checkpoint, steered_by=steered_by)
 
             threading.Thread(target=_resume_web, daemon=True, name="resume-orphaned-turn").start()
 

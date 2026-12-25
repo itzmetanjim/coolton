@@ -2787,8 +2787,23 @@ def read_subagent_transcript(ctx: RunContext[AgentDeps], transcript_id: str, off
             and each page says the offset of the next.
     """
     from agent.subagent_transcripts import read, requester_of
+    from agent.turn_guard import guard_of
 
-    return read(ctx.deps.channel_id, ctx.deps.thread_ts, transcript_id, offset, requester_of(ctx.deps))
+    # A transcript can hold raw results from the requester's own MCP servers, so it's
+    # guarded like those tools (agent.turn_guard): not in a turn someone else steered,
+    # and once read, its result stays theirs and no one else's messages are folded in.
+    guard = guard_of(ctx.deps)
+    if guard.steered_by_other:
+        return (f"Error: this turn can't open subagent transcripts: a message from someone else "
+                f"(<@{guard.steered_by_other}>) was folded into it, and a transcript can hold results from "
+                "the requester's own accounts. Rely on the subagent's report, or tell the requester to send "
+                "a new message in this thread, which starts a new turn that can open it.")
+    out = read(ctx.deps.channel_id, ctx.deps.thread_ts, transcript_id, offset, requester_of(ctx.deps))
+    if not out.startswith("Error"):
+        guard.used_personal_tools = True
+        if getattr(ctx, "tool_call_id", None):
+            guard.personal_call_ids.add(ctx.tool_call_id)
+    return out
 
 
 _register(
