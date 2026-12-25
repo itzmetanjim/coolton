@@ -219,7 +219,16 @@ async def stream_events_ws(websocket: WebSocket, conversation_id: str, after: in
     def on_event(event: dict) -> None:
         loop.call_soon_threadsafe(queue.put_nowait, event)
 
+    async def client_gone() -> None:
+        # The client never sends anything; reading is only how a closed socket is
+        # noticed. Without it a handler on an idle conversation waited on the queue
+        # forever (uvicorn doesn't cancel it), one per closed tab.
+        while (await websocket.receive())["type"] != "websocket.disconnect":
+            pass
+
     unsubscribe = log.subscribe(conversation_id, on_event)
+    gone = asyncio.create_task(client_gone())
+    next_event: asyncio.Task | None = None
     last_seq = after
     try:
         for event in log.read_events(conversation_id, after=after):
@@ -227,7 +236,11 @@ async def stream_events_ws(websocket: WebSocket, conversation_id: str, after: in
             await websocket.send_json(event)
 
         while True:
-            event = await queue.get()
+            next_event = asyncio.ensure_future(queue.get())
+            await asyncio.wait({next_event, gone}, return_when=asyncio.FIRST_COMPLETED)
+            if not next_event.done():
+                break
+            event = next_event.result()
             if event.get("seq", 0) <= last_seq:
                 continue
             last_seq = event["seq"]
@@ -235,6 +248,13 @@ async def stream_events_ws(websocket: WebSocket, conversation_id: str, after: in
     except WebSocketDisconnect:
         pass
     finally:
+        for task in (gone, next_event):
+            if task is None:
+                continue
+            if not task.done():
+                task.cancel()
+            elif not task.cancelled():
+                task.exception()  # retrieved, so a failed read isn't logged as unhandled
         unsubscribe()
 
 
