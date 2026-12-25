@@ -59,6 +59,8 @@ def test_an_action_is_described_by_what_its_for_not_by_the_tool():
     # Names that are still a tool's own name read as words.
     assert label("Slack: slack_search_public", {"query": "launch"}) == "Slack: search public: launch"
     assert label("Read skill tool", {"name": "pdf"}) == "Read skill: pdf"
+    # A display name that's already words keeps its last word, even when it's "tool".
+    assert label("Looking for a tool", {"queries": ["x"]}) == "Looking for a tool"
     # Nothing that would turn into Markdown formatting in a streamed plan.
     assert label("Searching the web", {"query": "*bold* `code` <@U1>"}) == "Searching the web: bold code @U1"
 

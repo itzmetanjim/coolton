@@ -70,6 +70,10 @@ def _readable(display: str) -> str:
     if display.startswith("Slack: "):
         name = display.removeprefix("Slack: ").removeprefix("slack_").replace("_", " ")
         return f"Slack: {name}"
+    from agent.plan_block import TOOL_DISPLAY_NAMES
+
+    if display in TOOL_DISPLAY_NAMES.values():  # already words ("Looking for a tool")
+        return display
     return re.sub(r"\s+tool$", "", display, flags=re.IGNORECASE)
 
 
