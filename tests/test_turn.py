@@ -115,7 +115,9 @@ def test_happy_path(mocks):
     streamer.stop.assert_called_once()
 
     # history persisted
-    turn.conversation_store.set_history.assert_called_once_with("C1", "1.1", ["msg1"], last_seen_ts="111.111")
+    turn.conversation_store.set_history.assert_called_once_with(
+        "C1", "1.1", ["msg1"], last_seen_ts="111.111",
+        started_from=turn.conversation_store.get_history.return_value)
 
     import agent.kevinton as kev
     kev.spawn_kevinton.assert_called_once()
@@ -186,7 +188,9 @@ def test_skip_preserve_path_keeps_plan_and_history_but_still_sends_nothing(mocks
     pb.finalize_plan_message.assert_not_called()
     pb.set_plan_error.assert_not_called()
     mocks.say_stream.assert_not_called()
-    turn.conversation_store.set_history.assert_called_once_with("C1", "1.1", halted, last_seen_ts="111.111")
+    turn.conversation_store.set_history.assert_called_once_with(
+        "C1", "1.1", halted, last_seen_ts="111.111",
+        started_from=turn.conversation_store.get_history.return_value)
 
     import agent.kevinton as kev
     kev.spawn_kevinton.assert_not_called()
@@ -1054,3 +1058,35 @@ def test_a_maintenance_run_acts_with_none_of_the_maintainers_admin_powers(mocks,
     assert not admin_rights(deps, "UADMIN1")()
     assert skill_review.needs_review(deps)
     kev.spawn_kevinton.assert_not_called()
+
+def test_a_transcript_saved_while_the_turn_sets_up_is_kept(mocks, monkeypatch, tmp_path):
+    """The snapshot the end-of-turn save merges against is taken before setup's Slack
+    calls, so a huddle transcript saved while the plan block posts survives the turn."""
+    from datetime import datetime, timezone
+
+    from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
+
+    import agent.plan_block as pb
+    from thread_context.store import ConversationStore
+
+    def req(text):
+        return ModelRequest(parts=[UserPromptPart(content=text, timestamp=datetime.now(timezone.utc))])
+
+    store = ConversationStore(directory=str(tmp_path / "conversations"), legacy_file=str(tmp_path / "c.json"))
+    monkeypatch.setattr(turn, "conversation_store", store)
+    store.set_history("C1", "1.1", [req("hi"), ModelResponse(parts=[TextPart("hey")])])
+    history = store.get_history("C1", "1.1")
+
+    def post_plan(deps):  # the huddle's 30-second save lands while the plan block posts
+        store.set_history("C1", "1.1", [*history, req("[Transcript ...]")])
+        return "100.200"
+
+    monkeypatch.setattr(pb, "send_plan_message", Mock(side_effect=post_plan))
+    turn.run_agent.return_value = SimpleNamespace(
+        output="Here is the answer.", all_messages=lambda: [*history, req("q"), ModelResponse(parts=[TextPart("a")])])
+    turn.run_agent_turn(client=mocks.client, say_stream=mocks.say_stream, say=mocks.say, logger=mocks.logger,
+                        channel_id="C1", thread_ts="1.1", message_ts="111.111", user_id="U1",
+                        user_token="xoxp-user", text="hello", history=history)
+
+    texts = [p.content for m in store.get_history("C1", "1.1") for p in m.parts]
+    assert texts == ["hi", "hey", "q", "a", "[Transcript ...]"]

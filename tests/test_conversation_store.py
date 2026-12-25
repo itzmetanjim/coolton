@@ -343,3 +343,60 @@ def test_a_tool_call_answered_by_a_retry_prompt_is_valid_history():
     assert _is_valid_history(history)
     # Still caught: a call nothing answered.
     assert not _is_valid_history(history[:2])
+
+
+def _req(text: str) -> ModelRequest:
+    return ModelRequest(parts=[UserPromptPart(content=text, timestamp=datetime.now(timezone.utc))])
+
+
+def _reply(text: str) -> ModelResponse:
+    return ModelResponse(parts=[TextPart(content=text)])
+
+
+def test_a_turns_save_keeps_the_notes_id_written_during_it(tmp_path, monkeypatch):
+    import thread_context
+    from agent.huddle import notes
+
+    store = _store(tmp_path)
+    monkeypatch.setattr(thread_context, "conversation_store", store)
+    header = "[Transcript of the Slack huddle"
+    store.set_history("C1", "1.1", [_req("hi"), _reply("hey"), _req(f"{header} ...]\nA: hello")])
+
+    started = store.get_history("C1", "1.1")  # the turn starts from this ...
+    notes._note_in_transcript("C1", "1.1", header, "F0NOTES")  # ... the notes thread writes meanwhile ...
+    store.set_history("C1", "1.1", [*started, _req("q"), _reply("a")], last_seen_ts="2.2", started_from=started)
+
+    saved = store.get_history("C1", "1.1")
+    texts = [p.content for m in saved for p in m.parts]
+    assert texts[:2] == ["hi", "hey"] and texts[3:] == ["q", "a"]
+    assert "[huddle notes canvas: F0NOTES]" in texts[2]  # in place, once
+
+
+def test_a_turns_save_keeps_a_transcript_saved_during_it(tmp_path):
+    store = _store(tmp_path)
+    store.set_history("C1", "1.1", [_req("hi"), _reply("hey")])
+    started = store.get_history("C1", "1.1")
+    # The huddle the turn joined saves its transcript while the turn is still running.
+    store.set_history("C1", "1.1", [*started, _req("[Transcript ...]\nA: hello")])
+    store.set_history("C1", "1.1", [*started, _req("join the huddle"), _reply("joined")], started_from=started)
+
+    texts = [p.content for m in store.get_history("C1", "1.1") for p in m.parts]
+    assert texts == ["hi", "hey", "join the huddle", "joined", "[Transcript ...]\nA: hello"]
+
+
+def test_a_turn_in_a_thread_with_no_stored_history_keeps_what_was_saved_meanwhile(tmp_path):
+    store = _store(tmp_path)
+    store.set_history("C1", "1.1", [_req("[Transcript ...]")])
+    store.set_history("C1", "1.1", [_req("q"), _reply("a")], started_from=None)
+    texts = [p.content for m in store.get_history("C1", "1.1") for p in m.parts]
+    assert texts == ["q", "a", "[Transcript ...]"]
+
+
+def test_a_turns_save_with_nothing_written_meanwhile_is_its_own_messages(tmp_path):
+    store = _store(tmp_path)
+    store.set_history("C1", "1.1", [_req("old"), _reply("older")])
+    started = store.get_history("C1", "1.1")
+    # Observational memory may have turned the start into something shorter.
+    store.set_history("C1", "1.1", [_req("summary"), _req("q"), _reply("a")], started_from=started)
+    texts = [p.content for m in store.get_history("C1", "1.1") for p in m.parts]
+    assert texts == ["summary", "q", "a"]

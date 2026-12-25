@@ -1,4 +1,6 @@
 import asyncio
+import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -702,6 +704,21 @@ def test_build_plan_hooks_posts_status_update_alongside_tool_call():
     assert kwargs["markdown_text"] == "→ _checking the deploy logs for the last restart_"
 
 
+def test_a_quiet_scheduled_run_posts_no_status_update():
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+
+    hooks = build_plan_hooks()
+    deps = _deps(quiet=True)  # a quiet run has no plan block either
+    ctx = SimpleNamespace(deps=deps, messages=[])
+    response = ModelResponse(parts=[
+        TextPart(content="→ _checking the status page now_"),
+        ToolCallPart(tool_name="fetch_url_tool", args={"url": "https://status.example.com"}),
+    ])
+
+    asyncio.run(_hook(hooks, "after_model_request")(ctx, request_context=None, response=response))
+    deps.client.chat_postMessage.assert_not_called()
+
+
 def test_build_plan_hooks_drops_leaked_tool_call_syntax_instead_of_posting_it():
     """Observed live (2026-09-03): a free MiniMax model via kilocode leaked its own
     broken multi-invoke tool-call attempt — XML-ish <invoke>/<parameter> tags wrapped
@@ -991,3 +1008,94 @@ def test_the_plan_is_a_plain_message_when_it_cant_stream(monkeypatch):
     deps.plan_ts = "7.7"
     update_plan_message(deps)
     deps.client.chat_update.assert_called_once()
+
+
+def _renewal_deps(monkeypatch, start, stop=None, append=None):
+    """deps with a started plan stream whose renewal the test runs itself, on a thread called "renewal"."""
+    from agent import plan_block
+
+    monkeypatch.setattr(plan_block, "_retrying", lambda call, where, attempts=3: call())
+    deps = _streaming_deps(monkeypatch)
+    deps.client.chat_startStream.side_effect = start
+    if stop:
+        deps.client.chat_stopStream.side_effect = stop
+    if append:
+        deps.client.chat_appendStream.side_effect = append
+    deps.plan_ts = send_plan_message(deps)
+    deps.plan_stream.cancel_timer()
+    deps.plan_tasks["t1"] = {"task_id": "t1", "title": "Running", "status": "in_progress"}
+    renewal = threading.Thread(target=plan_block._renew_when_old, args=(deps, deps.plan_stream), name="renewal")
+    return deps, renewal
+
+
+def test_a_turn_ending_while_a_renewal_fails_doesnt_crash(monkeypatch):
+    in_stop, go = threading.Event(), threading.Event()
+    starts = iter([{"ts": "s1"}, RuntimeError("ratelimited")])
+
+    def start(**kw):
+        value = next(starts)
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    def stop(**kw):
+        if threading.current_thread().name == "renewal":
+            in_stop.set()
+            go.wait(5)
+
+    deps, renewal = _renewal_deps(monkeypatch, start, stop=stop)
+    renewal.start()
+    assert in_stop.wait(5)
+    errors = []
+
+    def end_turn():
+        try:
+            complete_plan_message(deps)
+        except Exception as e:
+            errors.append(e)
+
+    ender = threading.Thread(target=end_turn)
+    ender.start()
+    time.sleep(0.2)  # the turn's end now waits for the renewal
+    go.set()
+    renewal.join(5)
+    ender.join(5)
+    assert not errors, f"complete_plan_message crashed: {errors[0]!r}"
+
+
+def test_a_step_added_during_a_renewal_leaves_no_stream_unstopped(monkeypatch):
+    started, stopped = [], []
+    in_start, go = threading.Event(), threading.Event()
+    names = iter(["s1", "s2", "s3", "s4"])
+
+    def start(**kw):
+        ts = next(names)
+        started.append(ts)
+        if threading.current_thread().name == "renewal":
+            in_start.set()
+            go.wait(5)
+        return {"ts": ts}
+
+    def append(**kw):
+        if kw["ts"] in stopped:
+            raise RuntimeError("message_not_in_streaming_state")
+
+    deps, renewal = _renewal_deps(monkeypatch, start, stop=lambda **kw: stopped.append(kw["ts"]), append=append)
+    renewal.start()
+    assert in_start.wait(5)
+
+    def hook():  # a tool hook on the run's own thread adds a step while the new stream starts
+        deps.plan_tasks["t2"] = {"task_id": "t2", "title": "Another step", "status": "in_progress"}
+        update_plan_message(deps)
+
+    hooked = threading.Thread(target=hook)
+    hooked.start()
+    time.sleep(0.2)
+    go.set()
+    renewal.join(5)
+    hooked.join(5)
+    sent_t2 = [c for call in [*deps.client.chat_startStream.call_args_list, *deps.client.chat_appendStream.call_args_list]
+               for c in call.kwargs["chunks"] if c.get("id") == "t2"]
+    complete_plan_message(deps)
+    assert [ts for ts in started if ts not in stopped] == [], f"started {started}, stopped {stopped}"
+    assert sent_t2, "the step added during the renewal never reached Slack"

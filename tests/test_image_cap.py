@@ -56,8 +56,9 @@ def test_under_the_limit_returns_the_same_list():
 
 def test_a_real_run_sends_at_most_eight_images():
     from pydantic_ai import Agent
-    from pydantic_ai.capabilities import ProcessHistory
     from pydantic_ai.messages import ModelResponse, TextPart
+
+    from agent.history_trim import RequestOnlyHistory
     from pydantic_ai.models.function import FunctionModel
 
     sent = {}
@@ -69,6 +70,8 @@ def test_a_real_run_sends_at_most_eight_images():
     history = []
     for i in range(12):
         history += [ModelRequest(parts=[UserPromptPart(content=[f"look {i}", _img(f"s{i}")])]), ModelResponse(parts=[TextPart("seen")])]
-    agent = Agent(FunctionModel(model), capabilities=[ProcessHistory(image_cap.cap_images)])
-    agent.run_sync("what changed?", message_history=history)
+    agent = Agent(FunctionModel(model), capabilities=[RequestOnlyHistory(lambda _ctx, m: image_cap.cap_images(m))])
+    result = agent.run_sync("what changed?", message_history=history)
     assert sent["images"] == 8
+    # Only the request is capped: the run's history (what gets stored) keeps all 12.
+    assert len(_images(result.all_messages())) == 12

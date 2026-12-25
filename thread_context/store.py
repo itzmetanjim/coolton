@@ -53,6 +53,39 @@ def _is_valid_history(messages: list[ModelMessage]) -> bool:
     return call_ids == return_ids
 
 
+_NO_SNAPSHOT = object()
+
+
+def _key(message: ModelMessage) -> bytes:
+    return ModelMessagesTypeAdapter.dump_json([message])
+
+
+def _with_changes_since(messages: list[ModelMessage], start: list[ModelMessage],
+                        current: list[ModelMessage]) -> list[ModelMessage]:
+    """A turn's `messages` (which began from the stored history `start`) with what other
+    writers changed in the stored history since (`current`): a message they replaced
+    takes its new version where the old one was, one they removed goes, and one they
+    added follows the turn's own messages."""
+    start_keys, current_keys = [_key(m) for m in start], [_key(m) for m in current]
+    if start_keys == current_keys:
+        return messages
+    start_set, current_set = set(start_keys), set(current_keys)
+    removed = start_set - current_set
+    replaced = {old: current[i] for i, (old, new) in enumerate(zip(start_keys, current_keys))
+                if old in removed and new not in start_set}
+    placed: set[int] = set()
+    merged = []
+    for message in messages:
+        key = _key(message)
+        if key in replaced:
+            merged.append(replaced[key])
+            placed.add(id(replaced[key]))
+        elif key not in removed:
+            merged.append(message)
+    merged += [m for m, key in zip(current, current_keys) if key not in start_set and id(m) not in placed]
+    return merged if _is_valid_history(merged) else messages  # never save one that can't be resent
+
+
 def _latest_ts(a: str | None, b: str | None) -> str | None:
     """The later of two Slack timestamps (either may be None or malformed)."""
     def as_float(ts):
@@ -148,17 +181,28 @@ class ConversationStore:
 
     def set_history(
         self, channel_id: str, thread_ts: str, messages: list[ModelMessage],
-        last_seen_ts: str | None = None,
+        last_seen_ts: str | None = None, started_from=_NO_SNAPSHOT,
     ) -> None:
         """Store conversation history for a thread and persist to disk.
 
         `last_seen_ts` is the Slack ts of the latest thread message this history
         covers (see get_last_seen_ts). It only ever moves forward.
+
+        `started_from` is the stored history a turn started from (get_history's answer
+        then): what other writers saved since (a huddle's transcript, its notes canvas
+        id) is kept rather than overwritten by the turn's messages (_with_changes_since).
         """
         self._prepare()
         path = self._path(channel_id, thread_ts)
         try:
             with self._locks.hold((channel_id, thread_ts)):
+                if started_from is not _NO_SNAPSHOT:
+                    try:
+                        current = self._load(channel_id, thread_ts)
+                        if current is not None:
+                            messages = _with_changes_since(messages, started_from or [], current["messages"])
+                    except Exception:
+                        logger.exception("Couldn't keep what else was saved to %s:%s meanwhile", channel_id, thread_ts)
                 previous = load_json(path).get("last_seen_ts")
                 save_json(path, {
                     "channel_id": channel_id,

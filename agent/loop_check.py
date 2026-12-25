@@ -46,6 +46,7 @@ class _Watch:
     calls: int = 0
     pending: Future | None = None
     strikes: int = 0
+    undelivered: str | None = None  # a note a non-text result couldn't carry
 
 
 _executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="loop-check")
@@ -147,6 +148,20 @@ def after_tool_call(ctx, *, is_subagent: bool = False) -> str | None:
     if watch.calls % CHECK_EVERY == 0 and watch.pending is None:
         messages = list(getattr(ctx, "messages", None) or [])
         watch.pending = _executor.submit(_check, deps, _task_of(deps, messages), messages)
+    return note
+
+
+def note_for_result(ctx, result, *, is_subagent: bool = False) -> str | None:
+    """after_tool_call for a tool that returned `result`: the note to fold into it, if any.
+    A non-text result (a screenshot, structured output) can't carry one, so the note is
+    kept for the next text result instead of being lost while its strike still counts."""
+    note = after_tool_call(ctx, is_subagent=is_subagent)
+    watch = _watch(ctx.deps)
+    if not isinstance(result, str):
+        if note:
+            watch.undelivered = note
+        return None
+    note, watch.undelivered = note or watch.undelivered, None
     return note
 
 

@@ -114,6 +114,17 @@ def test_slack_api_call_as_bot_foots_an_edit_including_its_blocks(monkeypatch):
     assert sent_blocks[-1]["elements"][0]["text"] == FOOTER
 
 
+def test_an_edit_resending_attributed_blocks_keeps_one_footer():
+    first = attribute_api_params("chat.postMessage", {"channel": "C1", "blocks": [
+        {"type": "section", "text": {"type": "mrkdwn", "text": "hello"}}]}, ASKER)
+    # Slack hands the blocks back with block_ids; the edit re-sends them.
+    returned = [{**b, "block_id": f"b{i}"} for i, b in enumerate(first["blocks"])]
+    edited = attribute_api_params("chat.update", {"channel": "C1", "ts": "1.1", "blocks": json.dumps(returned)}, ASKER)
+    blocks = json.loads(edited["blocks"])
+    assert [b["type"] for b in blocks] == ["section", "context"]
+    assert blocks[-1]["elements"][0]["text"] == FOOTER
+
+
 def test_non_message_methods_are_left_alone():
     params = {"channel": "C1", "text": "not a message"}
     assert attribute_api_params("conversations.setTopic", params, ASKER) == params
