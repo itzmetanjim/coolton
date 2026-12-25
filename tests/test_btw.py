@@ -409,3 +409,28 @@ def test_ask_uses_the_main_chain_and_tries_the_next_model_when_one_fails(monkeyp
     monkeypatch.setattr(pydantic_ai, "Agent", FakeAgent)
     assert btw._ask("q")[0] == "an answer"
     assert tried == ["hcai luna", "hcai dsv4.1"]
+
+
+def test_ask_keeps_a_model_off_its_ignored_upstreams(monkeypatch):
+    """A chain entry's `ignore_upstreams` (OpenRouter provider.ignore, forwarded by HCAI)
+    applies to !btw's call too, so a cache-hit-expensive upstream isn't picked."""
+    import pydantic_ai
+    from pydantic_ai.usage import RunUsage
+
+    sent = []
+
+    class FakeAgent:
+        def __init__(self, model, **k):
+            pass
+
+        def run_sync(self, *a, model_settings=None, **k):
+            sent.append(model_settings)
+            return type("R", (), {"output": "an answer", "usage": RunUsage()})()
+
+    chain = importlib.import_module("agent.agent")
+    monkeypatch.setattr(chain, "usable_chain_configs", lambda: [{"model": "dsv4.1", "ignore_upstreams": ["ornn"]}])
+    monkeypatch.setattr(chain, "chain_model", lambda config: config["model"])
+    monkeypatch.setattr(pydantic_ai, "Agent", FakeAgent)
+    btw._ask("q")
+    assert sent[0]["extra_body"] == {"provider": {"ignore": ["ornn"]}}
+    assert sent[0]["temperature"] == 0.2

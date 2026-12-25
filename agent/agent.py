@@ -3163,6 +3163,17 @@ def chain_model(prov_config: dict, http_client=None):
     ), profile=OpenAIModelProfile(openai_chat_function_tools_require_reasoning_off=False))
 
 
+def with_ignored_upstreams(prov_config: dict, settings: dict) -> dict:
+    """`settings` plus OpenRouter's provider.ignore for the upstreams this chain entry must
+    not be routed to (`ignore_upstreams` in providers.json; HCAI forwards it). One listed
+    DeepSeek V4.1 Flash 1214 at $0.01/M uncached but $0.09/M for cache hits, nearly all of
+    a coolton turn (2026-12-25)."""
+    if not prov_config.get("ignore_upstreams"):
+        return settings
+    return {**settings, "extra_body": {**(settings.get("extra_body") or {}),
+                                       "provider": {"ignore": list(prov_config["ignore_upstreams"])}}}
+
+
 def _without_written_out_calls(messages):
     """`messages` with each reply that was a text_only_response call written out as text
     (see plain_text_reply) reduced to the reply that was posted, so the model never sees
@@ -3524,12 +3535,7 @@ def _run_provider_chain(agent_dynamic, run_kwargs, deps, run_label: str | None =
                 if model_name.lower().startswith("anthropic/"):
                     settings = {**settings, "extra_body": {**(settings.get("extra_body") or {}),
                                                            "cache_control": {"type": "ephemeral"}}}
-                # Upstreams an OpenRouter-backed gateway (HCAI forwards `provider`) must not
-                # route this model to: one listed DeepSeek V4.1 Flash 1214 at $0.01/M uncached
-                # but $0.09/M for cache hits, nearly all of a coolton turn (2026-12-25).
-                if prov_config.get("ignore_upstreams"):
-                    settings = {**settings, "extra_body": {**(settings.get("extra_body") or {}),
-                                                           "provider": {"ignore": prov_config["ignore_upstreams"]}}}
+                settings = with_ignored_upstreams(prov_config, settings)
                 # Without its own limit, a gateway picks one: one stopped every reply at 4,096
                 # tokens, which cut long answers off mid-sentence.
                 if prov_config.get("max_output_tokens"):

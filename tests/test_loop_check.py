@@ -120,3 +120,30 @@ def test_a_looping_turn_is_actually_stopped_through_the_tool_hooks(verdicts, mon
         agent.run_sync("build it", deps=deps, usage_limits=UsageLimits(request_limit=None))
     assert len(calls) == 7  # a note after the 4th call, stopped after the 7th
     assert deps.halted_messages
+
+
+def test_the_checker_keeps_a_model_off_its_ignored_upstreams(monkeypatch):
+    """A chain entry's `ignore_upstreams` (OpenRouter provider.ignore, forwarded by HCAI)
+    applies to the loop check's call too."""
+    import importlib
+
+    import pydantic_ai
+    from pydantic_ai.usage import RunUsage
+
+    sent = []
+
+    class FakeAgent:
+        def __init__(self, model, output_type=None, **k):
+            self.output_type = output_type
+
+        def run_sync(self, *a, model_settings=None, **k):
+            sent.append(model_settings)
+            output = self.output_type(looping=False, reason="steady progress")
+            return type("R", (), {"output": output, "usage": RunUsage()})()
+
+    chain = importlib.import_module("agent.agent")
+    monkeypatch.setattr(chain, "usable_chain_configs", lambda: [{"model": "dsv4.1", "ignore_upstreams": ["ornn"]}])
+    monkeypatch.setattr(chain, "chain_model", lambda config: config["model"])
+    monkeypatch.setattr(pydantic_ai, "Agent", FakeAgent)
+    assert loop_check._ask("build a tui", "step 1")[0] is False
+    assert sent[0]["extra_body"] == {"provider": {"ignore": ["ornn"]}}

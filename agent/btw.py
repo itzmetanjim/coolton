@@ -157,7 +157,7 @@ def _ask(prompt: str):
     every one tried failed."""
     from pydantic_ai import Agent
 
-    from agent.agent import chain_model, usable_chain_configs
+    from agent.agent import chain_model, usable_chain_configs, with_ignored_upstreams
 
     configs = usable_chain_configs()[:MAX_MODELS_TRIED]
     if not configs:
@@ -165,7 +165,8 @@ def _ask(prompt: str):
     for i, config in enumerate(configs):
         agent = Agent(chain_model(config), instructions=BTW_INSTRUCTIONS, retries=0)
         try:
-            result = agent.run_sync(prompt, model_settings={"temperature": 0.2, "timeout": TIMEOUT_SECONDS})
+            result = agent.run_sync(prompt, model_settings=with_ignored_upstreams(
+                config, {"temperature": 0.2, "timeout": TIMEOUT_SECONDS}))
         except Exception:
             if i == len(configs) - 1:
                 raise

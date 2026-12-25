@@ -64,7 +64,7 @@ def _ask(task: str, transcript: str):
     from pydantic import BaseModel, Field
     from pydantic_ai import Agent
 
-    from agent.agent import chain_model, usable_chain_configs
+    from agent.agent import chain_model, usable_chain_configs, with_ignored_upstreams
 
     class Verdict(BaseModel):
         looping: bool
@@ -78,7 +78,8 @@ def _ask(task: str, transcript: str):
     for i, config in enumerate(configs):
         agent = Agent(chain_model(config), output_type=Verdict, instructions=INSTRUCTIONS, retries=1)
         try:
-            result = agent.run_sync(prompt, model_settings={"temperature": 0, "timeout": TIMEOUT_SECONDS})
+            result = agent.run_sync(prompt, model_settings=with_ignored_upstreams(
+                config, {"temperature": 0, "timeout": TIMEOUT_SECONDS}))
         except Exception:
             if i == len(configs) - 1:
                 raise
