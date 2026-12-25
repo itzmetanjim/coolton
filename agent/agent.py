@@ -2508,6 +2508,11 @@ def chat_postMessage(ctx: RunContext[AgentDeps], channel: str, text: str, thread
         return "Error: channel is required — pass the Slack channel id or user id."
     if not text:
         return "Error: text is required — provide the message content."
+    from agent.slack_access import acting_target_error
+
+    denied = acting_target_error(channel)
+    if denied:
+        return f"Error: not sent to {channel}: {denied}."
     try:
         from agent.attribution import attribute_text, attribution_user_id
         credited = attribution_user_id(ctx.deps)

@@ -165,6 +165,35 @@ ACTING_METHODS = {
     "chat.meMessage", "chat.postEphemeral", "chat.postMessage", "chat.scheduleMessage", "chat.update",
     "pins.add", "pins.remove", "reactions.add", "reactions.remove", "files.completeUploadExternal",
 }
+# A conversation or user id, never a channel name (names are lowercase).
+_CONVERSATION_ID = re.compile(r"^[A-Z][A-Z0-9_]+$")
+
+
+def acting_target_error(target: str) -> str | None:
+    """None if coolton may post (or otherwise act) in `target`, an id, a <#C...> mention or a
+    #name, else why not (RFC 2i no-agents-as-members, agent.rfc_tags.member_error). A name
+    is checked as the public channel it resolves to: Slack posts by name too, but a name's
+    tags can't be looked up, so one that doesn't resolve is refused."""
+    from agent import rfc_tags
+    from agent.tools.slack_info import _resolve_channel_id
+
+    target = (target or "").strip()
+    if not _CONVERSATION_ID.match(target):
+        resolved = _resolve_channel_id(target)
+        if not _CONVERSATION_ID.match(resolved):
+            return f"couldn't tell which channel {target!r} is: pass its id (C...), not its name"
+        target = resolved
+    if target[0] in "UW":  # a user id: a DM, which has no tags
+        return None
+    if target[0] != "D" and not rfc_tags.tags_for(target).known:
+        # Looks like an id but couldn't be read: it may be a name in capitals, which Slack
+        # can still post to, so check the public channel of that name if there is one.
+        resolved = _resolve_channel_id("#" + target.lower())
+        if _CONVERSATION_ID.match(resolved):
+            target = resolved
+    return rfc_tags.member_error(target)
+
+
 # Acting on an existing message: only in the conversation this turn is in. Elsewhere it
 # would edit coolton's answer to someone else, or unpin in a channel the requester can't see.
 _CURRENT_CONVERSATION_METHODS = {"chat.update", "pins.add", "pins.remove", "reactions.remove"}
@@ -235,7 +264,7 @@ def check_api_call(method: str, params: dict, current_channel_id: str, requester
         targets += [c.strip() for c in params["channels"].split(",") if c.strip()]
     if method in ACTING_METHODS | CHANNEL_CHANGE_METHODS:
         for target in targets:
-            denied = rfc_tags.member_error(target)
+            denied = acting_target_error(target)
             if denied:
                 return f"Error: {method} refused for {target}: {denied}."
     if method == "conversations.join" and channel:

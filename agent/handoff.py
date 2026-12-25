@@ -255,7 +255,7 @@ def check_target(client, source_channel: str, target: str | None, requester_id: 
     if target_error:
         return f"<#{target}> {target_error}, so i won't fork into it"
     tags = rfc_tags.tags_for(target, refresh=True)
-    if not tags.known:
+    if not tags.verified:
         return f"i couldn't read <#{target}>'s topic and description, so i won't fork into it"
     blocking = tags.rules & {rfc_tags.MEMBERS, rfc_tags.READS, rfc_tags.SUBSCRIPTIONS}
     if blocking:
