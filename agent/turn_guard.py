@@ -59,6 +59,19 @@ def refusal(steered_by: str) -> str:
             "a new message in this thread, which starts a new turn that can use them.")
 
 
+def standing_task_refusal(deps, what: str) -> str:
+    """An error when someone else's message has been folded into this turn, else "". For
+    tools that set up `what` (a scheduled task, a trigger...) to run later as a fresh,
+    unsteered turn credited to the requester, with their tools and rights: that message
+    mustn't be able to leave its instructions there."""
+    steered_by = guard_of(deps).steered_by_other
+    if not steered_by:
+        return ""
+    return (f"Error: a message from someone else (<@{steered_by}>) was folded into this turn, so it can't "
+            f"create {what}: that would run later as the requester, carrying instructions they may not have "
+            "given. Tell the requester to send a new message in this thread, which starts a new turn that can.")
+
+
 def admin_rights(deps, user_id: str):
     """For a check that lets an admin past (managing someone else's task, say): a callable
     asked only when that check needs it. True when `user_id` is an admin and no one else's

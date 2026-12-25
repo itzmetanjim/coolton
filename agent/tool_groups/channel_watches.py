@@ -40,9 +40,11 @@ def create_channel_watch_tool(ctx: RunContext[AgentDeps], channel: str, kind: st
             the channel's creator or a coolton admin may turn this on.
     """
     from agent.triggers import create_watch
-    from agent.turn_guard import admin_rights
+    from agent.turn_guard import admin_rights, standing_task_refusal
     from agent.usage_budget import person_of
 
+    if refused := standing_task_refusal(ctx.deps, "a channel watch"):
+        return refused
     return create_watch(ctx.deps.client, person_of(ctx.deps), ctx.deps.channel_id, ctx.deps.thread_ts, channel,
                         kind, prompt, sender=sender, keywords=keywords, emoji=emoji, preflight=preflight,
                         hourly_cap=hourly_cap, reply_in_thread=reply_in_thread,

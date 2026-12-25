@@ -149,6 +149,10 @@ def _resolve_tz(timezone: str):
     return zoneinfo.ZoneInfo(timezone)
 
 
+# croniter's random field ('R', 'R(0-29)', 'R/10'), not the r in a name like 'fri' or 'mar'.
+_RANDOM_FIELD = re.compile(r"(?<![a-z])r(?![a-z])", re.IGNORECASE)
+
+
 def _validate_cron(cron: str, timezone: str) -> tuple[bool, str, float | None]:
     """Validate a cron expression and return the next fire time (epoch float)."""
     try:
@@ -159,14 +163,21 @@ def _validate_cron(cron: str, timezone: str) -> tuple[bool, str, float | None]:
     from datetime import datetime
     from croniter import croniter
 
+    if _RANDOM_FIELD.search(cron):
+        # croniter picks a new value for R every time it reads the text, so the run time
+        # shown and the one that fires (and the gap checked below) would all differ.
+        return False, f"Refusing '{cron}': random (R) fields aren't supported. Pick a fixed time.", None
     try:
         iterator = croniter(cron, datetime.now(tz))
         t1 = iterator.get_next(float)
         t2 = iterator.get_next(float)
+        shortest = _shortest_gap_seconds(cron)
     except (ValueError, KeyError, Exception) as e:
         return False, f"Invalid cron expression '{cron}': {e}", None
 
-    if (t2 - t1) < MIN_SCHEDULE_INTERVAL_SECONDS:
+    # The next two fire times alone miss a burst that's just ended ('* 9 * * *' made at
+    # 09:58 is 23 hours from its second run, then fires 60 times the next morning).
+    if min(t2 - t1, shortest) < MIN_SCHEDULE_INTERVAL_SECONDS:
         mins = int(MIN_SCHEDULE_INTERVAL_SECONDS / 60)
         return False, (
             f"Refusing '{cron}': it fires more often than every {mins} minutes. "
@@ -175,14 +186,62 @@ def _validate_cron(cron: str, timezone: str) -> tuple[bool, str, float | None]:
     return True, "", t1
 
 
+def _shortest_gap_seconds(cron: str) -> float:
+    """The shortest time between two runs of `cron`, whatever day it is. A day's runs
+    are every hour x minute pair, so that's the smallest gap between those, or from the
+    day's last run to the first one the next day (counted even when the next day doesn't
+    run, so it's never too long)."""
+    from croniter import croniter
+
+    fields, _ = croniter.expand(cron)
+    if len(fields) > 5 and (fields[5] == ["*"] or len(fields[5]) > 1):
+        return 1.0  # several runs a minute (croniter's sixth field is seconds)
+    minutes = range(60) if fields[0] == ["*"] else fields[0]
+    hours = range(24) if fields[1] == ["*"] else fields[1]
+    times = sorted({h * 60 + m for h in hours for m in minutes})
+    gaps = [b - a for a, b in zip(times, times[1:])] + [1440 - times[-1] + times[0]]
+    return min(gaps) * 60.0
+
+
+def _cron_trigger(cron: str, tz):
+    """An APScheduler trigger that fires when croniter says `cron` runs. croniter is what
+    validates a task and shows its next run; APScheduler's own CronTrigger.from_crontab reads
+    the same text differently (weekday 0 is Monday, not Sunday) and refuses some of what
+    croniter takes (@daily, weekday 7), so its runs drifted from the ones shown or crashed
+    startup."""
+    from datetime import datetime
+
+    from apscheduler.triggers.base import BaseTrigger
+    from croniter import croniter
+
+    class CroniterTrigger(BaseTrigger):
+        def __init__(self):
+            # One croniter for the job's life (a bad expression fails here, not when the
+            # scheduler asks for a time): a fresh one per run would pick a stored task's
+            # random 'R' field anew every time, so its runs could bunch up.
+            self._iter = croniter(cron, datetime.now(tz))
+            self._lock = threading.Lock()
+
+        def get_next_fire_time(self, previous_fire_time, now):
+            start = (previous_fire_time or now).astimezone(tz)
+            with self._lock:
+                self._iter.set_current(start, force=True)
+                return self._iter.get_next(datetime)
+
+        def __str__(self):
+            return f"cron[{cron}]"
+
+    return CroniterTrigger()
+
+
 def _add_cron_job(task: dict):
     if _scheduler is None:
         return
-    from apscheduler.triggers.cron import CronTrigger
+    import zoneinfo
     try:
         tz = _resolve_tz(task.get("timezone", "UTC"))
     except Exception:
-        tz = None
+        tz = zoneinfo.ZoneInfo("UTC")
     job_id = f"scheduled_task:{task['id']}"
     try:
         _scheduler.remove_job(job_id)
@@ -190,7 +249,7 @@ def _add_cron_job(task: dict):
         pass
     if task.get("paused"):
         return
-    trigger = CronTrigger.from_crontab(task["cron"], timezone=tz)
+    trigger = _cron_trigger(task["cron"], tz)
     _scheduler.add_job(
         _fire_task, trigger, args=[task["id"]], id=job_id, replace_existing=True
     )
@@ -213,7 +272,11 @@ def _sync_cron_jobs():
                     pass
     with scheduled_tasks_lock:
         for task in _load_tasks()["tasks"]:
-            _add_cron_job(task)
+            try:
+                _add_cron_job(task)
+            except Exception:
+                # One bad stored task mustn't stop the others (or startup).
+                logger.exception("Scheduled task %s: couldn't schedule cron %r", task.get("id"), task.get("cron"))
 
 
 # Runs each fired task's real agent turn off of APScheduler's own worker

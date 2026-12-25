@@ -1469,8 +1469,11 @@ def create_scheduled_task_tool(ctx: RunContext[AgentDeps], prompt: str, cron: st
             that a task with `until` always expires (30 days by default).
     """
     from agent.scheduler import create_scheduled_task
+    from agent.turn_guard import standing_task_refusal
     from agent.user_timezone import timezone_of
 
+    if refused := standing_task_refusal(ctx.deps, "a scheduled task"):
+        return refused
     if not timezone.strip():
         timezone = timezone_of(ctx.deps.on_behalf_of or ctx.deps.user_id, ctx.deps.client) or "UTC"
     result = create_scheduled_task(
@@ -1569,8 +1572,11 @@ def create_trigger_tool(ctx: RunContext[AgentDeps], message_link: str, kind: str
             empty counts every reaction.
     """
     from agent.triggers import create
+    from agent.turn_guard import standing_task_refusal
     from agent.usage_budget import person_of
 
+    if refused := standing_task_refusal(ctx.deps, "a trigger"):
+        return refused
     return create(person_of(ctx.deps), ctx.deps.channel_id, ctx.deps.thread_ts, message_link, kind, count,
                   prompt, emoji)
 
