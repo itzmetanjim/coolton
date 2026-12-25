@@ -534,29 +534,31 @@ def run_agent_turn(
             client=client, logger=logger, channel_id=channel_id, thread_ts=thread_ts, say=say,
             say_stream=say_stream, surface=surface, user_token=user_token,
             owner=on_behalf_of or ("" if user_id == AUTOMATED_USER_ID else user_id),
-            stopped=outcome == "stopped", depth=_stranded_recursion_depth,
+            since=run_started_at, depth=_stranded_recursion_depth,
         )
     return outcome
 
 
 def _answer_stranded(*, client, logger, channel_id: str, thread_ts: str, say, say_stream, surface,
-                     user_token, owner: str, stopped: bool, depth: int) -> None:
+                     user_token, owner: str, since: float, depth: int) -> None:
     """Give what's left in the thread's steering queue a turn: the first sender's messages
     (one turn's worth); that turn's own end picks up the rest the same way. `owner` is the
     person the ending turn was for, the fallback owner of a system note that names none.
 
-    Not what was queued before a !stop that ended the turn: the stop was meant for it too.
+    Not what was queued before a !stop sent since `since` (when the ending turn, or the
+    reservation for one, started): the stop was meant for it too, whether it halted the
+    run, came while the reply was being saved, or came before a held turn ever started.
     A person's messages are first given to private_hooks.hold_turn, like any message that
     would start a turn (steering skips it only because it joins a turn already going). A
     system note (a job, wait or subagent ending; user_id "") runs as an automated turn for
     its owner, as agent.background_jobs_poller's wake does, and is dropped with no owner."""
     from agent.background_jobs_poller import AUTOMATED_USER_ID
     from agent.steering_store import clear_steering_messages, drop_queued_before, take_next_sender_messages
+    from agent.stop_store import stopped_at
 
-    if stopped:
-        from agent.stop_store import stopped_at
-        stop_time = stopped_at(channel_id, thread_ts)
-        if stop_time is not None and (dropped := drop_queued_before(channel_id, thread_ts, stop_time)):
+    stop_time = stopped_at(channel_id, thread_ts)
+    if stop_time is not None and stop_time > since:
+        if (dropped := drop_queued_before(channel_id, thread_ts, stop_time)):
             logger.info("Dropped %d message(s) queued before the !stop in %s/%s", dropped, channel_id, thread_ts)
     is_slack = surface is None or getattr(surface, "name", "slack") == "slack"
     while stranded := take_next_sender_messages(channel_id, thread_ts):
@@ -620,7 +622,7 @@ def release_reservation(*, client, logger, channel_id: str, thread_ts: str, rese
     if mark_run_finished(channel_id, thread_ts, reserved_at):
         _answer_stranded(client=client, logger=logger, channel_id=channel_id, thread_ts=thread_ts, say=say,
                          say_stream=say_stream, surface=None, user_token=user_token, owner="",
-                         stopped=False, depth=0)
+                         since=reserved_at, depth=0)
 
 
 _RESUME_NOTICE = "_coolton restarted mid-response, picking up where it left off..._"

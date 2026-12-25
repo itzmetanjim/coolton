@@ -21,6 +21,8 @@ def _clean_threads():
         active_runs._active_since.pop(key, None)
     clear_steering_messages("C1", "1.1")
     clear_steering_messages("D1", "1.0")
+    from agent import stop_store
+    stop_store._stop_times.pop(("C1", "1.1"), None)
 
 
 def _wait_for(calls):
@@ -132,6 +134,42 @@ def test_stop_drops_what_was_queued_before_it_but_answers_what_came_after(mocks)
     _run_turn(mocks, text="do X")
 
     assert [c.args[0] for c in turn.run_agent.call_args_list] == ["do X", "now do Z instead"]
+
+
+def test_stop_before_a_held_turn_started_drops_what_was_steered_into_it(mocks):
+    """The handler's turn never ran (private_hooks held it), so no run ended 'stopped':
+    a !stop sent after a message was steered into its reservation still covers that message."""
+    from agent import stop_store
+
+    reserved_at = shared.steer_or_reserve(mocks.client, mocks.logger, "C1", "1.1", "first", "U1", "1.2")
+    shared.steer_or_reserve(mocks.client, mocks.logger, "C1", "1.1", "also do Y", "U2", "1.3")
+    time.sleep(0.01)
+    stop_store.request_stop("C1", "1.1")
+    time.sleep(0.01)
+    shared.steer_or_reserve(mocks.client, mocks.logger, "C1", "1.1", "now do Z instead", "U2", "1.4")
+
+    turn.release_reservation(client=mocks.client, logger=mocks.logger, channel_id="C1", thread_ts="1.1",
+                             reserved_at=reserved_at, say=mocks.say, say_stream=mocks.say_stream)
+
+    assert [c.args[0] for c in turn.run_agent.call_args_list] == ["now do Z instead"]
+
+
+def test_stop_while_the_reply_was_being_saved_drops_what_was_queued_before_it(mocks, monkeypatch):
+    """A !stop after the reply went out (during history saving) doesn't end the run
+    'stopped', but the message queued just before it was still meant to be stopped."""
+    from agent import stop_store
+
+    def observe(messages, deps):
+        queue_steering_message("C1", "1.1", "also do Y", "U1", "112.000")
+        time.sleep(0.01)
+        stop_store.request_stop("C1", "1.1")
+        return messages
+
+    import agent.observational_memory as om
+    monkeypatch.setattr(om, "maybe_observe", observe)
+    _run_turn(mocks, text="do X")
+
+    assert [c.args[0] for c in turn.run_agent.call_args_list] == ["do X"]
 
 
 # --- directives ------------------------------------------------------------------------
