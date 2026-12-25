@@ -56,6 +56,18 @@ class WebSurface:
         })
         return f"Success: embed posted to conversation {self.conversation_id}"
 
+    def post_credentials_request(self, request_id: str, credentials: list[tuple[str, str]], reason: str) -> None:
+        """A form for the credentials coolton asked for (agent.credentials_request); the
+        values go to POST /api/conversations/{id}/credentials/{request_id}, never into the log."""
+        self._append({
+            "type": "credentials_request", "request_id": request_id, "reason": reason,
+            "credentials": [{"name": name, "description": desc} for name, desc in credentials],
+        })
+
+    def credentials_answered(self, request_id: str, provided: list[str], declined: list[str], withdrawn: bool) -> None:
+        self._append({"type": "credentials_answered", "request_id": request_id, "provided": provided,
+                      "declined": declined, "withdrawn": withdrawn})
+
     def post_card(self, blocks: list, text: str) -> str:
         # web/static/app.js draws the same blocks (charts and tables included).
         from agent.tools.json_render_card import redacted

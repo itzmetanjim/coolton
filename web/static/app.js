@@ -652,6 +652,8 @@
       case 'turn_end': return endTurn(ev, opts);
       case 'reaction': return handleReaction(ev);
       case 'policy_prompt': return renderPolicyPrompt(ev);
+      case 'credentials_request': return renderCredentialsRequest(ev);
+      case 'credentials_answered': return markCredentialsAnswered(ev);
       default: return;
     }
   }
@@ -1912,6 +1914,102 @@
     };
     join.addEventListener('click', () => optIn(true));
     noJoin.addEventListener('click', () => optIn(false));
+  }
+
+  // --- a credentials request (agent.credentials_request): the values go straight to the
+  // server, which puts them in the sandbox; they're never in the conversation's log ------
+
+  function renderCredentialsRequest(ev) {
+    const turn = ensureTurn();
+    const card = el('form', 'policy-card credentials-card');
+    card.dataset.requestId = ev.request_id || '';
+    card.appendChild(el('p', 'credentials-title', 'Coolton has requested the following credentials:'));
+    if (ev.reason) card.appendChild(el('p', 'credentials-reason', ev.reason));
+    const inputs = [];
+    (ev.credentials || []).forEach((c) => {
+      const row = el('label', 'credentials-field');
+      const name = el('code', 'credentials-name', c.name || '');
+      const input = document.createElement('input');
+      input.type = 'password';
+      input.autocomplete = 'off';
+      input.spellcheck = false;
+      input.maxLength = 3000;
+      input.className = 'credentials-input';
+      input.dataset.name = c.name || '';
+      input.placeholder = 'leave empty to decline';
+      row.appendChild(name);
+      if (c.description) row.appendChild(el('span', 'credentials-desc', c.description));
+      row.appendChild(input);
+      card.appendChild(row);
+      inputs.push(input);
+    });
+    card.appendChild(el('p', 'credentials-note',
+      "What you enter goes straight into this conversation's sandbox: coolton's AI never sees the values."));
+    const actions = el('div', 'policy-actions');
+    const save = el('button', 'btn btn-primary', 'Save credentials');
+    save.type = 'submit';
+    const decline = el('button', 'btn', 'Decline all');
+    decline.type = 'button';
+    actions.append(save, decline);
+    const status = el('p', 'policy-status');
+    status.setAttribute('role', 'status');
+    card.append(actions, status);
+    turn.querySelector('.turn-content').appendChild(card);
+
+    const send = async (payload, busyText) => {
+      save.disabled = decline.disabled = true;
+      inputs.forEach((i) => { i.disabled = true; });
+      status.textContent = busyText;
+      try {
+        const resp = await api(`/api/conversations/${encodeURIComponent(currentConversationId)}` +
+          `/credentials/${encodeURIComponent(card.dataset.requestId)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (resp.status === 409) {
+          finishCredentials(card, 'This request has already ended.');
+          return;
+        }
+        if (!resp.ok) {
+          const detail = await resp.json().catch(() => ({}));
+          throw new Error(detail.detail || `HTTP ${resp.status}`);
+        }
+        inputs.forEach((i) => { i.value = ''; });
+      } catch (err) {
+        console.error('Credentials request failed', err);
+        save.disabled = decline.disabled = false;
+        inputs.forEach((i) => { i.disabled = false; });
+        status.textContent = `Not saved: ${err.message}. Try again.`;
+      }
+    };
+    card.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const values = {};
+      inputs.forEach((i) => { if (i.value.trim()) values[i.dataset.name] = i.value; });
+      send({ values }, 'Saving…');
+    });
+    decline.addEventListener('click', () => send({ decline: true }, 'Declining…'));
+  }
+
+  function finishCredentials(card, text) {
+    card.classList.add('done');
+    card.querySelectorAll('input').forEach((i) => { i.value = ''; });
+    card.querySelectorAll('button, input').forEach((n) => { n.disabled = true; });
+    card.querySelector('.policy-status').textContent = text;
+  }
+
+  function markCredentialsAnswered(ev) {
+    const card = [...transcriptEl.querySelectorAll('.credentials-card')]
+      .find((c) => c.dataset.requestId === ev.request_id);
+    if (!card) return;
+    const names = (list) => (list || []).join(', ');
+    let text;
+    if (ev.withdrawn) text = 'No answer in time, so coolton withdrew the request.';
+    else if ((ev.provided || []).length) {
+      text = `Saved ${names(ev.provided)} for coolton.` + ((ev.declined || []).length ? ` Declined ${names(ev.declined)}.` : '');
+    } else text = 'You declined the request.';
+    finishCredentials(card, text);
   }
 
   function markPolicyDone(card) {

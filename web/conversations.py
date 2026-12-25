@@ -140,6 +140,37 @@ def send_message_route(conversation_id: str, body: SendMessageBody, request: Req
     return {"ok": True}
 
 
+class CredentialsBody(BaseModel):
+    values: dict[str, str] = {}
+    decline: bool = False
+
+
+@router.post("/api/conversations/{conversation_id}/credentials/{request_id}")
+def credentials_route(conversation_id: str, request_id: str, body: CredentialsBody, request: Request):
+    """The owner's answer to a credentials request coolton made in this conversation
+    (agent.credentials_request). The values go into the sandbox; nothing is logged."""
+    owner_id = _require_owner(request, conversation_id)
+    from agent import credentials_request as creds
+    from web.runner import WEB_CHANNEL_ID
+
+    pending = creds.get(request_id)
+    if (pending is None or pending["result"] is not None or pending["user_id"] != owner_id
+            or pending["channel_id"] != WEB_CHANNEL_ID or pending["thread_ts"] != conversation_id):
+        raise HTTPException(409, "This credentials request has already ended")
+    if body.decline:
+        creds.decline(request_id)
+        return {"ok": True}
+    asked = {name for name, _ in pending["credentials"]}
+    values = {name: value.strip() for name, value in body.values.items()
+              if name in asked and isinstance(value, str) and value.strip()}
+    if any(len(v) > creds.MAX_VALUE_CHARS for v in values.values()):
+        raise HTTPException(400, "A value is too long")
+    error = creds.submit(request_id, values)
+    if error:
+        raise HTTPException(502, error)
+    return {"ok": True}
+
+
 @router.post("/api/conversations/{conversation_id}/stop")
 def stop_route(conversation_id: str, request: Request):
     _require_owner(request, conversation_id)

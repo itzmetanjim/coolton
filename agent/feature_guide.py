@@ -439,7 +439,7 @@ FEATURES: tuple[Feature, ...] = (
         "- Fill in any of them, or click \"Decline all\".\n"
         "- Anyone coolton works for in that thread can use its sandbox, so only give credentials you're "
         "fine with being used there.\n"
-        "- Slack only for now.",
+        "- In the web UI the form shows up right in the conversation.",
         tip="Need coolton to use an API key? It asks for it privately, so you never paste a secret into the chat.",
         tools=("request_credentials_tool",),
     ),

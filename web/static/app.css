@@ -835,6 +835,16 @@ body.trace-compact .turn.steps-collapsed .spine-compact { display: none; }
 .policy-status:empty { display: none; }
 .policy-card.done { border-color: var(--green-mid); }
 .policy-card.done .policy-status { color: var(--green-live); }
+.credentials-card p { margin: 0 0 8px; }
+.credentials-title { font-weight: 600; }
+.credentials-reason, .credentials-note { font-size: 13px; color: var(--bone-2); }
+.credentials-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; margin: 0 0 10px; }
+.credentials-desc { font-size: 13px; color: var(--bone-2); }
+.credentials-input {
+  font: inherit; font-size: 14px; padding: 6px 8px; border-radius: 5px;
+  border: 1px solid var(--line-lit); background: var(--ground); color: var(--bone);
+}
+.credentials-input:focus-visible { outline: 2px solid var(--green-mid); outline-offset: 1px; }
 
 /* ---------------------------------------------------------------------- */
 /* Settings: a header bar, a nav of icon + label (grouped, searchable), and */

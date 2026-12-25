@@ -176,3 +176,86 @@ def test_a_stopped_turn_withdraws_the_request(sandbox, monkeypatch):
     assert "withdrawn" in result and creds._pending == {}
     token = _button(ctx.deps.client.chat_postEphemeral.call_args.kwargs, creds.OPEN_ACTION)["value"]
     assert creds.check_token(token, OWNER) is None  # the button now says it has ended
+
+
+# --- the web UI ------------------------------------------------------------------------------
+
+@pytest.fixture
+def web(monkeypatch, tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from web import conversation_log as log
+    from web import conversations
+
+    monkeypatch.setattr(log, "STORE_DIR", str(tmp_path / "web_conversations"))
+    log._locks.clear()
+    log._last_seq.clear()
+    signed_in = {"id": OWNER}
+    monkeypatch.setattr(conversations, "require_slack_id", lambda request: signed_in["id"])
+    app = FastAPI()
+    app.include_router(conversations.router)
+    return SimpleNamespace(client=TestClient(app), log=log, signed_in=signed_in)
+
+
+def _web_ctx(conversation_id):
+    from agent.surfaces.web import WebSurface
+
+    ctx = _ctx()
+    ctx.deps.channel_id, ctx.deps.thread_ts = "web", conversation_id
+    ctx.deps.surface = WebSurface(conversation_id, OWNER)
+    return ctx
+
+
+def _run_web_tool(ctx, web, answer):
+    import importlib
+
+    agent_mod = importlib.import_module("agent.agent")
+    out = {}
+    t = threading.Thread(target=lambda: out.update(result=agent_mod.request_credentials_tool(ctx, ASK)))
+    t.start()
+    cid = ctx.deps.thread_ts
+    for _ in range(200):
+        asked = [e for e in web.log.read_events(cid) if e["type"] == "credentials_request"]
+        if asked:
+            break
+        time.sleep(0.01)
+    answer(asked[0])
+    t.join(5)
+    assert not t.is_alive()
+    return out["result"]
+
+
+def test_the_web_form_saves_into_the_sandbox_and_never_logs_values(sandbox, web):
+    cid = web.log.create_conversation(OWNER, "x")
+    secret = "xoxb-web-0000000000-secret"
+    replies = {}
+
+    def answer(ev):
+        assert [c["name"] for c in ev["credentials"]] == ["SLACK_BOT_TOKEN", "SLACK_USER_TOKEN"]
+        url = f"/api/conversations/{cid}/credentials/{ev['request_id']}"
+        web.signed_in["id"] = "U0STRANGER"  # not their conversation
+        replies["stranger"] = web.client.post(url, json={"values": {"SLACK_BOT_TOKEN": "xoxb-not-theirs-0000"}})
+        web.signed_in["id"] = OWNER
+        replies["owner"] = web.client.post(url, json={"values": {"SLACK_BOT_TOKEN": secret, "NOT_ASKED": "zzzzzzzzzzzzzzz"}})
+        replies["again"] = web.client.post(url, json={"decline": True})
+
+    result = _run_web_tool(_web_ctx(cid), web, answer)
+
+    assert replies["stranger"].status_code == 404
+    assert replies["owner"].status_code == 200
+    assert replies["again"].status_code == 409
+    assert "provided SLACK_BOT_TOKEN" in result and secret not in result
+    assert sandbox.files.data[creds.CREDENTIALS_FILE].decode() == f"export SLACK_BOT_TOKEN={secret}\n"
+    events = web.log.read_events(cid)
+    assert secret not in str(events)
+    done = [e for e in events if e["type"] == "credentials_answered"]
+    assert done and done[0]["provided"] == ["SLACK_BOT_TOKEN"] and not done[0]["withdrawn"]
+
+
+def test_declining_on_the_web(sandbox, web):
+    cid = web.log.create_conversation(OWNER, "x")
+    result = _run_web_tool(_web_ctx(cid), web, lambda ev: web.client.post(
+        f"/api/conversations/{cid}/credentials/{ev['request_id']}", json={"decline": True}))
+    assert "declined SLACK_BOT_TOKEN, SLACK_USER_TOKEN" in result
+    assert creds.CREDENTIALS_FILE not in sandbox.files.data

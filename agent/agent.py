@@ -1143,8 +1143,6 @@ def request_credentials_tool(ctx: RunContext[AgentDeps], credentials: list[Crede
     /home/user/.coolton/credentials.env in this thread's sandbox: run `set -a; . ~/.coolton/credentials.env; set +a`
     (or `source` it) in the same command that needs them. Never print, echo or cat them, and
     never put them in files, commits or messages; they're redacted from your output anyway.
-    Slack only (not in the web UI).
-
     Args:
         credentials: What you need, at most 10, each with `name` (an environment variable name
             in capitals, e.g. "OPENAI_API_KEY") and `description` (what it is, e.g.
@@ -1158,8 +1156,8 @@ def request_credentials_tool(ctx: RunContext[AgentDeps], credentials: list[Crede
     from agent.turn_guard import guard_of
 
     channel_id, thread_ts = ctx.deps.channel_id, ctx.deps.thread_ts
-    if isinstance(_surface(ctx.deps), WebSurface):
-        return "Error: credential requests only work in Slack, not the web UI."
+    surface = _surface(ctx.deps)
+    web = isinstance(surface, WebSurface)
     if not os.environ.get("E2B_API_KEY"):
         return "Error: E2B_API_KEY not configured, so there's no sandbox to put credentials in."
     from agent.background_jobs_poller import AUTOMATED_USER_ID
@@ -1179,14 +1177,24 @@ def request_credentials_tool(ctx: RunContext[AgentDeps], credentials: list[Crede
         return f"Error: {error}."
     request_id = creds.create(channel_id, thread_ts, person, asked, " ".join((reason or "").split())[:200])
     try:
-        ctx.deps.client.chat_postEphemeral(channel=channel_id, user=person, thread_ts=thread_ts or None,
-                                           text=creds.prompt_text(request_id), blocks=creds.prompt_blocks(request_id))
+        if web:  # a web conversation is only its owner's: the form goes right in it
+            surface.post_credentials_request(request_id, asked, creds.get(request_id)["reason"])
+        else:
+            ctx.deps.client.chat_postEphemeral(channel=channel_id, user=person, thread_ts=thread_ts or None,
+                                               text=creds.prompt_text(request_id),
+                                               blocks=creds.prompt_blocks(request_id))
     except Exception as e:
         creds.decline(request_id)
         creds.wait_for(request_id, lambda: True, timeout=0)
         return f"Error sending the request: {e}"
     run_started_at = getattr(ctx.deps, "run_started_at", 0.0)
     result = creds.wait_for(request_id, lambda: stop_requested_for(channel_id, thread_ts, run_started_at))
+    if web:  # the form shows how it ended, also after a reload
+        try:
+            surface.credentials_answered(request_id, (result or {}).get("provided", []),
+                                         (result or {}).get("declined", []), result is None)
+        except Exception:
+            logger.exception("Couldn't close the web credentials form %s", request_id)
     if result is None:
         return (f"<@{person}> didn't answer within {creds.WAIT_SECONDS // 60} minutes (or the turn was stopped), "
                 "so the request was withdrawn. Ask them in the thread whether they still want to give them.")
