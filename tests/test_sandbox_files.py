@@ -295,3 +295,53 @@ def test_glob_absolute_pattern_is_not_joined_with_path(sandbox_env):
 def test_glob_no_matches(sandbox_env):
     sandbox_env(canned=[("python3", SimpleNamespace(stdout="", stderr="", exit_code=0))])
     assert sf.list_sandbox_files("C1", "1.1") == "No files found."
+
+
+def _never_read_whole(fake):
+    """Records whole reads (an error raised here would just be reported as one)."""
+    fake.whole_reads = []
+
+    def read(path, format="text"):
+        fake.whole_reads.append(path)
+        return "x" * 100
+    fake.files.read = read
+
+
+def test_a_link_is_read_a_range_at_a_time_not_whole(sandbox_env):
+    """get_info describes the link (its size is the target path's length), not the 5 GB
+    file behind it, so the link was read whole."""
+    from e2b import FileType
+
+    fake = sandbox_env(files={"/home/user/x": ""}, canned=[
+        ("sed -n", SimpleNamespace(stdout="9\n---coolton-range---\nfirst\n", stderr="", exit_code=0)),
+    ])
+    fake.files.get_info = lambda path: SimpleNamespace(size=24, type=FileType.FILE,
+                                                       symlink_target="/home/user/big5GB.log")
+    _never_read_whole(fake)
+    result = sf.read_sandbox_file("C1", "1.1", "/home/user/x")
+    assert fake.whole_reads == []
+    assert "     1\tfirst" in result
+    assert "sed -n" in fake.commands.last_cmd
+
+
+def test_device_files_are_refused(sandbox_env):
+    from e2b import FileType
+
+    fake = sandbox_env(files={"/dev/zero": ""})
+    fake.files.get_info = lambda path: SimpleNamespace(size=0, type=FileType.FILE, symlink_target=None)
+    _never_read_whole(fake)
+    assert sf.read_sandbox_file("C1", "1.1", "/dev/zero").startswith("Error")
+    assert sf.read_sandbox_file("C1", "1.1", "/home/../dev/zero").startswith("Error")
+    assert fake.commands.calls == [] and fake.whole_reads == []
+
+
+def test_a_file_that_grew_past_the_limit_after_the_check_is_read_a_range_at_a_time(sandbox_env):
+    fake = sandbox_env(files={"/f.log": "small"}, canned=[
+        ("sed -n", SimpleNamespace(stdout="3\n---coolton-range---\nhead line\n", stderr="", exit_code=0)),
+    ])
+    fake.files.store["/f.log"] = "x" * (sf._READ_WHOLE_MAX_BYTES + 1)  # after get_info said "small"
+    real_get_info = fake.files.get_info
+    fake.files.get_info = lambda path: SimpleNamespace(**{**vars(real_get_info(path)), "size": 5})
+    result = sf.read_sandbox_file("C1", "1.1", "/f.log")
+    assert "head line" in result
+    assert "x" * 100 not in result

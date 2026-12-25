@@ -22,10 +22,12 @@ same way:
   TOKEN_REFRESH_AFTER_SECONDS old; the proxy expires tokens on its own.
 """
 
+import functools
 import logging
 import os
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from types import SimpleNamespace
 
@@ -139,6 +141,28 @@ def run_command(sandbox, command: str, **kwargs):
         return e
 
 
+# The most of each output stream a command whose output size isn't bounded by itself
+# (a model-written program, opencode) hands back. E2B buffers all of a command's output
+# in this process before returning it, so `yes` in a sandbox would otherwise fill
+# coolton's memory and take it down for everyone.
+CAPPED_OUTPUT_BYTES = 1_000_000
+
+
+def cap_output(command: str, limit: int = CAPPED_OUTPUT_BYTES) -> str:
+    """`command` with its stdout and stderr each cut to their last `limit` bytes inside
+    the sandbox (and a note on stderr when they were). Its exit code is kept."""
+    out = f"/tmp/.coolton_out_{uuid.uuid4().hex}"
+    return "\n".join([
+        "(",
+        command,
+        f') >{out}.o 2>{out}.e; c=$?',
+        f'tail -c {limit} {out}.o; tail -c {limit} {out}.e >&2',
+        f'for n in $(stat -c %s {out}.o {out}.e); do [ "$n" -gt {limit} ] && '
+        f'{{ echo; echo "(output cut to its last {limit} bytes)"; }} >&2 && break; done',
+        f'rm -f {out}.o {out}.e; exit $c',
+    ])
+
+
 def connect_sandbox(sandbox_id: str):
     """Connect to (resuming if paused) a stored sandbox, extending its lifetime."""
     return Sandbox.connect(sandbox_id, timeout=SANDBOX_TIMEOUT_SECONDS)
@@ -211,6 +235,15 @@ def _is_stale_sandbox_error(e: Exception) -> bool:
     return any(marker in msg for marker in _STALE_SANDBOX_MARKERS)
 
 
+def _forget_running(channel_id: str, thread_ts: str) -> None:
+    """The thread's sandbox is gone: stop counting it as running, and charging for it."""
+    from agent import usage_budget
+
+    with _running_lock:
+        _running.discard((channel_id, thread_ts))
+    usage_budget.sandbox_stopped(channel_id, thread_ts)
+
+
 def _recycle_dead_sandbox(channel_id: str, thread_ts: str, sandbox_id: str, error: Exception) -> None:
     logger.warning(f"stored sandbox {sandbox_id} is dead ({error}); recreating")
     try:
@@ -218,6 +251,7 @@ def _recycle_dead_sandbox(channel_id: str, thread_ts: str, sandbox_id: str, erro
     except Exception:
         pass
     delete_thread_sandbox_id(channel_id, thread_ts)
+    _forget_running(channel_id, thread_ts)
     # This sandbox is gone for good — its github_proxy tokens (github_proxy.py's
     # allowlist maps them to the real PAT until they expire) must not keep working
     # after the sandbox they were issued for no longer exists.
@@ -241,6 +275,7 @@ def kill_thread_sandbox(channel_id: str, thread_ts: str) -> None:
     except Exception:
         logger.warning("Failed to kill sandbox %s for %s/%s", sandbox_id, channel_id, thread_ts, exc_info=True)
     delete_thread_sandbox_id(channel_id, thread_ts)
+    _forget_running(channel_id, thread_ts)
     _forget_proxy_tokens(sandbox_id)
 
 
@@ -277,6 +312,34 @@ def pause_if_running(channel_id: str, thread_ts: str) -> bool:
     return running and pause_if_idle(channel_id, thread_ts)
 
 
+def held_open(channel_id: str, thread_ts: str) -> bool:
+    """A person has control of the desktop, or a countdown that holds the sandbox open (a
+    live stream) is running: then only human control's end, that countdown or the end of
+    the turn (which cancels it) pauses the sandbox, never another call finishing."""
+    from agent import sandbox_keepalive
+    from agent.tools import human_control
+
+    return human_control.active(channel_id, thread_ts) or sandbox_keepalive.holding(channel_id, thread_ts)
+
+
+def holds_sandbox(func):
+    """For a tool taking (channel_id, thread_ts, ...) or a RunContext: marks the thread's
+    sandbox in use while it runs, so another call finishing (a parallel command, the
+    background-job poller) doesn't pause it mid-use. It pauses nothing itself; the end
+    of the turn does, as before."""
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        first = args[0] if args else None
+        if hasattr(first, "deps"):
+            key = (first.deps.channel_id, first.deps.thread_ts)
+        else:
+            key = (args[0], args[1]) if len(args) > 1 else (kwargs["channel_id"], kwargs["thread_ts"])
+        with sandbox_use(*key) as use:
+            use.pause = False
+            return func(*args, **kwargs)
+    return wrapper
+
+
 @contextmanager
 def sandbox_use(channel_id: str, thread_ts: str):
     """Mark this thread's sandbox in use for the block. Set `.sandbox` on the yielded
@@ -295,7 +358,7 @@ def sandbox_use(channel_id: str, thread_ts: str):
                 _in_use[key] = left
             else:
                 _in_use.pop(key, None)
-            if not left and use.pause and use.sandbox is not None:
+            if not left and use.pause and use.sandbox is not None and not held_open(channel_id, thread_ts):
                 _pause_quietly(use.sandbox, channel_id, thread_ts)
 
 
@@ -309,9 +372,9 @@ def while_idle(channel_id: str, thread_ts: str):
 
 def pause_if_idle(channel_id: str, thread_ts: str, sandbox=None) -> bool:
     """Pause the thread's sandbox (`sandbox`, or the stored one) unless a call is still
-    using it. Returns whether it was paused."""
+    using it or it's held open (held_open). Returns whether it was paused."""
     with while_idle(channel_id, thread_ts) as idle:
-        if not idle:
+        if not idle or held_open(channel_id, thread_ts):
             return False
         if sandbox is None:
             sandbox_id = get_thread_sandbox_id(channel_id, thread_ts)
@@ -326,18 +389,31 @@ def pause_if_idle(channel_id: str, thread_ts: str, sandbox=None) -> bool:
         return True
 
 
-def get_or_create_sandbox(channel_id: str, thread_ts: str):
+class SandboxGone(RuntimeError):
+    """The thread has no live sandbox (none stored, or E2B recycled it) and none was made."""
+
+
+def get_live_sandbox(channel_id: str, thread_ts: str):
+    """get_or_create_sandbox for a caller that only wants the thread's existing sandbox
+    (the background-job poller: a job can't be in a new one). Raises SandboxGone."""
+    return get_or_create_sandbox(channel_id, thread_ts, create=False)
+
+
+def get_or_create_sandbox(channel_id: str, thread_ts: str, create: bool = True):
     """Return (sandbox, proxy_info) for this thread, guaranteed to be alive.
 
     If the thread has no stored sandbox, one is created and provisioned. If the stored
     id points at a sandbox E2B already recycled, that id is dropped and a fresh
-    provisioned sandbox is created instead. One call at a time per thread, so two
-    parallel calls never create two sandboxes.
+    provisioned sandbox is created instead (with create=False, SandboxGone is raised
+    in both cases). One call at a time per thread, so two parallel calls never create
+    two sandboxes.
     """
     from agent import usage_budget
 
     with _running_lock:
         already_running = (channel_id, thread_ts) in _running
+    if already_running and usage_budget.sandbox_lapsed(channel_id, thread_ts):
+        already_running = False  # E2B paused it on its own since (coolton's pause failed)
     if not already_running:
         # A person whose sandbox time for today is used up can't start it again
         # (agent.usage_budget); one already running keeps going.
@@ -345,14 +421,14 @@ def get_or_create_sandbox(channel_id: str, thread_ts: str):
         if refusal:
             raise RuntimeError(refusal)
     with _thread_lock(channel_id, thread_ts):
-        sandbox, proxy_info = _get_or_create_sandbox(channel_id, thread_ts)
+        sandbox, proxy_info = _get_or_create_sandbox(channel_id, thread_ts, create)
     with _running_lock:
         _running.add((channel_id, thread_ts))
     usage_budget.sandbox_started(channel_id, thread_ts)
     return sandbox, proxy_info
 
 
-def _get_or_create_sandbox(channel_id: str, thread_ts: str):
+def _get_or_create_sandbox(channel_id: str, thread_ts: str, create: bool = True):
     sandbox_id = get_thread_sandbox_id(channel_id, thread_ts)
     if sandbox_id:
         try:
@@ -374,6 +450,8 @@ def _get_or_create_sandbox(channel_id: str, thread_ts: str):
                 raise
             _recycle_dead_sandbox(channel_id, thread_ts, sandbox_id, e)
             sandbox_id = None
+    if not create:
+        raise SandboxGone("this thread's sandbox is gone (E2B recycled it, or it never had one)")
     sandbox = Sandbox.create(
         _sandbox_template_id(), timeout=SANDBOX_TIMEOUT_SECONDS, lifecycle={"on_timeout": "pause"},
     )

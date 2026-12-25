@@ -83,7 +83,7 @@ def test_starting_a_sandbox_is_refused_when_the_payer_is_out_but_a_running_one_c
     from agent import sandbox_helpers
 
     made = []
-    monkeypatch.setattr(sandbox_helpers, "_get_or_create_sandbox", lambda c, t: made.append(1) or ("sb", {}))
+    monkeypatch.setattr(sandbox_helpers, "_get_or_create_sandbox", lambda c, t, create=True: made.append(1) or ("sb", {}))
     ub.record_sandbox("U1", 11 * 60)
     ub.set_sandbox_payer("C1", "1.1", "U1")
     with pytest.raises(RuntimeError, match="sandbox time"):
@@ -119,3 +119,66 @@ def test_the_turn_error_text_passes_the_budget_message_through():
     from agent import turn_errors
 
     assert turn_errors.user_text(ub.OverBudget("you've used today's budget")) == ":hourglass: you've used today's budget"
+
+
+def _sandbox_turns(monkeypatch):
+    """A fake clock and sandbox, through the real get_or_create_sandbox and pause."""
+    from unittest.mock import MagicMock
+
+    from agent import sandbox_helpers
+
+    clock = [1000.0]
+    monkeypatch.setattr(ub.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(sandbox_helpers, "_running", set())
+    sandbox = MagicMock()
+    monkeypatch.setattr(sandbox_helpers, "_get_or_create_sandbox", lambda c, t, create=True: (sandbox, {}))
+    ub.set_sandbox_payer("C1", "1.1", "U1")
+    return clock, sandbox, sandbox_helpers
+
+
+def test_a_sandbox_whose_pause_failed_is_charged_only_until_e2b_paused_it(monkeypatch):
+    clock, sandbox, sandbox_helpers = _sandbox_turns(monkeypatch)
+
+    sandbox_helpers.get_or_create_sandbox("C1", "1.1")
+    clock[0] += 60
+    sandbox.pause.side_effect = RuntimeError("E2B 502")
+    sandbox_helpers.pause_if_idle("C1", "1.1", sandbox)  # fails; E2B pauses it an hour later
+
+    clock[0] += 48 * 3600  # used again two days later, for a minute
+    sandbox.pause.side_effect = None
+    sandbox_helpers.get_or_create_sandbox("C1", "1.1")
+    clock[0] += 60
+    sandbox_helpers.pause_if_idle("C1", "1.1", sandbox)
+
+    # It ran until E2B paused it, an hour after it was last connected to, then a minute.
+    assert ub.used("U1")["sandbox_seconds"] == sandbox_helpers.SANDBOX_TIMEOUT_SECONDS + 60
+
+
+def test_a_lapsed_sandbox_is_started_again_only_within_the_payers_budget(monkeypatch):
+    clock, sandbox, sandbox_helpers = _sandbox_turns(monkeypatch)
+    sandbox_helpers.get_or_create_sandbox("C1", "1.1")
+    sandbox.pause.side_effect = RuntimeError("E2B 502")
+    sandbox_helpers.pause_if_idle("C1", "1.1", sandbox)
+    clock[0] += 2 * 3600
+    ub.record_sandbox("U1", 11 * 60)  # out of sandbox time meanwhile
+
+    with pytest.raises(RuntimeError, match="sandbox time"):
+        sandbox_helpers.get_or_create_sandbox("C1", "1.1")
+
+
+def test_a_killed_sandbox_stops_being_charged(monkeypatch):
+    clock, sandbox, sandbox_helpers = _sandbox_turns(monkeypatch)
+    monkeypatch.setattr(sandbox_helpers, "get_thread_sandbox_id", lambda c, t: "sbx1")
+    monkeypatch.setattr(sandbox_helpers, "connect_sandbox", lambda sid: sandbox)
+    monkeypatch.setattr(sandbox_helpers, "delete_thread_sandbox_id", lambda c, t: None)
+    monkeypatch.setattr(sandbox_helpers, "_forget_proxy_tokens", lambda sid: None)
+
+    sandbox_helpers.get_or_create_sandbox("C1", "1.1")
+    clock[0] += 120
+    sandbox_helpers.kill_thread_sandbox("C1", "1.1")
+    clock[0] += 5 * 3600
+    sandbox_helpers.get_or_create_sandbox("C1", "1.1")  # a new one, later
+    clock[0] += 60
+    sandbox_helpers.pause_if_idle("C1", "1.1", sandbox)
+
+    assert ub.used("U1")["sandbox_seconds"] == 180

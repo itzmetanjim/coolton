@@ -10,9 +10,10 @@ which looks up the tool registered for that sandbox/thread and executes it with 
 AgentDeps, then returns the string result (or parsed JSON for the generic Slack API tools).
 
 Security:
-  * Requests must present the per-sandbox token (the same token github_proxy allowlists for
-    git traffic). The tool proxy only knows about tokens/sandboxes registered by `code_mode`
-    for this process, so a token can never be used outside its own thread's deps.
+  * Requests must present the token `code_mode` issued for that one run (github_proxy
+    allowlists it too, since it gates /agent_tools/*), never the sandbox's shared GitHub
+    proxy token. The tool proxy only knows about tokens registered by `code_mode` for this
+    process, so a token can never be used outside its own run's deps.
   * Only allowlisted tools can be called. Sandbox tools (recursion), `code_mode` itself, and
     control-flow tools (`skip`, `leave_thread_tool`, `join_thread_tool`) are excluded.
 """
@@ -21,6 +22,7 @@ import json
 import logging
 import os
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from pydantic_ai import RunContext
@@ -41,15 +43,18 @@ URL_PREFIX = "/agent_tools"
 _reg_lock = threading.Lock()
 _registrations: dict[str, dict] = {}  # token -> {sandbox_id, deps, resolver, allowlist}
 _server = None
+_clock = time.monotonic  # registrations' expiry clock (tests fake this one, not time's)
 _server_lock = threading.Lock()
 
 
-def register_sandbox(sandbox_id: str, token: str, deps, resolver, allowlist) -> None:
+def register_sandbox(sandbox_id: str, token: str, deps, resolver, allowlist,
+                     ttl_seconds: float | None = None) -> None:
     """Bind a per-sandbox token to this thread's AgentDeps + the tool resolver/allowlist.
 
     `resolver` is a callable mapping a tool name to the raw tool function (which takes
     RunContext as its first arg). Subsequent POSTs with this token call tools with a
-    fresh `RunContext(deps=...)` built from these deps.
+    fresh `RunContext(deps=...)` built from these deps. With `ttl_seconds` the token
+    stops working after that long even if nothing unregisters it.
     """
     with _reg_lock:
         _registrations[token] = {
@@ -57,6 +62,7 @@ def register_sandbox(sandbox_id: str, token: str, deps, resolver, allowlist) -> 
             "deps": deps,
             "resolver": resolver,
             "allowlist": set(allowlist),
+            "expires_at": _clock() + ttl_seconds if ttl_seconds else None,
         }
 
 
@@ -107,6 +113,9 @@ class _Handler(BaseHTTPRequestHandler):
         token = auth[7:].strip() if auth.lower().startswith("bearer ") else None
         with _reg_lock:
             reg = _registrations.get(token) if token else None
+            if reg and reg.get("expires_at") is not None and _clock() > reg["expires_at"]:
+                del _registrations[token]
+                reg = None
         if not reg or reg["sandbox_id"] != sandbox_id:
             return self._send_json(403, {"ok": False, "error": "unauthorized sandbox or token"})
         if tool_name not in reg["allowlist"]:

@@ -67,13 +67,15 @@ def _poll_one(job: dict) -> None:
     from agent.tools.sandbox_background import get_job_status
     result = get_job_status(channel_id, thread_ts, job_id, tail_lines=_POLL_TAIL_LINES)
     if isinstance(result, str):
-        # Sandbox connect error, or the job id vanished (UNKNOWN, already
-        # unregistered by get_job_status itself) — nothing more to do here.
+        # Sandbox connect error or no answer from it: the job stays registered and is
+        # checked again next tick.
         logger.info("Background job %s: %s", job_id, result)
         return
 
     status, output = result
-    if status != "RUNNING":
+    if status == "LOST":
+        _notify_lost(job, output)
+    elif status != "RUNNING":
         _notify_finished(job, output)
 
 
@@ -113,23 +115,49 @@ def _notify_finished(job: dict, output: str) -> None:
     _wake_executor.submit(_wake, channel_id, thread_ts, user_id, job_id, command, output)
 
 
+def _shown_command(job: dict) -> str:
+    command = job.get("command", "")
+    return command if len(command) <= 120 else command[:117] + "..."
+
+
 def _notify_abandoned(job: dict) -> None:
     """Tell the thread a job outlived _MAX_JOB_AGE_SECONDS: it used to be dropped without a
     word, so whoever was waiting for it never heard. A plain message, not a new turn."""
-    from agent.active_runs import is_run_active
-    from agent.steering_store import queue_steering_message
-
-    channel_id, thread_ts = job["channel_id"], job["thread_ts"]
-    command = job.get("command", "")
-    shown = command if len(command) <= 120 else command[:117] + "..."
+    shown = _shown_command(job)
     hours = _MAX_JOB_AGE_SECONDS // 3600
     text = (f":hourglass: the background job `{shown}` was still running after {hours} hours, so coolton "
             "stopped watching it, and its sandbox pauses when nothing else is using it, which freezes the job. "
             "ask coolton to check on it or start it again if you still need it.")
+    _tell_thread(job, text, f"[SYSTEM: background job `{job['job_id']}` (`{shown}`) "
+                            f"ran past {hours} hours and is no longer tracked; it'll freeze when the "
+                            "sandbox pauses.]")
+
+
+def _notify_lost(job: dict, reason: str) -> None:
+    """Tell the thread a job vanished with its sandbox. It didn't finish, so it's not
+    reported as finished, and it's a plain message, not a new turn."""
+    if job.get("user_id") and _is_banned(job["user_id"]):
+        return
+    shown = _shown_command(job)
+    text = (f":warning: the background job `{shown}` is gone: {reason[:1].lower()}{reason[1:]} "
+            "ask coolton to start it again if you still need it.")
+    _tell_thread(job, text, f"[SYSTEM: background job `{job['job_id']}` (`{shown}`) did not finish: {reason}]")
+
+
+def _is_banned(user_id: str) -> bool:
+    from agent.ban_store import is_banned
+
+    return is_banned(user_id)
+
+
+def _tell_thread(job: dict, text: str, steering_text: str) -> None:
+    """`steering_text` into the thread's running turn, else `text` posted in the thread."""
+    from agent.active_runs import is_run_active
+    from agent.steering_store import queue_steering_message
+
+    channel_id, thread_ts = job["channel_id"], job["thread_ts"]
     if is_run_active(channel_id, thread_ts):
-        queue_steering_message(channel_id, thread_ts, f"[SYSTEM: background job `{job['job_id']}` (`{shown}`) "
-                               f"ran past {hours} hours and is no longer tracked; it'll freeze when the "
-                               "sandbox pauses.]", user_id="", message_ts="")
+        queue_steering_message(channel_id, thread_ts, steering_text, user_id="", message_ts="")
         return
     try:
         from web.runner import WEB_CHANNEL_ID
@@ -143,7 +171,7 @@ def _notify_abandoned(job: dict) -> None:
             return
         WebClient(token=bot_token).chat_postMessage(channel=channel_id, thread_ts=thread_ts or None, text=text)
     except Exception:
-        logger.exception("Couldn't tell %s/%s about abandoned job %s", channel_id, thread_ts, job.get("job_id"))
+        logger.exception("Couldn't tell %s/%s about background job %s", channel_id, thread_ts, job.get("job_id"))
 
 
 def _wake(channel_id: str, thread_ts: str, user_id: str, job_id: str, command: str, output: str) -> None:

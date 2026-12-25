@@ -221,6 +221,24 @@ def summary_text(user_id: str) -> str:
 # Sandbox time: which person each running thread sandbox is charged to, and since when.
 _sandbox_payer: dict[tuple[str, str], str] = {}
 _running_since: dict[tuple[str, str], float] = {}
+# When each running sandbox was last connected to: E2B pauses it on its own
+# SANDBOX_TIMEOUT_SECONDS after that (when coolton's own pause failed, say), so it's
+# never charged past then.
+_last_connected: dict[tuple[str, str], float] = {}
+
+
+def _lapse_seconds() -> float:
+    from agent.sandbox_helpers import SANDBOX_TIMEOUT_SECONDS
+
+    return SANDBOX_TIMEOUT_SECONDS
+
+
+def sandbox_lapsed(channel_id: str, thread_ts: str) -> bool:
+    """Whether E2B has paused this thread's sandbox on its own by now, though coolton
+    still counts it as running."""
+    with _lock:
+        last = _last_connected.get((channel_id, thread_ts))
+    return last is not None and time.monotonic() - last > _lapse_seconds()
 
 
 def set_sandbox_payer(channel_id: str, thread_ts: str, user_id: str) -> None:
@@ -234,14 +252,31 @@ def sandbox_payer(channel_id: str, thread_ts: str) -> str:
 
 
 def sandbox_started(channel_id: str, thread_ts: str) -> None:
+    """The thread's sandbox was connected to (or created). One that lapsed meanwhile is
+    charged up to when E2B paused it, and its clock starts again."""
+    key = (channel_id, thread_ts)
+    now, lapse = time.monotonic(), _lapse_seconds()
+    charge = 0.0
     with _lock:
-        _running_since.setdefault((channel_id, thread_ts), time.monotonic())
+        started, last = _running_since.get(key), _last_connected.get(key)
+        if started is not None and last is not None and now - last > lapse:
+            charge, started = last + lapse - started, None
+        if started is None:
+            _running_since[key] = now
+        _last_connected[key] = now
+        payer = _sandbox_payer.get(key, "")
+    if charge > 0 and payer:
+        record_sandbox(payer, charge)
 
 
 def sandbox_stopped(channel_id: str, thread_ts: str) -> None:
     key = (channel_id, thread_ts)
     with _lock:
         started = _running_since.pop(key, None)
+        last = _last_connected.pop(key, None)
         payer = _sandbox_payer.get(key, "")
     if started is not None and payer:
-        record_sandbox(payer, time.monotonic() - started)
+        end = time.monotonic()
+        if last is not None:
+            end = min(end, last + _lapse_seconds())
+        record_sandbox(payer, max(0.0, end - started))

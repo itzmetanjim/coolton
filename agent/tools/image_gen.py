@@ -1,4 +1,6 @@
+import json
 import os
+import re
 import shlex
 import time
 import requests
@@ -213,8 +215,9 @@ def _generate_openai_compatible(api_key: str, base_url: str, model: str, prompt:
             # Someone's own endpoint (BYOK) is checked when it's saved: a redirect could then
             # send this POST (and their key) to a server inside coolton's network.
             allow_redirects=False,
+            stream=True,
         )
-        res = response.json()
+        res = _capped_json(response)
         if "data" not in res:
             return f"Image error: {res.get('error', {}).get('message', 'unknown')}"
 
@@ -267,6 +270,8 @@ def save_images_to_sandbox(sandbox, urls: list[str], batch: str = "") -> list[st
                 import base64 as b64
 
                 header, _, payload = u.partition(",")
+                if len(payload) > _MAX_IMAGE_B64_CHARS:  # decoded in coolton's own memory
+                    continue
                 content = b64.b64decode(payload)
                 name = f"coolton-image-{batch}-{i}.{_image_ext(header)}"
                 sandbox.files.write(f"/home/user/downloads/{name}", content)
@@ -289,6 +294,33 @@ def save_images_to_sandbox(sandbox, urls: list[str], batch: str = "") -> list[st
 
 
 _MAX_IMAGE_BYTES = 25 * 1024 * 1024
+_MAX_IMAGE_B64_CHARS = _MAX_IMAGE_BYTES * 4 // 3 + 4
+# The most of an image endpoint's reply that's read: four images that size as base64,
+# and room for the JSON around them. Someone's own (BYOK) endpoint can send anything, and
+# the reply is held whole in coolton's memory, shared by everyone.
+_MAX_REPLY_BYTES = 4 * _MAX_IMAGE_B64_CHARS + 1024 * 1024
+
+
+def _capped_json(response) -> dict:
+    """A streamed response's JSON, refused once its body passes _MAX_REPLY_BYTES."""
+    body = bytearray()
+    try:
+        for chunk in response.iter_content(chunk_size=1024 * 1024):
+            body += chunk
+            if len(body) > _MAX_REPLY_BYTES:
+                raise ValueError(f"the image endpoint's reply is over {_MAX_REPLY_BYTES // (1024 * 1024)} MB")
+    finally:
+        response.close()
+    return json.loads(bytes(body))
+
+
+def without_data_uris(result: str) -> str:
+    """`result` with each data: URI in it replaced by a short note: a reply with the
+    images inline can be a hundred MB, too much to hand to the model."""
+    return _DATA_URI.sub(lambda m: f"(an image of {len(m.group(0)) * 3 // 4 // 1024} KB, not shown)", result)
+
+
+_DATA_URI = re.compile(r"data:[^,\s]*,[A-Za-z0-9+/=]+")
 
 
 def _image_ext(content_type: str) -> str:

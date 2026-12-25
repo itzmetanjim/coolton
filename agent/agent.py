@@ -32,12 +32,12 @@ from agent.redact import redact as _redact, strip_secret_keys as _strip_secret_k
 from e2b import Sandbox
 from e2b.exceptions import FileNotFoundException
 from agent.sandbox_helpers import (
-    attachment_filename, get_or_create_sandbox, pause_if_running, read_capped, run_command, sandbox_use, _proxy_env,
+    attachment_filename, cap_output, get_or_create_sandbox, holds_sandbox, pause_if_running, read_capped, run_command, sandbox_use, _proxy_env,
 )
 # Re-exported for agent/kevinton.py, which imports it from here.
 from agent.sandbox_store import get_thread_sandbox_id  # noqa: F401
 from agent import sandbox_keepalive
-from agent.github_proxy_client import PUBLIC_PROXY_HOST
+from agent.github_proxy_client import PUBLIC_PROXY_HOST, issue_sandbox_token, revoke_sandbox_token
 from agent.keyed_locks import KeyedLocks
 from agent.tool_args import parse_json_object_param
 from agent.usage_budget import person_of
@@ -360,10 +360,13 @@ def _run_in_thread_sandbox(ctx: RunContext[AgentDeps], use, command: str, wait: 
         from agent.background_jobs_store import has_pending_jobs
         from agent.tools.sandbox_background import BG_JOB_KEEPALIVE_SECONDS
         has_bg_jobs = has_pending_jobs(channel_id, thread_ts)
-        if ctx.deps.sandbox_keepalive_seconds > 0 or has_bg_jobs:
+        if ctx.deps.sandbox_keepalive_seconds > 0:
             use.pause = False
             seconds = max(ctx.deps.sandbox_keepalive_seconds, BG_JOB_KEEPALIVE_SECONDS) if has_bg_jobs else ctx.deps.sandbox_keepalive_seconds
             sandbox_keepalive.arm(channel_id, thread_ts, seconds)
+        elif has_bg_jobs:  # warm, but its poller may pause it once the jobs are done
+            use.pause = False
+            sandbox_keepalive.keep_warm(channel_id, thread_ts, BG_JOB_KEEPALIVE_SECONDS)
 
 
 @agent.tool
@@ -539,6 +542,7 @@ def _code_mode_tools(excluded=None) -> tuple[list[str], dict[str, str]]:
 
 
 _code_mode_locks = KeyedLocks()
+_CODE_MODE_TIMEOUT = 600
 
 
 def _tool_resolver(tool_name: str):
@@ -591,19 +595,29 @@ def code_mode(ctx: RunContext[AgentDeps], code: str) -> str:
             use.sandbox = sandbox
 
             allowlist, signatures = _code_mode_tools(getattr(ctx.deps, "excluded_tools", None))
-            register_sandbox(sandbox.sandbox_id, proxy_info["token"], ctx.deps, _tool_resolver, allowlist)
-            sandbox.files.write("/home/user/agent_tools.py", build_sandbox_module(allowlist, signatures))
-            sandbox.files.write("/home/user/code_mode_run.py", code)
-            envs = dict(_proxy_env(proxy_info))
-            envs.update({
-                "AGENT_TOOLS_BASE": f"https://{PUBLIC_PROXY_HOST}/agent_tools",
-                "AGENT_TOOLS_TOKEN": proxy_info["token"],
-                "AGENT_TOOLS_SANDBOX": sandbox.sandbox_id,
-            })
+            # A token of its own for this one run, handed only to this run's process. The
+            # sandbox's GitHub proxy token is in every command's env, and the sandbox is
+            # shared by everyone in the thread, so tools bound to it would run as this
+            # turn's person for anyone's process. github_proxy has to know the token too
+            # (it gates /agent_tools/*), so it's issued and revoked there like any other.
+            run_token = issue_sandbox_token(sandbox.sandbox_id)
+            from agent.redact import add_runtime_secret
+
+            add_runtime_secret("SANDBOX_PROXY_TOKEN", run_token)
             try:
+                register_sandbox(sandbox.sandbox_id, run_token, ctx.deps, _tool_resolver, allowlist,
+                                 ttl_seconds=_CODE_MODE_TIMEOUT + 60)
+                sandbox.files.write("/home/user/agent_tools.py", build_sandbox_module(allowlist, signatures))
+                sandbox.files.write("/home/user/code_mode_run.py", code)
+                envs = dict(_proxy_env(proxy_info))
+                envs.update({
+                    "AGENT_TOOLS_BASE": f"https://{PUBLIC_PROXY_HOST}/agent_tools",
+                    "AGENT_TOOLS_TOKEN": run_token,
+                    "AGENT_TOOLS_SANDBOX": sandbox.sandbox_id,
+                })
                 result = run_command(
                     sandbox,
-                    "cd /home/user && python3 code_mode_run.py", timeout=600, envs=envs
+                    cap_output("cd /home/user && python3 code_mode_run.py"), timeout=_CODE_MODE_TIMEOUT, envs=envs
                 )
             finally:
                 # The tool-proxy registration only needs to live for this one run — the
@@ -615,6 +629,7 @@ def code_mode(ctx: RunContext[AgentDeps], code: str) -> str:
                 # across every code_mode call ever made. A later code_mode call on the
                 # same (paused, not killed) sandbox re-registers fresh deps anyway.
                 unregister_sandbox(sandbox.sandbox_id)
+                revoke_sandbox_token(run_token)
         output = []
         if result.stdout:
             output.append(f"STDOUT:\n{result.stdout}")
@@ -706,6 +721,7 @@ def download_slack_attachments(
 
 
 @agent.tool
+@holds_sandbox
 def download_attachments_to_sandbox(ctx: RunContext[AgentDeps]) -> str:
     """Download Slack file attachments from the current thread to sandbox's ~/attachments/."""
     channel_id = ctx.deps.channel_id
@@ -720,6 +736,7 @@ def download_attachments_to_sandbox(ctx: RunContext[AgentDeps]) -> str:
 
 
 @agent.tool
+@holds_sandbox
 def get_slack_file_tool(ctx: RunContext[AgentDeps], file: str, filename: str = "") -> str:
     """Download a Slack file (upload, snippet, image, canvas, any type) into the sandbox by file id.
 
@@ -760,6 +777,7 @@ _IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 
 
 @agent.tool
+@holds_sandbox
 def upload_file_from_sandbox(
     ctx: RunContext[AgentDeps], filepath: str, title: str = "", initial_comment: str = "",
 ) -> str:
@@ -816,6 +834,7 @@ def search_web_tool(ctx: RunContext[AgentDeps], query: str, num_results: int = 8
 
 
 @agent.tool
+@holds_sandbox
 def analyze_image_tool(ctx: RunContext[AgentDeps], image_path: str, prompt: str = "Describe this image in detail.") -> str:
     """Analyze an image using AI vision capabilities.
     
@@ -859,6 +878,7 @@ _IMAGE_MIME_BY_EXT = {
 
 
 @agent.tool
+@holds_sandbox
 def see_image_from_sandbox(ctx: RunContext[AgentDeps], path: str) -> ToolReturn[str]:
     """View an image file that is in your sandbox.
 
@@ -1232,6 +1252,7 @@ def set_sandbox_keepalive_tool(ctx: RunContext[AgentDeps], seconds: int) -> str:
 
 
 @agent.tool
+@holds_sandbox
 def generate_image_tool(
     ctx: RunContext[AgentDeps],
     prompt: str,
@@ -1277,7 +1298,7 @@ def generate_image_tool(
     if quality not in ("high", "low"):
         return f"Error: quality must be \"high\" or \"low\", got {quality!r}."
 
-    from agent.tools.image_gen import edit_images, generate_image, save_images_to_sandbox
+    from agent.tools.image_gen import edit_images, generate_image, save_images_to_sandbox, without_data_uris
 
     if reference_images:
         if len(reference_images) > 4:
@@ -1308,11 +1329,11 @@ def generate_image_tool(
         sandbox, _ = get_or_create_sandbox(ctx.deps.channel_id, ctx.deps.thread_ts)
     except Exception as e:
         logger.warning("generate_image_tool: couldn't get/create a sandbox: %s", e)
-        return result
+        return without_data_uris(result)
 
     saved = save_images_to_sandbox(sandbox, urls)
     if not saved:
-        return result
+        return without_data_uris(result)
     return (
         f"Generated {len(saved)} image(s), saved to the following files:\n"
         + "\n".join(f"- {p}" for p in saved)

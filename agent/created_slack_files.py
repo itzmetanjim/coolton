@@ -20,11 +20,40 @@ _ID_FIELD = re.compile(r"""(?:canvas_id|list_id|file_id)['"]?\s*[:=]\s*['"]?(F[A
 _ID_IN_URL = re.compile(r"/(?:docs|lists)\\?/T[A-Z0-9]+\\?/(F[A-Z0-9]{6,})")
 
 
+# How new a file has to be to count as the one a create call just made.
+_JUST_CREATED_SECONDS = 600
+
+
 def created_file_id(result) -> str | None:
-    """The new file's id in a create tool's result, whatever shape that came back in."""
+    """The new file's id in a create tool's result, whatever shape that came back in.
+
+    The result echoes what was asked for (a list's name comes before its id), so text
+    the requester chose can hold an id too: every id in it is only a candidate, and the
+    one Slack says coolton itself made in the last few minutes is it."""
     text = str(result)
-    match = _ID_FIELD.search(text) or _ID_IN_URL.search(text)
-    return match.group(1) if match else None
+    candidates = dict.fromkeys(m.group(1) for regex in (_ID_IN_URL, _ID_FIELD) for m in regex.finditer(text))
+    for file_id in candidates:
+        if _just_made_by_coolton(file_id):
+            return file_id
+    return None
+
+
+def _just_made_by_coolton(file_id: str) -> bool:
+    import os
+
+    from agent.slack_access import fetch_file_info
+
+    own = {os.environ.get("COOLTON_USER_ID"), os.environ.get("COOLTON_BOT_ID")} - {None, ""}
+    token = os.environ.get("SLACK_USER_TOKEN") or os.environ.get("SLACK_BOT_TOKEN", "")
+    if not own or not token:
+        return False
+    info, _ = fetch_file_info(file_id, token)
+    if not info or info.get("user") not in own:
+        return False
+    try:
+        return time.time() - float(info.get("created") or 0) < _JUST_CREATED_SECONDS
+    except (TypeError, ValueError):
+        return False
 
 
 def remember(file_id: str, channel_id: str, user_id: str) -> None:

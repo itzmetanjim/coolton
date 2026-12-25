@@ -1371,6 +1371,7 @@ def test_run_linux_command_backgrounds_a_command_still_running(monkeypatch):
                         lambda *a, started_at=None: (registered.append(a), started.append(started_at)))
     monkeypatch.setattr(background_jobs_store, "has_pending_jobs", lambda c, t: bool(registered))
     monkeypatch.setattr(agent_mod.sandbox_keepalive, "arm", lambda *a: None)
+    monkeypatch.setattr(agent_mod.sandbox_keepalive, "keep_warm", lambda *a: None)
     fake_commands, fake_sandbox = _fake_sandbox_recording_timeout(monkeypatch, status="RUNNING", out="step 1")
 
     from agent.tools import sandbox_background
@@ -1395,6 +1396,7 @@ def test_run_linux_command_hands_back_a_command_waiting_for_input(monkeypatch):
     monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(background_jobs_store, "register_job", lambda *a, **k: None)
     monkeypatch.setattr(agent_mod.sandbox_keepalive, "arm", lambda *a: None)
+    monkeypatch.setattr(agent_mod.sandbox_keepalive, "keep_warm", lambda *a: None)
     _fake_sandbox_recording_timeout(monkeypatch, status="INPUT", out="Continue? [y/N]")
     result = agent_mod.run_linux_command(_run_ctx(Mock()), "apt-get install foo")
     assert "waiting for input" in result and "Continue? [y/N]" in result and "background_command_input_tool" in result
@@ -1448,7 +1450,7 @@ def test_run_linux_command_stays_warm_for_a_pending_background_job(monkeypatch):
     monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     fake_commands, fake_sandbox = _fake_sandbox_recording_timeout(monkeypatch)
     armed = []
-    monkeypatch.setattr(agent_mod.sandbox_keepalive, "arm", lambda *a: armed.append(a))
+    monkeypatch.setattr(agent_mod.sandbox_keepalive, "keep_warm", lambda *a: armed.append(a))
     monkeypatch.setattr("agent.background_jobs_store.has_pending_jobs", lambda c, t: True)
     ctx = _run_ctx(Mock())
     ctx.deps.sandbox_keepalive_seconds = 0.0
@@ -1968,6 +1970,8 @@ def test_code_mode_unregisters_sandbox_after_running(monkeypatch):
     monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(agent_mod, "start_tool_proxy", lambda: None)
     monkeypatch.setattr(agent_mod, "register_sandbox", lambda *a, **k: None)
+    monkeypatch.setattr(agent_mod, "issue_sandbox_token", lambda sid: "run-token")
+    monkeypatch.setattr(agent_mod, "revoke_sandbox_token", lambda tok: None)
     calls = []
     monkeypatch.setattr(agent_mod, "unregister_sandbox", lambda sid: calls.append(sid))
 
@@ -2009,6 +2013,8 @@ def test_code_mode_unregisters_sandbox_even_when_the_script_errors(monkeypatch):
     monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(agent_mod, "start_tool_proxy", lambda: None)
     monkeypatch.setattr(agent_mod, "register_sandbox", lambda *a, **k: None)
+    monkeypatch.setattr(agent_mod, "issue_sandbox_token", lambda sid: "run-token")
+    monkeypatch.setattr(agent_mod, "revoke_sandbox_token", lambda tok: None)
     calls = []
     monkeypatch.setattr(agent_mod, "unregister_sandbox", lambda sid: calls.append(sid))
 
