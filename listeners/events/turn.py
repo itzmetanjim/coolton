@@ -229,6 +229,10 @@ def run_agent_turn(
         on_behalf_of=on_behalf_of, quiet=quiet, scheduled_task_id=scheduled_task_id, tips=tips,
     )
     try:
+        # What's stored now (before setup's Slack calls), so the save at the end keeps what
+        # others write meanwhile (a huddle's transcript, its notes canvas id) instead of
+        # overwriting it.
+        stored_at_start = conversation_store.get_history(channel_id, thread_ts)
         from agent.debug_timing import TurnTimer, extract_debug_directive
         from listeners.events.shared import strip_dont_flag
         text, debug = extract_debug_directive(strip_dont_flag(text))
@@ -309,9 +313,6 @@ def run_agent_turn(
 
         if debug_timer:
             debug_timer.record("phase", "setup (before the model started)", debug_timer.started_at, time.perf_counter())
-        # What's stored now, so the save at the end keeps what others write meanwhile
-        # (a huddle's transcript, its notes canvas id) instead of overwriting it.
-        stored_at_start = conversation_store.get_history(channel_id, thread_ts)
         run_started = time.perf_counter()
         try:
             result = run_agent(text, deps, message_history=history, images=images, resume_from=resume_messages)

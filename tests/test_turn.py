@@ -991,3 +991,36 @@ def test_no_model_answering_is_an_outage_not_an_error(mocks):
     with patch("agent.admin_alerts.notify_admin"):
         assert _run_turn(mocks) == "unavailable"
     assert "couldn't reach any of its AI models" in mocks.say.call_args.kwargs["text"]
+
+
+def test_a_transcript_saved_while_the_turn_sets_up_is_kept(mocks, monkeypatch, tmp_path):
+    """The snapshot the end-of-turn save merges against is taken before setup's Slack
+    calls, so a huddle transcript saved while the plan block posts survives the turn."""
+    from datetime import datetime, timezone
+
+    from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
+
+    import agent.plan_block as pb
+    from thread_context.store import ConversationStore
+
+    def req(text):
+        return ModelRequest(parts=[UserPromptPart(content=text, timestamp=datetime.now(timezone.utc))])
+
+    store = ConversationStore(directory=str(tmp_path / "conversations"), legacy_file=str(tmp_path / "c.json"))
+    monkeypatch.setattr(turn, "conversation_store", store)
+    store.set_history("C1", "1.1", [req("hi"), ModelResponse(parts=[TextPart("hey")])])
+    history = store.get_history("C1", "1.1")
+
+    def post_plan(deps):  # the huddle's 30-second save lands while the plan block posts
+        store.set_history("C1", "1.1", [*history, req("[Transcript ...]")])
+        return "100.200"
+
+    monkeypatch.setattr(pb, "send_plan_message", Mock(side_effect=post_plan))
+    turn.run_agent.return_value = SimpleNamespace(
+        output="Here is the answer.", all_messages=lambda: [*history, req("q"), ModelResponse(parts=[TextPart("a")])])
+    turn.run_agent_turn(client=mocks.client, say_stream=mocks.say_stream, say=mocks.say, logger=mocks.logger,
+                        channel_id="C1", thread_ts="1.1", message_ts="111.111", user_id="U1",
+                        user_token="xoxp-user", text="hello", history=history)
+
+    texts = [p.content for m in store.get_history("C1", "1.1") for p in m.parts]
+    assert texts == ["hi", "hey", "q", "a", "[Transcript ...]"]
