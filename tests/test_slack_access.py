@@ -536,6 +536,19 @@ def test_an_id_in_the_name_the_requester_chose_isnt_taken_for_the_new_file(monke
     assert guard_args("slack_update_canvas", {"canvas_id": "F0REALLIST1", "changes": []}, _deps())[1] is None
 
 
+def test_a_file_coolton_made_minutes_ago_named_in_a_new_lists_name_isnt_taken_for_it(monkeypatch):
+    """coolton made F0OTHERS1 for someone else a few minutes ago; naming it in a new list
+    mustn't get it remembered for this channel instead of the list just made."""
+    import time
+
+    _coolton_made(monkeypatch, "F0REALLIST1", others={
+        "F0OTHERS1": {"user": "U_COOLTON", "created": int(time.time()) - 240},
+    })
+    result = ("Created list *https://x.slack.com/docs/T0266FRGM/F0OTHERS1*\n- ID: F0REALLIST1\n"
+              "- Link: https://x.slack.com/lists/T0266FRGM/F0REALLIST1\n")
+    assert created_file_id(result) == "F0REALLIST1"
+
+
 def _unshared_canvas(monkeypatch):
     monkeypatch.setattr(slack_access, "fetch_file_info", lambda file_id, token: ({"user": "U_COOLTON"}, None))
     return {"canvas_id": "F1", "sections": []}

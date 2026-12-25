@@ -581,7 +581,17 @@ def read_capped(sandbox, path: str, max_bytes: int) -> bytes:
         raise ValueError(f"{path} isn't a regular file (a directory or a link); copy the file itself there.")
     if (info.size or 0) > max_bytes:
         raise ValueError(f"{path} is {info.size} bytes; the limit here is {max_bytes // (1024 * 1024)} MB.")
-    data = bytes(sandbox.files.read(path, format="bytes"))
-    if len(data) > max_bytes:  # grew since it was checked
-        raise ValueError(f"{path} is over {max_bytes // (1024 * 1024)} MB.")
-    return data
+    # Streamed and cut off past the limit: the file can be swapped for a bigger one (or
+    # grow) after the check above, and a whole read would hold all of it here first.
+    stream = sandbox.files.read(path, format="stream")
+    data = bytearray()
+    try:
+        for chunk in stream:
+            data += chunk
+            if len(data) > max_bytes:  # grew or was replaced since it was checked
+                raise ValueError(f"{path} is over {max_bytes // (1024 * 1024)} MB.")
+    finally:
+        close = getattr(stream, "close", None)
+        if close:
+            close()
+    return bytes(data)

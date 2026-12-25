@@ -22,6 +22,8 @@ class _FakeFiles:
             raise FileNotFoundException(path)
         if path in self.sizes:
             raise AssertionError("a big file must not be read whole")
+        if format == "stream":
+            return iter([self.store[path].encode()])
         return self.store[path].encode() if format == "bytes" else self.store[path]
 
     def get_info(self, path):
@@ -335,13 +337,34 @@ def test_device_files_are_refused(sandbox_env):
     assert fake.commands.calls == [] and fake.whole_reads == []
 
 
-def test_a_file_that_grew_past_the_limit_after_the_check_is_read_a_range_at_a_time(sandbox_env):
+def test_a_file_swapped_for_a_huge_one_after_the_check_is_never_held_whole(sandbox_env):
+    """get_info says small, then the path is a huge file (a rename swap, or it grew):
+    the read stops at the limit instead of holding all of it, and the range reader
+    shows the lines instead."""
     fake = sandbox_env(files={"/f.log": "small"}, canned=[
         ("sed -n", SimpleNamespace(stdout="3\n---coolton-range---\nhead line\n", stderr="", exit_code=0)),
     ])
-    fake.files.store["/f.log"] = "x" * (sf._READ_WHOLE_MAX_BYTES + 1)  # after get_info said "small"
-    real_get_info = fake.files.get_info
-    fake.files.get_info = lambda path: SimpleNamespace(**{**vars(real_get_info(path)), "size": 5})
+    pulled, whole, closed = [], [], []
+
+    class Endless:
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            pulled.append(1)
+            return b"x" * (1024 * 1024)
+
+        def close(self):
+            closed.append(True)
+
+    def read(path, format="text"):
+        if format == "stream":
+            return Endless()
+        whole.append(path)
+        return b"x" * (sf._READ_WHOLE_MAX_BYTES * 4)
+    fake.files.read = read
     result = sf.read_sandbox_file("C1", "1.1", "/f.log")
+    assert whole == []
+    assert len(pulled) <= sf._READ_WHOLE_MAX_BYTES // (1024 * 1024) + 1
+    assert closed == [True]
     assert "head line" in result
-    assert "x" * 100 not in result

@@ -51,6 +51,8 @@ class _FakeFiles:
         self._content = content
 
     def read(self, path, format="text"):
+        if format == "stream":
+            return iter([self._content])
         return self._content if format == "bytes" else self._content.decode("utf-8", errors="replace")
 
     def get_info(self, path):

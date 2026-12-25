@@ -1763,9 +1763,13 @@ class _FakeSkillFiles:
             skill_root = f"{_SKILL_INSTALL_ROOT}/{entry.name}"
             if path == f"{skill_root}/SKILL.md" and entry.name in self._contents:
                 text = self._contents[entry.name]
+                if format == "stream":
+                    return iter([text.encode()])
                 return text.encode() if format == "bytes" else text
             for rel, content in self._file_entries.get(entry.name, []):
                 if path == f"{skill_root}/{rel}":
+                    if format == "stream":
+                        return iter([content])
                     return content if format == "bytes" else content.decode()
         raise FileNotFoundError(path)
 
