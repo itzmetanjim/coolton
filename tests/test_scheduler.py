@@ -127,6 +127,76 @@ def test_validate_cron_half_hour_step_ok():
     assert ok is True, err
 
 
+def _validate_from(monkeypatch, cron, when):
+    """_validate_cron as if run at `when` (it counts from datetime.now)."""
+    import croniter as croniter_mod
+
+    class FromWhen(croniter_mod.croniter):
+        def __init__(self, expr, start=None, *a, **k):
+            super().__init__(expr, when, *a, **k)
+
+    monkeypatch.setattr(croniter_mod, "croniter", FromWhen)
+    return scheduler._validate_cron(cron, "UTC")
+
+
+@pytest.mark.parametrize("cron, when", [
+    # Just after the day's burst: the next two runs are a day apart, then it fires 60 times.
+    ("* 9 * * *", (9, 58, 30)),
+    # :59 then :00, a minute apart, but :00 to :59 looks like 59 minutes.
+    ("0,59 * * * *", (10, 59, 30)),
+])
+def test_validate_cron_refuses_a_burst_the_next_two_runs_dont_show(monkeypatch, cron, when):
+    from datetime import datetime, timezone
+
+    ok, err, _ = _validate_from(monkeypatch, cron, datetime(2026, 12, 25, *when, tzinfo=timezone.utc))
+    assert ok is False and "Refusing" in err
+
+
+def test_validate_cron_keeps_schedules_whose_runs_are_all_far_enough_apart():
+    for cron in ("0,30 * * * *", "45 23,0 * * *", "0 9 * * mon-fri", "@daily"):
+        ok, err, _ = scheduler._validate_cron(cron, "UTC")
+        assert ok is True, (cron, err)
+
+
+def _scheduled_job(monkeypatch, cron, timezone="UTC"):
+    from apscheduler.schedulers.background import BackgroundScheduler
+
+    sched = BackgroundScheduler(timezone="UTC")  # never started: jobs just get their trigger
+    monkeypatch.setattr(scheduler, "_scheduler", sched)
+    out = scheduler.create_scheduled_task(OWNER, "C1", "1.1", "hi", cron, timezone)
+    assert not out.startswith("Error"), out
+    task = scheduler._load_tasks()["tasks"][0]
+    return task, sched.get_job(f"scheduled_task:{task['id']}")
+
+
+@pytest.mark.parametrize("cron, day", [("0 9 * * 1", "Monday"), ("0 9 * * 0", "Sunday"),
+                                       ("0 9 * * 7", "Sunday"), ("0 9 * * 1-5", "Monday")])
+def test_a_numeric_weekday_fires_on_the_day_croniter_shows(tmp_files, monkeypatch, cron, day):
+    """APScheduler's from_crontab counts weekday 0 as Monday, so every numbered weekday
+    ran a day after the one shown (and weekday 7 was refused)."""
+    from datetime import datetime, timezone
+
+    _, job = _scheduled_job(monkeypatch, cron, "Asia/Dhaka")
+    friday = datetime(2026, 12, 25, 12, tzinfo=timezone.utc)
+    fire = job.trigger.get_next_fire_time(None, friday)
+    assert fire.strftime("%A") == day and (fire.hour, fire.minute) == (9, 0)
+    assert str(fire.tzinfo) == "Asia/Dhaka"
+    # and the run after that, a week (or a weekday) on, still on croniter's days
+    from croniter import croniter
+    assert job.trigger.get_next_fire_time(fire, fire) == croniter(cron, fire).get_next(datetime)
+
+
+def test_a_cron_macro_is_scheduled_and_a_bad_stored_cron_cant_stop_startup(tmp_files, monkeypatch):
+    task, job = _scheduled_job(monkeypatch, "@daily")
+    assert job is not None
+    data = scheduler._load_tasks()
+    data["tasks"].insert(0, dict(task, id="broken", cron="not a cron"))
+    scheduler._save_tasks(data)
+    scheduler._sync_cron_jobs()  # start_scheduler runs this at boot
+    assert scheduler._scheduler.get_job(f"scheduled_task:{task['id']}") is not None
+    assert scheduler._scheduler.get_job("scheduled_task:broken") is None
+
+
 # ---------------------------------------------------------------------------
 # Scheduled task CRUD
 # ---------------------------------------------------------------------------

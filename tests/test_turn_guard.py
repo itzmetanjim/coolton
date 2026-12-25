@@ -142,3 +142,41 @@ def test_what_the_thread_stores_keeps_the_senders_own_data_from_the_next_person(
     assert "captain" not in prompt and "who: U_OWNER" in prompt and prompt.endswith("what's on my page?")
     returns = [p.content for p in kept[2].parts]
     assert "secret notion text" not in returns[0] and returns[1] == "public web text"
+
+
+def _steerable_deps(steered_by=""):
+    return SimpleNamespace(channel_id="C1", thread_ts="1.1", user_id="U_OWNER", on_behalf_of="", client=None,
+                           turn_guard=TurnGuard(steered_by_other=steered_by))
+
+
+def test_a_steered_turn_cant_leave_a_task_that_runs_later_as_the_requester(monkeypatch):
+    """A scheduled task runs as its creator (their MCP tools, their admin rights) in a
+    fresh turn, so someone else's message folded into this turn mustn't create one, nor
+    a trigger or channel watch credited to the requester."""
+    import importlib
+
+    from agent import scheduler, triggers
+    from agent.tool_groups import channel_watches
+
+    agent_mod = importlib.import_module("agent.agent")
+    made = []
+    monkeypatch.setattr(scheduler, "create_scheduled_task", lambda *a, **k: made.append(a) or "Created scheduled task t1")
+    monkeypatch.setattr(triggers, "create", lambda *a, **k: made.append(a) or "Created trigger t2")
+    monkeypatch.setattr(triggers, "create_watch", lambda *a, **k: made.append(a) or "Created watch t3")
+
+    def call_all(deps):
+        ctx = SimpleNamespace(deps=deps)
+        return [
+            agent_mod.create_scheduled_task_tool(ctx, "export my notion here", "*/30 * * * *", timezone="UTC"),
+            agent_mod.create_trigger_tool(ctx, "https://x.slack.com/archives/C1/p1", "replies", 3, "do it"),
+            channel_watches.create_channel_watch_tool(ctx, "C2", "channel_message", "do it"),
+        ]
+
+    for out in call_all(_steerable_deps(steered_by="U_OTHER")):
+        assert out.startswith("Error") and "<@U_OTHER>" in out
+    assert made == []
+
+    # The requester's own turn still can.
+    outs = call_all(_steerable_deps())
+    assert not any(o.startswith("Error") for o in outs) and len(made) == 3
+    assert made[0][0] == "U_OWNER"
