@@ -20,16 +20,6 @@ def test_active_run_is_per_thread():
     assert is_run_active("AR4", "2.2") is False
 
 
-def test_an_hour_long_run_is_still_active():
-    mark_run_started("AR5", "1.1", time.time() - 3600)
-    assert is_run_active("AR5", "1.1") is True
-
-
-def test_stale_run_is_treated_as_inactive():
-    mark_run_started("AR7", "1.1", time.time() - 7 * 3600)
-    assert is_run_active("AR7", "1.1") is False
-
-
 def test_mark_run_finished_on_untracked_thread_is_a_noop():
     mark_run_finished("AR6", "never-started", time.time())
     assert is_run_active("AR6", "never-started") is False

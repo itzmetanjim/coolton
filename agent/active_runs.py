@@ -5,19 +5,31 @@ from contextlib import contextmanager
 # Reentrant, so a caller holding it (atomically) can still use the functions below.
 _lock = threading.RLock()
 _active_since: dict[tuple[str, str], float] = {}
+# When each run last showed it's alive: its start, then every tool call, and every
+# HEARTBEAT_SECONDS while a tool runs (agent.agent's tool hook calls heartbeat).
+_last_beat: dict[tuple[str, str], float] = {}
 
-# A run that "started" this long ago and never called mark_run_finished (e.g.
-# it crashed hard enough to skip the finally block) is presumed dead — this
-# stops a stuck entry from silently steering every future message in the
-# thread into a queue nothing will ever drain. Far past any real turn: with
-# subagents and 30-minute commands a live one can take well over an hour, and
-# treating it as dead starts a second turn alongside it.
-_STALE_AFTER_SECONDS = 6 * 60 * 60
+# A run not heard from for this long (it never called mark_run_finished, e.g. it
+# crashed hard enough to skip the finally block) is presumed dead, so a stuck entry
+# can't steer every later message in the thread into a queue nothing drains. A live
+# run beats at least every HEARTBEAT_SECONDS during a tool call and at each one, so
+# this only has to outlast its longest model call, however long the whole turn runs.
+_STALE_AFTER_SECONDS = 30 * 60
+HEARTBEAT_SECONDS = 60
 
 
 def mark_run_started(channel_id: str, thread_ts: str, started_at: float) -> None:
     with _lock:
         _active_since[(channel_id, thread_ts)] = started_at
+        _last_beat[(channel_id, thread_ts)] = time.time()
+
+
+def heartbeat(channel_id: str, thread_ts: str, started_at: float) -> None:
+    """The run that started at `started_at` is still going: keep its mark from going
+    stale. A no-op once the thread's mark is another run's (or gone)."""
+    with _lock:
+        if started_at and _active_since.get((channel_id, thread_ts)) == started_at:
+            _last_beat[(channel_id, thread_ts)] = time.time()
 
 
 def start_unless_active(channel_id: str, thread_ts: str, started_at: float, if_active=None) -> bool:
@@ -32,6 +44,7 @@ def start_unless_active(channel_id: str, thread_ts: str, started_at: float, if_a
                 if_active()
             return False
         _active_since[(channel_id, thread_ts)] = started_at
+        _last_beat[(channel_id, thread_ts)] = time.time()
         return True
 
 
@@ -50,6 +63,7 @@ def mark_run_finished(channel_id: str, thread_ts: str, started_at: float) -> boo
     with _lock:
         if _active_since.get((channel_id, thread_ts)) == started_at:
             del _active_since[(channel_id, thread_ts)]
+            _last_beat.pop((channel_id, thread_ts), None)
             return True
         return False
 
@@ -69,8 +83,9 @@ def _started_at_locked(channel_id: str, thread_ts: str) -> float | None:
     since = _active_since.get((channel_id, thread_ts))
     if since is None:
         return None
-    if time.time() - since > _STALE_AFTER_SECONDS:
+    if time.time() - _last_beat.get((channel_id, thread_ts), since) > _STALE_AFTER_SECONDS:
         del _active_since[(channel_id, thread_ts)]
+        _last_beat.pop((channel_id, thread_ts), None)
         return None
     return since
 

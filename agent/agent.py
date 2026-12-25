@@ -269,7 +269,33 @@ async def _enforce_slack_budget(ctx, *, call, tool_def, args, handler):
     over = spend(ctx.deps, tool_name)
     if over:
         return over
-    return await handler(args)
+    return await _while_beating(ctx.deps, handler(args))
+
+
+async def _while_beating(deps, work):
+    """Run `work`, renewing this turn's busy mark (agent.active_runs) at the start, every
+    HEARTBEAT_SECONDS while it runs (a subagent or a long wait is one tool call) and at
+    the end, so a long turn isn't taken for a dead one and run twice."""
+    import asyncio
+
+    from agent import active_runs
+
+    channel_id, thread_ts = getattr(deps, "channel_id", ""), getattr(deps, "thread_ts", "")
+    started_at = getattr(deps, "run_started_at", 0.0)
+    if not (channel_id and started_at):
+        return await work
+
+    async def beat():
+        while True:
+            active_runs.heartbeat(channel_id, thread_ts, started_at)
+            await asyncio.sleep(active_runs.HEARTBEAT_SECONDS)
+
+    beating = asyncio.ensure_future(beat())
+    try:
+        return await work
+    finally:
+        beating.cancel()
+        active_runs.heartbeat(channel_id, thread_ts, started_at)
 
 
 _hooks = Hooks(
