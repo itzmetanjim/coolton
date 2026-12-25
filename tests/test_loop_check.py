@@ -122,8 +122,8 @@ def test_a_looping_turn_is_actually_stopped_through_the_tool_hooks(verdicts, mon
     assert deps.halted_messages
 
 
-def test_the_checker_keeps_a_model_off_its_ignored_upstreams(monkeypatch):
-    """A chain entry's `ignore_upstreams` (OpenRouter provider.ignore, forwarded by HCAI)
+def test_the_checker_keeps_a_model_off_costly_cache_upstreams(monkeypatch):
+    """Upstreams that charge more for a cached prompt (OpenRouter provider.ignore, forwarded by HCAI)
     applies to the loop check's call too."""
     import importlib
 
@@ -142,8 +142,9 @@ def test_the_checker_keeps_a_model_off_its_ignored_upstreams(monkeypatch):
             return type("R", (), {"output": output, "usage": RunUsage()})()
 
     chain = importlib.import_module("agent.agent")
-    monkeypatch.setattr(chain, "usable_chain_configs", lambda: [{"model": "dsv4.1", "ignore_upstreams": ["ornn"]}])
+    monkeypatch.setattr(chain, "usable_chain_configs", lambda: [{"model": "dsv4.1", "openrouter_routing": True}])
+    monkeypatch.setattr("agent.upstream_prices.ignored_upstreams", lambda model: ["ornn/fp8"])
     monkeypatch.setattr(chain, "chain_model", lambda config: config["model"])
     monkeypatch.setattr(pydantic_ai, "Agent", FakeAgent)
     assert loop_check._ask("build a tui", "step 1")[0] is False
-    assert sent[0]["extra_body"] == {"provider": {"ignore": ["ornn"]}}
+    assert sent[0]["extra_body"] == {"provider": {"ignore": ["ornn/fp8"]}}

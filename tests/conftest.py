@@ -86,6 +86,17 @@ def _relevance_gate_answers(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_upstream_prices(monkeypatch):
+    """No test asks OpenRouter for prices: every model has no costly upstreams and an
+    empty cache (tests/test_upstream_prices.py fakes the fetch itself)."""
+    from agent import upstream_prices
+
+    monkeypatch.setattr(upstream_prices, "_cache", {})
+    monkeypatch.setattr(upstream_prices, "_refreshing", set())
+    monkeypatch.setattr(upstream_prices, "_fetch", lambda slug, timeout: [])
+
+
+@pytest.fixture(autouse=True)
 def _isolated_usage_budget(tmp_path, monkeypatch):
     """Turns count tokens and sandbox time per person (agent.usage_budget), and every
     message is checked against triggers (agent.triggers)."""

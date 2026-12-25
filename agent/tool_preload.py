@@ -220,7 +220,7 @@ def _decide_with_llm(name: str, config: dict, state: dict) -> set[str]:
     from pydantic import BaseModel
     from pydantic_ai import Agent
 
-    from agent.agent import chain_model
+    from agent.agent import chain_model, with_ignored_upstreams
 
     class Picks(BaseModel):
         yes: list[str]
@@ -233,7 +233,8 @@ def _decide_with_llm(name: str, config: dict, state: dict) -> set[str]:
     model = chain_model(config)
     # One retry: a single malformed answer otherwise marks the model dead for half an hour.
     agent = Agent(model, output_type=Picks, instructions=_LLM_INSTRUCTIONS, retries=1)
-    result = agent.run_sync(prompt, model_settings={"temperature": 0, "timeout": LLM_TIMEOUT_SECONDS})
+    result = agent.run_sync(prompt, model_settings=with_ignored_upstreams(
+        config, {"temperature": 0, "timeout": LLM_TIMEOUT_SECONDS}))
     return {key for key in result.output.yes if key in keys}
 
 

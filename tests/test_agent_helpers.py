@@ -2605,14 +2605,17 @@ def test_a_run_has_no_step_limit(isolated_config, monkeypatch, clean_env):
     assert limits == [None]
 
 
-def test_a_models_ignored_upstreams_reach_the_gateway(isolated_config, monkeypatch, clean_env):
-    """HCAI forwards OpenRouter's `provider` routing; an upstream listed in a model's
-    `ignore_upstreams` is sent as provider.ignore on that model's requests only."""
-    from agent import fallback_cache
+def test_costly_cache_upstreams_are_ignored_only_on_openrouter_routed_providers(
+        isolated_config, monkeypatch, clean_env):
+    """On a provider marked `openrouter_routing` (HCAI forwards `provider`), upstreams that
+    charge more for a cached prompt than an uncached one go out as provider.ignore;
+    other providers' requests carry nothing."""
+    from agent import fallback_cache, upstream_prices
     from agent.deps import AgentDeps
 
     monkeypatch.setenv("P1_KEY", "k")
     monkeypatch.setattr(fallback_cache, "get_dead_families", lambda: {})
+    monkeypatch.setattr(upstream_prices, "ignored_upstreams", lambda model: ["ornn/fp8"])
     sent = []
 
     class FakeAgent:
@@ -2621,14 +2624,24 @@ def test_a_models_ignored_upstreams_reach_the_gateway(isolated_config, monkeypat
             return SimpleNamespace(output="ok")
 
     deps = AgentDeps(client=Mock(), user_id="U1", channel_id="C1", thread_ts="1.1", message_ts="1.1")
-    for entry in ({"ignore_upstreams": ["ornn"]}, {}):
+    for flag in ({"openrouter_routing": True}, {}):
         isolated_config({
-            "providers": [{"id": "p1", "api_url": "https://p1.example/v1", "api_key_env_var_name": "P1_KEY"}],
-            "models": [{"provider": "p1", "model": "m0", "context_window": 100_000, **entry}],
+            "providers": [{"id": "p1", "api_url": "https://p1.example/v1", "api_key_env_var_name": "P1_KEY", **flag}],
+            "models": [{"provider": "p1", "model": "m0", "context_window": 100_000}],
         })
         agent_mod._run_provider_chain(FakeAgent(), {"user_prompt": "hi", "deps": deps}, deps)
-    assert sent[0].get("provider") == {"ignore": ["ornn"]}
+    assert sent[0].get("provider") == {"ignore": ["ornn/fp8"]}
     assert "provider" not in sent[1]
+
+
+def test_openrouter_itself_keeps_its_no_data_collection_rule_alongside_the_ignore(monkeypatch):
+    from agent import upstream_prices
+
+    monkeypatch.setattr(upstream_prices, "ignored_upstreams", lambda model: ["ornn/fp8"])
+    settings = agent_mod.with_ignored_upstreams(
+        {"model": "openrouter:z-ai/glm-5.3", "openrouter_routing": True}, {"temperature": 0})
+    assert settings["openrouter_provider"] == {"data_collection": "deny", "ignore": ["ornn/fp8"]}
+    assert settings["temperature"] == 0
 
 
 def test_every_model_attempt_is_counted_against_the_persons_budget(isolated_config, monkeypatch, clean_env):

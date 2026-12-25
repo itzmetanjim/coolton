@@ -335,8 +335,8 @@ def build_provider_order(user_id: str | None = None, tag: str | None = None) -> 
             config["compact_at"] = model_entry["compact_at"]
         if model_entry.get("max_output_tokens"):
             config["max_output_tokens"] = model_entry["max_output_tokens"]
-        if model_entry.get("ignore_upstreams"):
-            config["ignore_upstreams"] = list(model_entry["ignore_upstreams"])
+        if pconf.get("openrouter_routing"):
+            config["openrouter_routing"] = True
         if pconf.get("api_style"):
             config["api_style"] = pconf["api_style"]
         if pconf.get("max_retries"):

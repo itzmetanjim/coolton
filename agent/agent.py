@@ -3164,14 +3164,24 @@ def chain_model(prov_config: dict, http_client=None):
 
 
 def with_ignored_upstreams(prov_config: dict, settings: dict) -> dict:
-    """`settings` plus OpenRouter's provider.ignore for the upstreams this chain entry must
-    not be routed to (`ignore_upstreams` in providers.json; HCAI forwards it). One listed
-    DeepSeek V4.1 Flash 1214 at $0.01/M uncached but $0.09/M for cache hits, nearly all of
-    a coolton turn (2026-12-25)."""
-    if not prov_config.get("ignore_upstreams"):
+    """`settings` plus OpenRouter's provider.ignore for the upstreams that charge more for a
+    cached prompt than an uncached one (agent.upstream_prices), on providers that route
+    through OpenRouter (`"openrouter_routing": true` in providers.json: OpenRouter itself,
+    and HCAI, which forwards `provider`)."""
+    if not prov_config.get("openrouter_routing"):
         return settings
+    from agent import upstream_prices
+
+    model_name = prov_config["model"]
+    ignore = upstream_prices.ignored_upstreams(model_name)
+    if not ignore:
+        return settings
+    if model_name.startswith("openrouter:"):
+        # Run settings replace the model's own openrouter_provider, so its rule comes along.
+        return {**settings, "openrouter_provider": {**(settings.get("openrouter_provider") or {}),
+                                                    "data_collection": "deny", "ignore": ignore}}
     return {**settings, "extra_body": {**(settings.get("extra_body") or {}),
-                                       "provider": {"ignore": list(prov_config["ignore_upstreams"])}}}
+                                       "provider": {"ignore": ignore}}}
 
 
 def _without_written_out_calls(messages):
