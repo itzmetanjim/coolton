@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 from slack_sdk import WebClient
 
-from agent.active_runs import is_run_active
+from agent.active_runs import is_run_active, mark_run_finished, mark_run_started
 from agent.steering_store import queue_steering_message
 from agent.surfaces.web import WebSurface
 from thread_context import conversation_store
@@ -24,6 +26,9 @@ logger = logging.getLogger(__name__)
 
 _executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="web-turn")
 _bot_client: WebClient | None = None
+_submit_lock = threading.RLock()
+# conversation_id -> the active_runs mark _submit_turn set for its queued turn.
+_queued_marks: dict[str, float] = {}
 
 # Web conversations share the Slack-shaped thread stores (active_runs,
 # steering_store, conversation_store, sandboxes...) under this fixed
@@ -92,15 +97,40 @@ def submit_message(conversation_id: str, user_id: str, text: str, attachments: l
         if title:
             log.set_title(conversation_id, title)
 
-    if is_run_active(WEB_CHANNEL_ID, conversation_id):
-        logger.info("Steering: queuing message into active web run %s", conversation_id)
-        queue_steering_message(WEB_CHANNEL_ID, conversation_id, text, user_id, str(user_event["seq"]))
+    # Checked and marked under one lock, so two messages landing together can't
+    # both see the conversation idle and each start a turn.
+    with _submit_lock:
+        steer = is_run_active(WEB_CHANNEL_ID, conversation_id)
+        if steer:
+            logger.info("Steering: queuing message into active web run %s", conversation_id)
+            queue_steering_message(WEB_CHANNEL_ID, conversation_id, text, user_id, str(user_event["seq"]))
+        else:
+            _submit_turn(conversation_id, user_id, text, user_event["seq"], attachments)
+    if steer:
         log.append_event(conversation_id, {
             "type": "reaction", "op": "add", "emoji": "white_check_mark", "target_seq": user_event["seq"],
         })
-        return
 
-    _executor.submit(_run_turn, conversation_id, user_id, text, user_event["seq"], attachments)
+
+def _submit_turn(conversation_id: str, *args, **kwargs) -> None:
+    """Queue a turn on the executor and mark the conversation active right away.
+
+    run_agent_turn only marks the run started once a worker picks it up, so with
+    every worker busy a queued conversation looked idle and each new message
+    queued another full turn, which later ran alongside the first on the same
+    history. Marking it here makes those messages steer into the queued turn;
+    run_agent_turn's own mark replaces this one, and _run_turn clears it if the
+    turn never got that far."""
+    with _submit_lock:
+        queued_at = time.time()
+        mark_run_started(WEB_CHANNEL_ID, conversation_id, queued_at)
+        _queued_marks[conversation_id] = queued_at
+        try:
+            _executor.submit(_run_turn, conversation_id, *args, **kwargs)
+        except Exception:
+            _queued_marks.pop(conversation_id, None)
+            mark_run_finished(WEB_CHANNEL_ID, conversation_id, queued_at)
+            raise
 
 
 def resume_turn(conversation_id: str, user_id: str, text: str, message_seq: int,
@@ -115,8 +145,8 @@ def resume_turn(conversation_id: str, user_id: str, text: str, message_seq: int,
     does: this only ever runs once, right at startup, before anything else
     could have started a run for this conversation.
     """
-    _executor.submit(_run_turn, conversation_id, user_id, text, message_seq, [],
-                     on_behalf_of=on_behalf_of, resume_messages=resume_messages)
+    _submit_turn(conversation_id, user_id, text, message_seq, [],
+                 on_behalf_of=on_behalf_of, resume_messages=resume_messages)
 
 
 def wake_conversation(
@@ -137,12 +167,29 @@ def wake_conversation(
     event = log.append_event(conversation_id, {
         "type": "agent_message", "variant": "final", "text": banner_text,
     })
-    _executor.submit(_run_turn, conversation_id, user_id, prompt_text, event["seq"], [], owner_id)
+    _submit_turn(conversation_id, user_id, prompt_text, event["seq"], [], owner_id)
 
 
 def _run_turn(
     conversation_id: str, user_id: str, text: str, message_seq: int, attachments: list[dict],
     on_behalf_of: str = "", resume_messages: list | None = None,
+) -> None:
+    # Taken now, so a turn queued after this one ends keeps its own mark.
+    with _submit_lock:
+        queued_at = _queued_marks.pop(conversation_id, None)
+    try:
+        _run_turn_body(conversation_id, user_id, text, message_seq, attachments, on_behalf_of, resume_messages)
+    finally:
+        # Still this mark only if run_agent_turn never started (it refused, or
+        # something failed before it got that far): mark_run_finished only
+        # clears the mark it is given.
+        if queued_at is not None:
+            mark_run_finished(WEB_CHANNEL_ID, conversation_id, queued_at)
+
+
+def _run_turn_body(
+    conversation_id: str, user_id: str, text: str, message_seq: int, attachments: list[dict],
+    on_behalf_of: str, resume_messages: list | None,
 ) -> None:
     from listeners.events.turn import run_agent_turn
     from web import conversation_log as log
