@@ -2605,6 +2605,32 @@ def test_a_run_has_no_step_limit(isolated_config, monkeypatch, clean_env):
     assert limits == [None]
 
 
+def test_a_models_ignored_upstreams_reach_the_gateway(isolated_config, monkeypatch, clean_env):
+    """HCAI forwards OpenRouter's `provider` routing; an upstream listed in a model's
+    `ignore_upstreams` is sent as provider.ignore on that model's requests only."""
+    from agent import fallback_cache
+    from agent.deps import AgentDeps
+
+    monkeypatch.setenv("P1_KEY", "k")
+    monkeypatch.setattr(fallback_cache, "get_dead_families", lambda: {})
+    sent = []
+
+    class FakeAgent:
+        def run_sync(self, **kwargs):
+            sent.append((kwargs.get("model_settings") or {}).get("extra_body") or {})
+            return SimpleNamespace(output="ok")
+
+    deps = AgentDeps(client=Mock(), user_id="U1", channel_id="C1", thread_ts="1.1", message_ts="1.1")
+    for entry in ({"ignore_upstreams": ["ornn"]}, {}):
+        isolated_config({
+            "providers": [{"id": "p1", "api_url": "https://p1.example/v1", "api_key_env_var_name": "P1_KEY"}],
+            "models": [{"provider": "p1", "model": "m0", "context_window": 100_000, **entry}],
+        })
+        agent_mod._run_provider_chain(FakeAgent(), {"user_prompt": "hi", "deps": deps}, deps)
+    assert sent[0].get("provider") == {"ignore": ["ornn"]}
+    assert "provider" not in sent[1]
+
+
 def test_every_model_attempt_is_counted_against_the_persons_budget(isolated_config, monkeypatch, clean_env):
     """A failed attempt costs as much as a successful one, so both are counted
     (agent.usage_budget); the next attempt starts its own count."""

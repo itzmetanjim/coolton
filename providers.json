@@ -7,7 +7,7 @@
     {"id": "coarena", "api_url": "https://coarena.ai/api/v1", "api_key_env_var_name": "COARENA_API_KEY", "displayname": "CoArena"}
   ],
   "models": [
-    {"provider": "hcai", "model": "deepseek/deepseek-v4.1-flash-1214", "display": "HCAI DeepSeek V4.1 Flash 1214", "tags": ["deepseek-v4.1-flash", "dsv4.1", "vision"], "context_window": 1048576},
+    {"provider": "hcai", "model": "deepseek/deepseek-v4.1-flash-1214", "display": "HCAI DeepSeek V4.1 Flash 1214", "tags": ["deepseek-v4.1-flash", "dsv4.1", "vision"], "context_window": 1048576, "ignore_upstreams": ["ornn"]},
     {"provider": "hcai", "model": "openai/gpt-6-luna", "display": "HCAI GPT-6 Luna", "tags": ["luna", "vision"], "context_window": 1050000},
     {"provider": "hcai", "model": "anthropic/claude-haiku-5.5", "display": "HCAI Claude Haiku 5.5", "tags": ["haiku", "vision"], "context_window": 1000000, "compact_at": 95000},
     {"provider": "inception", "model": "mercury-3", "display": "Inception Mercury 3", "tags": ["mercury"], "context_window": 1000000},
