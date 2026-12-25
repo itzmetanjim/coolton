@@ -364,6 +364,12 @@ def leave(channel_id: str, mention: dict | None = None) -> None:
         request_stop_channel(channel_id)
     except Exception:
         logger.exception("rfc_tags: couldn't stop runs in %s", channel_id)
+    try:
+        from agent import huddle
+
+        huddle.end_in_channel(channel_id, f"this channel's topic or description has `!--{MEMBERS}--!`")
+    except Exception:
+        logger.exception("rfc_tags: couldn't end huddles in %s", channel_id)
     logger.info("rfc_tags: left %s (%s)", channel_id, MEMBERS)
 
 

@@ -203,7 +203,12 @@ _END = ("If you already said you're on it, end your reply with exactly <silent/>
 def _start(ctx: RunContext[VoiceDeps], tasks: list[tuple[str, str]]) -> str:
     if ctx.deps.started is not None:
         return f"Refused: this reply already started task {ctx.deps.started}, which is running. {_END}"
-    number = ctx.deps.started = ctx.deps.session.delegate(tasks, ctx.deps.user_id)
+    from agent.usage_budget import OverBudget
+
+    try:
+        number = ctx.deps.started = ctx.deps.session.delegate(tasks, ctx.deps.user_id)
+    except OverBudget as e:
+        return f"Refused, nothing started: {e}. Tell them; don't try it again today."
     return (f"Started task {number}: it's running in the background, and its result arrives by itself "
             f"later as a [task {number} finished] message. {_END}")
 

@@ -638,7 +638,8 @@ FEATURES: tuple[Feature, ...] = (
         "- Example: `@coolton join the huddle`. For a huddle that's already going, someone there clicks "
         "\"Let coolton join\" first. With no huddle going, it starts one.\n"
         "- Real work (searching, code, the computer) runs in the background while it keeps talking, and it "
-        "shows its screen as its video when it uses the computer.\n"
+        "shows its screen as its video when it uses the computer. That work can't set up scheduled "
+        "tasks, triggers or watches, or change anyone's tasks, polls or bots: ask in a thread for those.\n"
         "- `!kick-coolton` in the huddle's thread makes it leave at once.",
         tip="In a huddle? Ask coolton to join: it listens, answers out loud, and can look things up while you talk.",
         tools=("join_huddle_tool", "leave_huddle_tool"),

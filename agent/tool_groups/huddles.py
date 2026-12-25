@@ -117,13 +117,9 @@ def _other_huddle_channel(ctx: RunContext[AgentDeps], channel: str) -> str:
 
 
 def _huddle_tags_error(channel_id: str) -> str | None:
-    """A huddle is acting in its channel, and its chat is that channel's messages: not in
-    one tagged no-agents-as-members or no-agent-reads (RFC 2i)."""
-    from agent import rfc_tags
+    from agent import huddle
 
-    refused = rfc_tags.member_error(channel_id)
-    if not refused and rfc_tags.tags_for(channel_id).has(rfc_tags.READS):
-        refused = "this channel's topic or description has `!--no-agent-reads--!` (RFC 2i)"
+    refused = huddle.tags_refusal(channel_id)
     return f"Error: can't join a huddle there: {refused}." if refused else None
 
 

@@ -207,6 +207,9 @@ def handle_message(
     if not is_dm and huddle.kick(client, channel_id, thread_ts, user_id, text):
         return
     if not is_dm and huddle.session_for(channel_id, thread_ts) is not None:
+        # RFC 2i, as below (!kick-coolton above still works): leaving also ends the huddle.
+        if rfc_tags.enforce(channel_id):
+            return
         pass_to_private_hooks(event)
         # A !btw question is for its asker only: not the call's chat (or its transcript and notes).
         if (question := parse_btw(text, bot_id)) is not None:
