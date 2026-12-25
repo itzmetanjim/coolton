@@ -245,6 +245,12 @@ def _last_seq_for(conversation_id: str) -> int:
     return seq
 
 
+def last_seq(conversation_id: str) -> int:
+    """The seq of the conversation's latest event (0 if it has none)."""
+    with _lock_for(conversation_id):
+        return _last_seq_for(conversation_id)
+
+
 def append_event(conversation_id: str, event: dict[str, Any]) -> dict[str, Any]:
     """Append one event, assigning it the next seq + a timestamp. Returns the
     full stored event (with seq/ts filled in)."""
