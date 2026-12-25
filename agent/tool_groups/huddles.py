@@ -87,10 +87,14 @@ def join_huddle_tool(ctx: RunContext[AgentDeps], channel: str = "") -> str:
     target = _other_huddle_channel(ctx, channel)
     if target.startswith("Error"):
         return target
+    from agent.attribution import attribution_user_id
+
     here = target == ctx.deps.channel_id
     return huddle.request_join(
         ctx.deps.client, channel_id=target, thread_ts=ctx.deps.thread_ts if here else None,
-        requester_id=ctx.deps.user_id, request_text=ctx.deps.request_text, may_start=here,
+        # In an automated turn, the person it acts for (user_id is "AUTOMATED").
+        requester_id=attribution_user_id(ctx.deps) or ctx.deps.user_id,
+        request_text=ctx.deps.request_text, may_start=here,
     )
 
 
@@ -132,4 +136,6 @@ def leave_huddle_tool(ctx: RunContext[AgentDeps]) -> str:
     """
     from agent import huddle
 
-    return huddle.leave(ctx.deps.channel_id, ctx.deps.thread_ts, ctx.deps.user_id)
+    from agent.attribution import attribution_user_id
+
+    return huddle.leave(ctx.deps.channel_id, ctx.deps.thread_ts, attribution_user_id(ctx.deps) or ctx.deps.user_id)

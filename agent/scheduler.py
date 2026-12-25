@@ -915,7 +915,7 @@ def _fire_wait(wait_id: str, early_because: str = "") -> None:
         # as a steering message on its next tool call instead of racing a
         # second turn against it.
         from agent.steering_store import queue_steering_message
-        queue_steering_message(channel_id, thread_ts, prompt, user_id="", message_ts="")
+        queue_steering_message(channel_id, thread_ts, prompt, user_id="", message_ts="", owner=wait["user_id"])
         return
 
     from agent.background_jobs_poller import AUTOMATED_USER_ID, _dispatch_wake, _wake_executor

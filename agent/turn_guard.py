@@ -17,6 +17,11 @@ same way: a turn that someone else's message has been folded into acts as a non-
 (coolton is told, and stops to ask the admin for a new message if it needs them), and a
 turn that has used them folds in no one else's messages. See admin_rights.
 
+Other people's words reach a turn in other ways too, and count the same: a system note
+about someone else's background job or subagent (agent.steering_store's `owner`), and a
+channel watch's matched message, whose wake-up turn starts steered by its author
+(run_agent_turn's `steered_by`). Subagent transcripts are guarded like personal tools.
+
 TurnGuard lives on AgentDeps (turn_guard). A subagent's deps are a shallow copy, so the
 subagent shares its turn's guard: it is refused the same way, and its use counts.
 """

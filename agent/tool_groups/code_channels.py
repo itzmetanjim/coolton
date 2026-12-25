@@ -52,9 +52,16 @@ def create_code_channel_tool(ctx: RunContext[AgentDeps], name: str, task: str = 
     surface = _surface(ctx.deps)
     if getattr(surface, "name", "slack") != "slack":
         return "Error: code channels are a Slack-only feature, not available here."
+    from agent.attribution import _attributable, attribution_user_id
     from agent.tools.code_channel import create_code_channel
+
+    # An automated turn's user_id is "AUTOMATED": the channel belongs to the person it acts
+    # for, so its turns and PR wake-ups are charged to them and stop if they're banned.
+    owner = attribution_user_id(ctx.deps)
+    if not _attributable(owner):
+        return "Error: this turn isn't acting for a person, so there's no one to own a code channel."
     return create_code_channel(
-        ctx.deps.client, name, task, ctx.deps.user_id,
+        ctx.deps.client, name, task, owner,
         ctx.deps.channel_id, ctx.deps.thread_ts, ctx.deps.message_ts, private=private,
     )
 
