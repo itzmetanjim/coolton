@@ -35,7 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from pydantic_ai import Agent
-from pydantic_ai.capabilities import Hooks, PrepareTools, ProcessHistory
+from pydantic_ai.capabilities import Hooks, PrepareTools
 from pydantic_ai.toolsets import FunctionToolset
 
 from agent.deps import AgentDeps
@@ -199,8 +199,8 @@ def _subagent_hooks(deps: AgentDeps) -> Hooks:
         result = await handler(args)
         from agent import loop_check
 
-        note = loop_check.after_tool_call(ctx, is_subagent=True)
-        return f"{result}\n\n{note}" if note and isinstance(result, str) else result
+        note = loop_check.note_for_result(ctx, result, is_subagent=True)
+        return f"{result}\n\n{note}" if note else result
 
     @hooks.on.model_request
     async def checkpoint(ctx, *, request_context, handler):
@@ -297,9 +297,10 @@ def _run(target: str, task: str, deps: AgentDeps) -> tuple[str, list, AgentDeps]
     capabilities = [_hooks, _subagent_hooks(sub), PrepareTools(disable_strict_for_all_tools)]
     if target == "general":
         from agent.tool_groups.skills import build_skills_capability
+        from agent.history_trim import RequestOnlyHistory
         from agent.image_cap import cap_images
 
-        capabilities += [build_skills_capability(), ProcessHistory(cap_images)]
+        capabilities += [build_skills_capability(), RequestOnlyHistory(lambda _ctx, messages: cap_images(messages))]
 
     # The summarizer's plain text feeds observational memory and summaries as it is; every
     # other subagent ends with a report (agent.subagent_report).

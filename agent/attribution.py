@@ -76,6 +76,16 @@ def is_valid_method(method: str) -> bool:
     return bool(_METHOD_RE.match(method or ""))
 
 
+def _is_footer_block(block, footer_block: dict) -> bool:
+    """Whether `block` is already this footer, as attribute_api_params adds it (Slack may
+    send it back with extra keys like block_id, so only its type and text are compared)."""
+    if not isinstance(block, dict) or block.get("type") != "context":
+        return False
+    elements = block.get("elements")
+    return (isinstance(elements, list) and len(elements) == 1 and isinstance(elements[0], dict)
+            and elements[0].get("text") == footer_block["elements"][0]["text"])
+
+
 def attribute_api_params(method: str, params: dict, user_id: str) -> dict:
     """Footer every visible text field of a message-posting/editing call.
 
@@ -111,7 +121,9 @@ def attribute_api_params(method: str, params: dict, user_id: str) -> dict:
         except ValueError:
             blocks = None
     if isinstance(blocks, list) and blocks:
-        blocks = [*blocks, {"type": "context", "elements": [{"type": "mrkdwn", "text": footer_line(user_id)}]}]
+        footer_block = {"type": "context", "elements": [{"type": "mrkdwn", "text": footer_line(user_id)}]}
+        if not _is_footer_block(blocks[-1], footer_block):  # an edit re-sending an attributed message's blocks
+            blocks = [*blocks, footer_block]
         params["blocks"] = json.dumps(blocks) if was_string else blocks
         footed = True
     if not footed:

@@ -115,7 +115,9 @@ def test_happy_path(mocks):
     streamer.stop.assert_called_once()
 
     # history persisted
-    turn.conversation_store.set_history.assert_called_once_with("C1", "1.1", ["msg1"], last_seen_ts="111.111")
+    turn.conversation_store.set_history.assert_called_once_with(
+        "C1", "1.1", ["msg1"], last_seen_ts="111.111",
+        started_from=turn.conversation_store.get_history.return_value)
 
     import agent.kevinton as kev
     kev.spawn_kevinton.assert_called_once()
@@ -186,7 +188,9 @@ def test_skip_preserve_path_keeps_plan_and_history_but_still_sends_nothing(mocks
     pb.finalize_plan_message.assert_not_called()
     pb.set_plan_error.assert_not_called()
     mocks.say_stream.assert_not_called()
-    turn.conversation_store.set_history.assert_called_once_with("C1", "1.1", halted, last_seen_ts="111.111")
+    turn.conversation_store.set_history.assert_called_once_with(
+        "C1", "1.1", halted, last_seen_ts="111.111",
+        started_from=turn.conversation_store.get_history.return_value)
 
     import agent.kevinton as kev
     kev.spawn_kevinton.assert_not_called()

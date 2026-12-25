@@ -309,6 +309,9 @@ def run_agent_turn(
 
         if debug_timer:
             debug_timer.record("phase", "setup (before the model started)", debug_timer.started_at, time.perf_counter())
+        # What's stored now, so the save at the end keeps what others write meanwhile
+        # (a huddle's transcript, its notes canvas id) instead of overwriting it.
+        stored_at_start = conversation_store.get_history(channel_id, thread_ts)
         run_started = time.perf_counter()
         try:
             result = run_agent(text, deps, message_history=history, images=images, resume_from=resume_messages)
@@ -425,7 +428,8 @@ def run_agent_turn(
         except Exception:
             logger.exception("Observational memory failed; storing full history")
             stored_messages = kept_messages
-        conversation_store.set_history(channel_id, thread_ts, stored_messages, last_seen_ts=message_ts)
+        conversation_store.set_history(channel_id, thread_ts, stored_messages, last_seen_ts=message_ts,
+                                       started_from=stored_at_start)
         try:
             conversation_trace_store.write_from_slack(
                 client, channel_id, thread_ts, all_messages

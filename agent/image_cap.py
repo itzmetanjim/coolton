@@ -7,8 +7,8 @@ request outright past a fixed limit (e.g. GLM's 8 images / 64 MiB, a
 non-retryable 400). cap_images keeps only the newest MAX_CONTEXT_IMAGES
 (within MAX_CONTEXT_IMAGE_BYTES) and swaps older ones for a short text note.
 
-Used as a pydantic-ai ProcessHistory capability, which only changes what is
-sent in each request: the stored thread history keeps every image, and the
+Used through agent.history_trim.RequestOnlyHistory, which only changes what
+is sent in each request: the stored thread history keeps every image, and the
 original message objects are never mutated.
 """
 from __future__ import annotations

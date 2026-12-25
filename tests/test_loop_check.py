@@ -148,3 +148,27 @@ def test_the_checker_keeps_a_model_off_costly_cache_upstreams(monkeypatch):
     monkeypatch.setattr(pydantic_ai, "Agent", FakeAgent)
     assert loop_check._ask("build a tui", "step 1")[0] is False
     assert sent[0]["extra_body"] == {"provider": {"ignore": ["ornn/fp8"]}}
+
+
+def test_a_warning_that_lands_on_a_screenshot_reaches_the_next_text_result(verdicts, monkeypatch):
+    from agent.plan_block import fold_into_result
+
+    monkeypatch.setattr("agent.plan_block.take_steering_messages", lambda *a, **k: [])
+    verdicts.queue.extend([True])
+    ctx = _ctx()
+    ctx.deps.channel_id, ctx.deps.thread_ts = "C1", "1.1"
+    for _ in range(3):
+        assert fold_into_result(ctx, "ok") == "ok"
+    screenshot = {"image": "..."}
+    assert fold_into_result(ctx, screenshot) is screenshot  # the verdict lands here: it can't carry text
+    assert ctx.deps.loop_watch.strikes == 1
+    assert "stuck in a loop" in fold_into_result(ctx, "search results")  # so the next text result does
+    assert fold_into_result(ctx, "more") == "more"  # once
+
+
+def test_a_subagent_warning_that_lands_on_a_screenshot_is_kept_too(verdicts):
+    verdicts.queue.extend([True])
+    ctx = _ctx()
+    assert [loop_check.note_for_result(ctx, "ok", is_subagent=True) for _ in range(3)] == [None] * 3
+    assert loop_check.note_for_result(ctx, {"image": "..."}, is_subagent=True) is None
+    assert "stuck in a loop" in loop_check.note_for_result(ctx, "text", is_subagent=True)

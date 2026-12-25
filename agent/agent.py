@@ -13,7 +13,7 @@ from pydantic_ai.messages import (
     BinaryContent, ModelRequest, ModelResponse, SystemPromptPart, TextPart, ToolCallPart, ToolReturn,
     UserPromptPart,
 )
-from pydantic_ai.capabilities import Hooks, PrepareTools, ProcessHistory
+from pydantic_ai.capabilities import Hooks, PrepareTools
 from pydantic_ai.toolsets import FunctionToolset
 from dataclasses import replace
 from typing import Literal
@@ -2907,10 +2907,11 @@ def run_agent(text, deps, message_history=None, images=None, resume_from=None):
         capabilities.append(surface_hooks)
 
     capabilities.append(tool_groups.skills.build_skills_capability())
+    # Request-only: ProcessHistory would write the cuts back into the stored history.
     from agent.image_cap import cap_images
-    capabilities.append(ProcessHistory(cap_images))
-    from agent.history_trim import trim_to_window
-    capabilities.append(ProcessHistory(trim_to_window))
+    from agent.history_trim import RequestOnlyHistory, trim_to_window
+    capabilities.append(RequestOnlyHistory(lambda _ctx, messages: cap_images(messages)))
+    capabilities.append(RequestOnlyHistory(trim_to_window))
     capabilities.append(_checkpoint_hooks(deps))
     if getattr(deps, "debug_timer", None) is not None:
         from agent.debug_timing import build_timing_hooks

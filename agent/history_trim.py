@@ -6,8 +6,8 @@ grow with every tool call. A long turn (or one that falls back mid-way, from a 4
 model to a 131k one) could outgrow the window, so the request failed and so did every
 smaller fallback after it.
 
-trim_to_window runs before each model request (a pydantic-ai ProcessHistory capability,
-like agent.image_cap): when the request is near the window, older tool outputs are cut
+trim_to_window runs before each model request (through RequestOnlyHistory, like
+agent.image_cap): when the request is near the window, older tool outputs are cut
 down to their start, oldest first, until it fits. The newest messages always stay whole,
 and only what's sent changes: the stored history keeps everything.
 """
@@ -15,9 +15,12 @@ and only what's sent changes: the stored history keeps everything.
 from __future__ import annotations
 
 import logging
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from typing import Any
 
 from pydantic_ai import RunContext
+from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelRequest, ToolReturnPart
 
 logger = logging.getLogger(__name__)
@@ -26,6 +29,27 @@ FILL_FRACTION = 0.85  # leave room for the reply
 KEEP_RECENT_MESSAGES = 6
 MIN_TRIM_CHARS = 2_000
 KEEP_CHARS = 600
+
+
+@dataclass
+class RequestOnlyHistory(AbstractCapability[Any]):
+    """Run `processor(ctx, messages)` on what each model request sends, and only that.
+
+    pydantic-ai's ProcessHistory writes the processed messages back into the run's history,
+    so whatever it cuts would end up in result.all_messages() and in the stored thread
+    history for good. Here the processed copy replaces request_context.messages in
+    before_model_request, which is request-only, and the run's history stays whole.
+    """
+
+    processor: Callable[[RunContext, list], list]
+
+    async def before_model_request(self, ctx: RunContext, request_context):
+        request_context.messages = list(self.processor(ctx, list(request_context.messages)))
+        return request_context
+
+    @classmethod
+    def get_serialization_name(cls) -> str | None:
+        return None
 
 
 def _note(removed: int) -> str:
