@@ -192,6 +192,8 @@
   let me = null;
   let currentConversationId = null;
   let eventSource = null;
+  let stopStream = null; // ends the current connectStream: its socket, reconnects and listeners
+  let selectionCount = 0; // selectConversation calls so far, to drop a load something newer replaced
   let activeTurnEl = null;
   let spineNodeByStepId = new Map();
   let stepStartTs = new Map();
@@ -464,7 +466,8 @@
   // nothing hits the network) until the first message actually sends — see
   // the composer submit handler, the only place that calls createConversation.
   function showDraftState(opts) {
-    if (eventSource) { eventSource.close(); eventSource = null; }
+    closeStream();
+    selectionCount++;
     flushDraft();
     dropPendingSends();
     currentConversationId = null;
@@ -499,7 +502,7 @@
   }
 
   async function selectConversation(id, opts) {
-    if (eventSource) { eventSource.close(); eventSource = null; }
+    closeStream();
     const keepPending = !!(opts && opts.keepPending);
     if (opts && opts.fromDraft) adoptDraftFor(id); else { flushDraft(); loadDraft(id); }
     if (!keepPending) dropPendingSends();
@@ -521,7 +524,11 @@
     }
 
     transcriptEl.innerHTML = '';
+    const load = ++selectionCount;
     const data = await apiJson(`/api/conversations/${id}`);
+    // Something else was picked (even this same conversation again) while this
+    // one loaded: drawing it now would mix it into that view.
+    if (load !== selectionCount) return;
     statusTitleEl.textContent = (data.meta && data.meta.title) || UNTITLED;
 
     let lastSeq = 0;
@@ -555,14 +562,29 @@
     connectStream(id, lastSeq);
   }
 
+  function closeStream() {
+    if (stopStream) { stopStream(); stopStream = null; }
+    if (eventSource) { eventSource.close(); eventSource = null; }
+  }
+
   function connectStream(id, after) {
     let lastSeq = after;
     let socket = null;
     let reconnectTimer = null;
     const seenSeqs = new Set();
+    // Each stream's listeners used to outlive it: coming back to a conversation
+    // and then showing the tab again reopened one socket per earlier visit, and
+    // every event rendered once per socket.
+    closeStream();
+    const stream = new AbortController();
+    stopStream = () => stream.abort();
+    stream.signal.addEventListener('abort', () => {
+      clearTimeout(reconnectTimer);
+      if (socket) socket.close();
+    });
 
     function open() {
-      if (id !== currentConversationId || document.hidden) return;
+      if (stream.signal.aborted || id !== currentConversationId || document.hidden) return;
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
       socket = new WebSocket(`${protocol}//${location.host}/ws/conversations/${encodeURIComponent(id)}?after=${lastSeq}`);
       eventSource = socket;
@@ -582,7 +604,7 @@
       };
 
       socket.onclose = () => {
-        if (id !== currentConversationId) return;
+        if (stream.signal.aborted || id !== currentConversationId) return;
         if (eventSource === socket) eventSource = null;
         clearTimeout(reconnectTimer);
         if (!document.hidden) reconnectTimer = setTimeout(open, 2000);
@@ -595,7 +617,7 @@
     window.addEventListener('beforeunload', () => {
       clearTimeout(reconnectTimer);
       if (socket) socket.close();
-    }, { once: true });
+    }, { once: true, signal: stream.signal });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         clearTimeout(reconnectTimer);
@@ -604,7 +626,7 @@
         clearTimeout(reconnectTimer);
         open();
       }
-    });
+    }, { signal: stream.signal });
   }
 
   function scrollToBottom() {
