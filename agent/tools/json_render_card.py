@@ -224,8 +224,12 @@ def _check(node: dict, issues: list[str], parent: str | None = None) -> None:
                 issues.append(f"{where}: at most {OPTIONS_MAX[kind]} options")
         elif props.get("initial") and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(props["initial"])):
             issues.append(f"{where}: initial must be a date like 2026-11-08")
-    elif kind == "Card" and props.get("imageUrl") and not str(props["imageUrl"]).startswith("https://"):
-        issues.append(f"{where}: imageUrl must be a public https URL")
+    elif kind == "Card":
+        for name in ("title", "subtitle"):
+            if props.get(name) is not None and not isinstance(props[name], str):
+                issues.append(f"{where}: {name} must be a string")
+        if props.get("imageUrl") and not str(props["imageUrl"]).startswith("https://"):
+            issues.append(f"{where}: imageUrl must be a public https URL")
 
     for child in node["children"]:
         _check(child, issues, kind)
@@ -266,6 +270,9 @@ def _check_chart(where: str, props: dict, issues: list[str]) -> None:
             if len(values) != len(categories):
                 issues.append(f"{where}: series {s['name']!r} has {len(values)} values for "
                               f"{len(categories)} categories")
+        for name in ("xLabel", "yLabel"):
+            if chart.get(name) is not None and not isinstance(chart[name], str):
+                issues.append(f"{where}: {name} must be a string")
     else:
         issues.append(f"{where}: chart type must be pie, bar, line or area")
 

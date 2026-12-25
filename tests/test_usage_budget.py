@@ -47,7 +47,34 @@ def test_own_models_admins_and_automated_runs_are_not_limited(monkeypatch):
 
     ub.record_tokens(deps(), RunUsage(input_tokens=5000), "hcai")
     monkeypatch.setattr("agent.byok_store.get_text_endpoint_id", lambda uid: "ep1")
-    ub.check_turn(deps())  # over, but their own model answers first
+    over = deps()
+    ub.check_turn(over)  # over, but their own model answers, and only it
+    assert over.byok_only
+
+
+def test_over_budget_with_byok_never_runs_on_cooltons_providers(monkeypatch):
+    """Having an endpoint let an over-budget person's turn fall through to coolton's
+    providers: a failing endpoint fell through, and [!WITH:tag] left BYOK out entirely."""
+    import importlib
+
+    agent_mod = importlib.import_module("agent.agent")
+    ub.record_tokens(deps(), RunUsage(input_tokens=5000), "hcai")
+    monkeypatch.setattr("agent.byok_store.get_text_endpoint_id", lambda uid: "ep1")
+
+    tagged = SimpleNamespace(**vars(deps()), provider_tag_filter="luna")
+    with pytest.raises(ub.OverBudget, match="WITH"):
+        ub.check_turn(tagged)
+    # An automated run for them (a watch, a PR wake, notes) has no BYOK of theirs in its chain.
+    with pytest.raises(ub.OverBudget):
+        ub.check_turn(deps("AUTOMATED", on_behalf_of="U1"))
+
+    order = [("byok", {"model": "mine"}), ("hcai_0", {"model": "luna"}), ("openrouter_0", {"model": "x"})]
+    monkeypatch.setattr(agent_mod, "_build_provider_order", lambda user_id=None, tag=None: list(order))
+    assert agent_mod._resolve_provider_order("U1", byok_only=True) == [("byok", {"model": "mine"})]
+    assert [n for n, _ in agent_mod._resolve_provider_order("U1")] == ["byok", "hcai_0", "openrouter_0"]
+    monkeypatch.setattr(agent_mod, "_build_provider_order", lambda user_id=None, tag=None: order[1:])
+    with pytest.raises(ub.OverBudget):
+        agent_mod._resolve_provider_order("U1", byok_only=True)
 
 
 def test_a_scheduled_task_uses_the_budget_of_the_person_it_runs_for():

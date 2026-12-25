@@ -110,3 +110,24 @@ def test_opt_out_failure_is_caught_and_logged(monkeypatch):
 
     ack.assert_called_once()
     logger.exception.assert_called_once()
+
+
+def test_opting_out_republishes_the_full_home_not_an_empty_one(monkeypatch):
+    """The opt-out button rebuilt the Home with only the consent flag, so endpoints,
+    tasks and settings vanished from it as if they'd been wiped."""
+    import json
+
+    monkeypatch.setattr("listeners.actions.policy_actions.revoke_consent", Mock())
+    endpoint = {"id": "e1", "name": "MyPrivateEndpoint", "model": "m", "base_url": "https://x.example/v1"}
+    monkeypatch.setattr("listeners.events.app_home_opened.get_user_endpoints", lambda uid: [endpoint])
+    monkeypatch.setattr("listeners.events.app_home_opened.has_consent", lambda uid: False)
+    monkeypatch.setattr("listeners.events.app_home_opened.user_is_in_policy_channel", lambda client, uid: False)
+    client = Mock()
+
+    handle_policy_opt_out(Mock(), {"user": {"id": "U1"}}, client, Mock())
+
+    client.views_publish.assert_called_once()
+    assert client.views_publish.call_args.kwargs["user_id"] == "U1"
+    rendered = json.dumps(client.views_publish.call_args.kwargs["view"])
+    assert "MyPrivateEndpoint" in rendered
+    assert "You have not opted in" in rendered

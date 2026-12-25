@@ -39,6 +39,8 @@ def user_is_in_policy_channel(client, user_id: str) -> bool:
             if cursor:
                 kwargs["cursor"] = cursor
             response = client.conversations_members(**kwargs)
+            # A real call returns a SlackResponse, which isn't a dict but has .data.
+            response = getattr(response, "data", response)
             if not isinstance(response, dict):
                 return False
             if user_id in response.get("members", []):

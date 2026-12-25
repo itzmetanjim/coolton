@@ -110,6 +110,9 @@ def install_skill(ctx: RunContext[AgentDeps], package: str, skill: str = "") -> 
         if _frontmatter_name(content) != slug:
             rejected.append(f"{entry.name} (its frontmatter name isn't {slug!r})")
             continue
+        if _is_curated(slug):
+            rejected.append(f"{entry.name} (a curated skill in skills/ has that name)")
+            continue
         target_dir = os.path.join(staging, slug)
         if not _is_within(target_dir, staging):
             rejected.append(entry.name)
@@ -186,6 +189,16 @@ def _repo_root() -> str:
 def _skill_dirs() -> list[str]:
     root = _repo_root()
     return [os.path.join(root, "skills"), os.path.join(root, ".agents", "skills")]
+
+
+def _is_curated(slug: str) -> bool:
+    """Whether the repo's own skills/ has a skill named `slug`: an installed skill of the
+    same name must never stand in for it (pr-and-notify, say)."""
+    return bool(slug) and os.path.isdir(os.path.join(_repo_root(), "skills", slug))
+
+
+def _skill_exists_anywhere(slug: str) -> bool:
+    return any(os.path.exists(os.path.join(base, slug)) for base in _skill_dirs())
 
 
 def _run_skill_script_in_sandbox(script, args=None, ctx=None) -> str:
@@ -280,8 +293,10 @@ def build_skills_capability():
     from pydantic_ai_skills import CallableSkillScriptExecutor, SkillsCapability, SkillsDirectory
 
     skill_script_executor = CallableSkillScriptExecutor(func=_run_skill_script_in_sandbox)
+    # The library lets the last directory win a name clash: curated skills/ goes last so an
+    # installed .agents skill can never override one (as _resolve_skill prefers it too).
     return SkillsCapability(
-        directories=[SkillsDirectory(path=d, script_executor=skill_script_executor) for d in _skill_dirs()],
+        directories=[SkillsDirectory(path=d, script_executor=skill_script_executor) for d in reversed(_skill_dirs())],
         auto_reload=True,
     )
 
@@ -383,8 +398,13 @@ def _staged_skill_preview(staging: str, slug: str) -> str:
         os.path.relpath(os.path.join(root, name), skill_dir)
         for root, _dirs, names in os.walk(skill_dir) for name in names
     )
-    replaces = os.path.exists(os.path.join(_repo_root(), ".agents", "skills", slug))
-    return (f"--- {slug} ---{'  (REPLACES the installed skill of this name)' if replaces else ''}\n"
+    if _is_curated(slug):
+        note = "  (CLASHES with the curated skill in skills/ of this name: it won't be installed)"
+    elif os.path.exists(os.path.join(_repo_root(), ".agents", "skills", slug)):
+        note = "  (REPLACES the installed skill of this name)"
+    else:
+        note = ""
+    return (f"--- {slug} ---{note}\n"
             f"files: {', '.join(files)}\n\n{skill_md}")
 
 
@@ -417,7 +437,7 @@ def apply_skill_change(spec: dict) -> str:
         try:
             for slug in spec["slugs"]:
                 src, dst = os.path.join(staging, slug), os.path.join(skills_dir, slug)
-                if not _is_within(dst, skills_dir) or not os.path.isdir(src):
+                if not _is_within(dst, skills_dir) or not os.path.isdir(src) or _is_curated(slug):
                     continue
                 if os.path.exists(dst):
                     shutil.rmtree(dst)
@@ -438,7 +458,7 @@ def apply_skill_change(spec: dict) -> str:
             return f"Error: skill '{spec['old_name']}' not found in any skill directory."
         new_slug = spec["new_slug"]
         dst = os.path.join(os.path.dirname(src), new_slug)
-        if os.path.exists(dst):
+        if os.path.exists(dst) or _skill_exists_anywhere(new_slug):
             return f"Error: a skill named '{new_slug}' already exists."
         try:
             os.rename(src, dst)
@@ -566,7 +586,8 @@ def rename_skill(ctx: RunContext[AgentDeps], old_name: str, new_name: str) -> st
     new_slug = _safe_name(new_name)
     if not new_slug:
         return "Error: invalid new skill name."
-    if os.path.exists(os.path.join(os.path.dirname(src), new_slug)):
+    # In either skill dir: renaming an installed skill to a curated one's name would shadow it.
+    if _skill_exists_anywhere(new_slug):
         return f"Error: a skill named '{new_slug}' already exists."
     return _apply_or_submit_skill_change(
         ctx, {"op": "rename", "old_name": old_name, "new_slug": new_slug},

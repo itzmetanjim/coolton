@@ -86,6 +86,25 @@ def test_a_failing_jev_is_skipped_and_marked_down(monkeypatch):
     assert "HTTP 502" in fallback_cache.get_dead_providers()["hcai_jev"]
 
 
+def test_a_jev_credit_outage_marks_only_jev_down_not_every_hcai_chat_model(monkeypatch):
+    """A provider-wide outage from Jev ("insufficient credits") used to go to on_outage,
+    which marks the whole HCAI family (every chat model) dead for 35 minutes."""
+    _jev_configured(monkeypatch, error=RuntimeError('HTTP 402: {"error": "Insufficient credits on the Jev account"}'))
+    assert tp.collect_preloads(tp.start_preload("hi")) == set()
+    assert "hcai" not in fallback_cache.get_dead_families()
+    assert "hcai_jev" in fallback_cache.get_dead_providers()
+
+
+def test_a_jev_key_outage_still_switches_hcai_keys(monkeypatch):
+    on_outage = Mock(return_value=("next_key", "k2"))
+    monkeypatch.setattr(provider_config, "on_outage", on_outage)
+    _jev_configured(monkeypatch, error=RuntimeError("HTTP 402: Spending limit reached"))
+    assert tp.collect_preloads(tp.start_preload("hi")) == set()
+    on_outage.assert_called_once()
+    assert on_outage.call_args.args[:2] == ("hcai", "k")
+    assert "hcai_jev" not in fallback_cache.get_dead_providers()
+
+
 def test_no_request_at_all_while_jev_is_down(monkeypatch):
     calls = _jev_configured(monkeypatch, answers={})
     fallback_cache.mark_dead("hcai_jev", "down")

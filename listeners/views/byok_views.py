@@ -34,7 +34,7 @@ def build_edit_endpoint_modal(ep: dict) -> dict:
         "submit": _pt("Save"),
         "close": _pt("Cancel"),
         "blocks": [
-            {"type": "header", "text": _pt(f"Edit: {ep['name']}")},
+            {"type": "header", "text": _pt(f"Edit: {ep['name']}"[:150])},
             {"type": "divider"},
             {"type": "input", "block_id": "ep_name", "label": _pt("Name"), "element": {"type": "plain_text_input", "action_id": "value", "initial_value": ep["name"]}},
             {"type": "input", "block_id": "ep_base_url", "label": _pt("API Base URL"), "element": {"type": "plain_text_input", "action_id": "value", "initial_value": ep["base_url"]}},

@@ -41,16 +41,31 @@ def button_click_text(label: str) -> str:
 
 
 def hand_click_to_coolton(body: dict, client) -> None:
+    from agent import rfc_tags
     from agent.ban_store import is_banned
     from agent.block_state import with_state
     from agent.mentions import defuse_mass_mentions
+    from agent.policy_consent import ensure_consent
     from listeners.events.app_mentioned import handle_app_mentioned
+    from listeners.events.shared import IGNORED_CHANNEL_ID
 
     action = (body.get("actions") or [{}])[0]
     label = ((action.get("text") or {}).get("text") or "").strip()
     user_id = (body.get("user") or {}).get("id", "")
     channel_id, thread_ts = _thread_of(body)
     if not label or not user_id or not channel_id or is_banned(user_id):
+        return
+    # The mention handler's gates, before the notice is posted there: an ignored channel,
+    # an aside, a channel since tagged no-agents-as-members (coolton may have left it, and
+    # chat:write.public would still post) and the policy opt-in.
+    if channel_id == IGNORED_CHANNEL_ID or rfc_tags.ignored_text(label):
+        return
+    if not channel_id.startswith("D") and rfc_tags.enforce(channel_id):
+        return
+    card_ts = (body.get("message") or {}).get("ts") or (body.get("container") or {}).get("message_ts") or ""
+    if not ensure_consent(client, Say(client=client, channel=channel_id, thread_ts=thread_ts or card_ts or None),
+                          user_id=user_id, channel_id=channel_id, thread_ts=thread_ts or card_ts,
+                          message_ts=card_ts):
         return
 
     from agent.block_state import describe_state
@@ -65,9 +80,11 @@ def hand_click_to_coolton(body: dict, client) -> None:
         logger.exception("Couldn't post the card button notice in %s", channel_id)
         return
 
-    # No "type": an event coolton builds herself, not one Slack delivered.
+    # No "type": an event coolton builds herself, not one Slack delivered. card_click: the
+    # text is a label anyone could have had coolton put on a card, so it's never run as a
+    # command (!ban, !threadrip, !stop...) with the clicker's powers.
     event = {"channel": channel_id, "user": user_id, "ts": posted["ts"], "text": text,
-             "team": (body.get("team") or {}).get("id")}
+             "team": (body.get("team") or {}).get("id"), "card_click": True}
     if thread_ts:
         event["thread_ts"] = thread_ts
     if channel_id.startswith("D"):

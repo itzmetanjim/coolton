@@ -288,7 +288,8 @@ def _run(target: str, task: str, deps: AgentDeps) -> tuple[str, list, AgentDeps]
     is_vision = False
     if SUBAGENT_TOOLS[target]:
         try:
-            first_model = _resolve_provider_order(sub.user_id, tag=sub.provider_tag_filter)[0][1]["model"]
+            first_model = _resolve_provider_order(sub.user_id, tag=sub.provider_tag_filter,
+                                                  byok_only=sub.byok_only)[0][1]["model"]
             is_vision = provider_config.is_vision_model(first_model)
         except Exception:
             pass

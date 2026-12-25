@@ -58,3 +58,18 @@ def test_a_scheduled_task_defaults_to_the_requesters_timezone(monkeypatch):
                            client=_client("America/New_York"))
     result = create_scheduled_task_tool(SimpleNamespace(deps=deps), "standup", "0 9 * * 1-5")
     assert seen["tz"] == "America/New_York" and "America/New_York" in result
+
+
+def test_a_failed_lookup_is_not_cached_as_no_timezone():
+    """One rate-limited users.info mustn't pin someone to UTC for six hours."""
+    client = Mock()
+    client.users_info.side_effect = [RuntimeError("ratelimited"), {"user": {"tz": "Asia/Dhaka"}}]
+    assert user_timezone.timezone_of("U1", client) == ""
+    assert user_timezone.timezone_of("U1", client) == "Asia/Dhaka"
+
+
+def test_an_empty_profile_timezone_is_still_cached():
+    client = _client("")
+    assert user_timezone.timezone_of("U1", client) == ""
+    assert user_timezone.timezone_of("U1", client) == ""
+    client.users_info.assert_called_once()

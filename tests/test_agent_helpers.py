@@ -810,7 +810,7 @@ def test_run_with_provider_chain_shows_model_before_run_sync_returns(monkeypatch
 
     monkeypatch.setattr(
         agent_mod, "_resolve_provider_order",
-        lambda user_id, tag=None: [("anthropic", {"model": "anthropic:claude-sonnet-4-6", "api_key": "k"})],
+        lambda user_id, tag=None, **kw: [("anthropic", {"model": "anthropic:claude-sonnet-4-6", "api_key": "k"})],
     )
     monkeypatch.setattr("agent.fallback_cache.set_working_provider", lambda name: None)
 
@@ -842,7 +842,7 @@ def test_run_with_provider_chain_updates_model_task_again_on_fallback(monkeypatc
 
     monkeypatch.setattr(
         agent_mod, "_resolve_provider_order",
-        lambda user_id, tag=None: [
+        lambda user_id, tag=None, **kw: [
             ("hcai_0", {"model": "openai/gpt-5.6-luna", "api_key": "k"}),
             ("anthropic", {"model": "anthropic:claude-sonnet-4-6", "api_key": "k"}),
         ],
@@ -892,7 +892,7 @@ def test_run_with_provider_chain_skips_entire_family_on_daily_spending_limit(mon
 
     monkeypatch.setattr(
         agent_mod, "_resolve_provider_order",
-        lambda user_id, tag=None: [
+        lambda user_id, tag=None, **kw: [
             ("hcai_0", {"model": "openai/gpt-5.6-luna", "api_key": "k", "max_retries": 5}),
             ("hcai_1", {"model": "z-ai/glm-5.3-flash", "api_key": "k", "max_retries": 5}),
             ("anthropic", {"model": "anthropic:claude-sonnet-4-6", "api_key": "k"}),
@@ -935,7 +935,7 @@ def test_a_tool_error_that_reads_like_an_outage_marks_nothing(monkeypatch, clean
     the provider's own errors may mark a key or a whole provider family out."""
     from types import SimpleNamespace
 
-    monkeypatch.setattr(agent_mod, "_resolve_provider_order", lambda user_id, tag=None: [
+    monkeypatch.setattr(agent_mod, "_resolve_provider_order", lambda user_id, tag=None, **kw: [
         ("hcai_0", {"model": "m0", "api_key": "k"}), ("anthropic", {"model": "anthropic:x", "api_key": "k"})])
     monkeypatch.setattr("agent.fallback_cache.set_working_provider", lambda name: None)
     monkeypatch.setattr("agent.plan_block.set_model_task", lambda *a, **k: None)
@@ -975,7 +975,7 @@ def test_run_with_provider_chain_switches_hcai_to_its_next_key_when_one_runs_out
     monkeypatch.setenv("K2", "key-two")
     order = [("hcai_0", {"model": "m0", "api_key": "key-one", "base_url": "https://x.invalid/v1"}),
              ("hcai_1", {"model": "m1", "api_key": "key-one", "base_url": "https://x.invalid/v1"})]
-    monkeypatch.setattr(agent_mod, "_resolve_provider_order", lambda user_id, tag=None: order)
+    monkeypatch.setattr(agent_mod, "_resolve_provider_order", lambda user_id, tag=None, **kw: order)
     monkeypatch.setattr("agent.fallback_cache.set_working_provider", lambda name: None)
     monkeypatch.setattr("agent.plan_block.set_model_task", lambda *a, **k: None)
     monkeypatch.setattr(agent_mod.time, "sleep", lambda s: None)
@@ -1011,7 +1011,7 @@ def test_run_with_provider_chain_forces_single_tool_call_for_minimax(monkeypatch
 
     monkeypatch.setattr(
         agent_mod, "_resolve_provider_order",
-        lambda user_id, tag=None: [("kilocode_0", {"model": "minimax/minimax-m3:free", "api_key": "k"})],
+        lambda user_id, tag=None, **kw: [("kilocode_0", {"model": "minimax/minimax-m3:free", "api_key": "k"})],
     )
     monkeypatch.setattr("agent.fallback_cache.set_working_provider", lambda name: None)
     monkeypatch.setattr("agent.plan_block.set_model_task", lambda *a, **k: None)
@@ -1038,7 +1038,7 @@ def test_claude_through_an_openai_compatible_gateway_asks_to_be_prompt_cached(mo
 
     monkeypatch.setattr(
         agent_mod, "_resolve_provider_order",
-        lambda user_id, tag=None: [("hcai_0", {"model": "anthropic/claude-haiku-5.5", "api_key": "k"})],
+        lambda user_id, tag=None, **kw: [("hcai_0", {"model": "anthropic/claude-haiku-5.5", "api_key": "k"})],
     )
     monkeypatch.setattr("agent.fallback_cache.set_working_provider", lambda name: None)
     monkeypatch.setattr("agent.plan_block.set_model_task", lambda *a, **k: None)
@@ -1056,7 +1056,7 @@ def test_run_with_provider_chain_leaves_other_models_settings_untouched(monkeypa
 
     monkeypatch.setattr(
         agent_mod, "_resolve_provider_order",
-        lambda user_id, tag=None: [("anthropic", {"model": "anthropic:claude-sonnet-4-6", "api_key": "k"})],
+        lambda user_id, tag=None, **kw: [("anthropic", {"model": "anthropic:claude-sonnet-4-6", "api_key": "k"})],
     )
     monkeypatch.setattr("agent.fallback_cache.set_working_provider", lambda name: None)
     monkeypatch.setattr("agent.plan_block.set_model_task", lambda *a, **k: None)
@@ -1085,7 +1085,7 @@ def test_run_with_provider_chain_resumes_from_checkpoint_after_mid_turn_fallback
 
     monkeypatch.setattr(
         agent_mod, "_resolve_provider_order",
-        lambda user_id, tag=None: [
+        lambda user_id, tag=None, **kw: [
             ("hcai_0", {"model": "openai/gpt-5.6-luna", "api_key": "k"}),
             ("anthropic", {"model": "anthropic:claude-sonnet-4-6", "api_key": "k"}),
         ],
@@ -1130,7 +1130,7 @@ def test_run_with_provider_chain_does_not_touch_history_without_progress(monkeyp
 
     monkeypatch.setattr(
         agent_mod, "_resolve_provider_order",
-        lambda user_id, tag=None: [
+        lambda user_id, tag=None, **kw: [
             ("hcai_0", {"model": "openai/gpt-5.6-luna", "api_key": "k"}),
             ("anthropic", {"model": "anthropic:claude-sonnet-4-6", "api_key": "k"}),
         ],
@@ -1174,7 +1174,7 @@ def test_run_with_provider_chain_includes_raw_http_body_in_all_errors(monkeypatc
     monkeypatch.setenv("HCAI_API_KEY", "k")
     monkeypatch.setattr(
         agent_mod, "_resolve_provider_order",
-        lambda user_id, tag=None: [
+        lambda user_id, tag=None, **kw: [
             ("hcai_0", {"model": "openai/gpt-5.6-luna", "api_key": "k", "base_url": "https://fake.example/v1"}),
         ],
     )
@@ -1857,6 +1857,22 @@ def test_install_skill_imports_only_validated_skill_md(monkeypatch, tmp_path):
     assert written.read_text() == contents["cool-skill"]
 
 
+def test_install_skill_rejects_a_skill_named_like_a_curated_one(monkeypatch, tmp_path):
+    """An installed skill would otherwise stand in for the curated one (pr-and-notify)."""
+    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
+    monkeypatch.setattr(skill_tools, "_repo_root", lambda: str(tmp_path))
+    (tmp_path / "skills" / "pr-and-notify").mkdir(parents=True)
+    entries = [_skill_entry("pr-and-notify")]
+    contents = {"pr-and-notify": _valid_skill_md("pr-and-notify")}
+    fake_sandbox = _FakeSkillSandbox(entries=entries, contents=contents)
+    monkeypatch.setattr(skill_tools, "get_or_create_sandbox", lambda c, t: (fake_sandbox, {}))
+
+    result = skill_tools.install_skill(_maintainer_ctx(), "someone/skills-repo")
+
+    assert "No valid skill found" in result and "curated skill" in result
+    assert not (tmp_path / ".agents" / "skills" / "pr-and-notify").exists()
+
+
 def test_install_skill_rejects_malformed_skill_md_and_writes_nothing(monkeypatch, tmp_path):
     """A malicious or broken package must not be able to get invalid/dangerous
     frontmatter (or anything else) written to the host — only content that passes
@@ -2441,7 +2457,7 @@ def test_forced_tag_success_marks_the_model_up_without_making_it_preferred(monke
     fc.set_working_provider("groq_0")
     fc.mark_dead("hcai_0", "earlier failure")
     fc.mark_family_dead("hcai", "Daily spending limit reached")
-    monkeypatch.setattr(agent_mod, "_resolve_provider_order", lambda user_id, tag=None: [("hcai_0", {"model": "openai/luna"})])
+    monkeypatch.setattr(agent_mod, "_resolve_provider_order", lambda user_id, tag=None, **kw: [("hcai_0", {"model": "openai/luna"})])
     monkeypatch.setattr("agent.plan_block.set_model_task", lambda *a, **k: None)
 
     deps = SimpleNamespace(user_id="U1", provider_tag_filter="luna", plan_ts=None, last_attempt_messages=None)
@@ -2458,7 +2474,7 @@ def test_subagent_runs_leave_the_turns_model_display_alone(monkeypatch, clean_en
     conversation, which the web UI rendered as a new turn stuck "working"."""
     from types import SimpleNamespace
 
-    monkeypatch.setattr(agent_mod, "_resolve_provider_order", lambda user_id, tag=None: [("hcai_0", {"model": "openai/luna"})])
+    monkeypatch.setattr(agent_mod, "_resolve_provider_order", lambda user_id, tag=None, **kw: [("hcai_0", {"model": "openai/luna"})])
     shown = []
     monkeypatch.setattr("agent.plan_block.set_model_task", lambda deps, model_used, status="complete": shown.append(model_used))
 
@@ -2474,7 +2490,7 @@ def test_subagent_runs_leave_the_turns_model_display_alone(monkeypatch, clean_en
 def _run_chain_with_history(monkeypatch, window: int, history: list):
     from types import SimpleNamespace
 
-    monkeypatch.setattr(agent_mod, "_resolve_provider_order", lambda user_id, tag=None: [("p_0", {"model": "m", "context_window": window})])
+    monkeypatch.setattr(agent_mod, "_resolve_provider_order", lambda user_id, tag=None, **kw: [("p_0", {"model": "m", "context_window": window})])
     monkeypatch.setattr("agent.plan_block.set_model_task", lambda *a, **k: None)
     monkeypatch.setattr("agent.observational_memory._ask", lambda task, deps: "- 2026-10-02 10:00 observed earlier turns")
     seen = {}

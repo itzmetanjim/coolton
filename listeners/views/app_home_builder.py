@@ -1,5 +1,21 @@
 from datetime import datetime
 
+# Slack rejects the whole view (invalid_blocks, so nothing renders, not even Delete) when an
+# option's text is over 75 chars, a select has over 100 options or a view over 100 blocks.
+_MAX_OPTION_TEXT = 75
+_MAX_OPTIONS = 100
+_MAX_LISTED_ENDPOINTS = 10
+
+
+def _clip(text: str, limit: int) -> str:
+    text = str(text)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _endpoint_option(ep: dict) -> dict:
+    return {"text": {"type": "plain_text", "text": _clip(f"{ep['name']} — {ep['model']}", _MAX_OPTION_TEXT)},
+            "value": ep["id"]}
+
 
 def build_app_home_view(
     install_url: str | None = None,
@@ -58,12 +74,13 @@ def build_app_home_view(
         ],
     })
 
-    # List each endpoint
-    for ep in endpoints:
+    # List each endpoint (the defaults first, so their Edit/Delete stay reachable)
+    listed = sorted(endpoints, key=lambda ep: ep["id"] not in (text_endpoint_id, image_endpoint_id))
+    for ep in listed[:_MAX_LISTED_ENDPOINTS]:
         ep_id = ep["id"]
-        name = ep["name"]
-        model = ep["model"]
-        base_url = ep["base_url"]
+        name = _clip(ep["name"], 100)
+        model = _clip(ep["model"], 200)
+        base_url = _clip(ep["base_url"], 300)
         is_text = ep_id == text_endpoint_id
         is_image = ep_id == image_endpoint_id
         tags = []
@@ -85,6 +102,9 @@ def build_app_home_view(
             ],
         })
 
+    if ep_count > _MAX_LISTED_ENDPOINTS:
+        blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text":
+                       f"Showing {_MAX_LISTED_ENDPOINTS} of {ep_count}. Delete some to see the rest."}]})
     if ep_count > 0:
         blocks.append({"type": "divider"})
 
@@ -142,9 +162,8 @@ def build_app_home_view(
     # TEXT default dropdown
     text_options = [{"text": {"type": "plain_text", "text": "Use global key (no BYOK)"}, "value": "none"}]
     text_initial = "none"
-    for ep in endpoints:
-        opt = {"text": {"type": "plain_text", "text": f"{ep['name']} — {ep['model']}"}, "value": ep["id"]}
-        text_options.append(opt)
+    for ep in endpoints[: _MAX_OPTIONS - 1]:
+        text_options.append(_endpoint_option(ep))
         if ep["id"] == text_endpoint_id:
             text_initial = ep["id"]
 
@@ -162,9 +181,8 @@ def build_app_home_view(
     # IMAGE default dropdown
     image_options = [{"text": {"type": "plain_text", "text": "Disable image generation"}, "value": "none"}]
     image_initial = "none"
-    for ep in endpoints:
-        opt = {"text": {"type": "plain_text", "text": f"{ep['name']} — {ep['model']}"}, "value": ep["id"]}
-        image_options.append(opt)
+    for ep in endpoints[: _MAX_OPTIONS - 1]:
+        image_options.append(_endpoint_option(ep))
         if ep["id"] == image_endpoint_id:
             image_initial = ep["id"]
 

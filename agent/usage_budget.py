@@ -167,13 +167,21 @@ def check_turn(deps) -> None:
     if used(user_id)["tokens"] >= budget:
         from agent.byok_store import get_text_endpoint_id
 
-        if get_text_endpoint_id(user_id):
-            return  # their own model answers first, and isn't counted
-        raise OverBudget(
-            f"you've used today's coolton budget ({budget:,} tokens). it resets at midnight UTC, "
-            f"in {_resets_in()}. you can keep going now with your own model: add one under "
-            "\"Your models\" in coolton's Home tab or web settings."
-        )
+        spent = (f"you've used today's coolton budget ({budget:,} tokens). it resets at midnight UTC, "
+                 f"in {_resets_in()}.")
+        if not get_text_endpoint_id(user_id):
+            raise OverBudget(f"{spent} you can keep going now with your own model: add one under "
+                             "\"Your models\" in coolton's Home tab or web settings.")
+        # Their own model, and only it, answers (deps.byok_only: agent.agent._resolve_provider_order
+        # drops coolton's providers, so a failing endpoint doesn't fall through to them). A
+        # [!WITH:tag] turn leaves BYOK out, and an automated or someone else's run has no
+        # BYOK of theirs in its chain, so those would run on coolton's providers: refused.
+        if getattr(deps, "provider_tag_filter", None):
+            raise OverBudget(f"{spent} [!WITH:...] picks coolton's own models; leave it out and your "
+                             "own model answers.")
+        if getattr(deps, "user_id", "") != user_id:
+            raise OverBudget(f"{spent} only turns you start yourself can run on your own model until then.")
+        deps.byok_only = True
 
 
 def sandbox_refusal(user_id: str) -> str:

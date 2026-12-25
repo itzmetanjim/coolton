@@ -54,6 +54,9 @@ class AgentDeps:
     # agent/provider_config.extract_tag_directive) — forces the provider
     # fallback chain to only try models carrying this tag for the turn.
     provider_tag_filter: str | None = None
+    # Set by agent.usage_budget.check_turn for a person over today's budget who has their
+    # own model: the run may use only that (BYOK), never fall through to coolton's providers.
+    byok_only: bool = False
     # Set from a `[!FAST]` directive (agent.fast_mode): this turn values speed over
     # thoroughness (default reasoning effort, no research rules).
     fast: bool = False
