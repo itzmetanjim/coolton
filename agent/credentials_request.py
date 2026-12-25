@@ -9,6 +9,9 @@ value shows it redacted. The model only ever learns which names were given. The 
 (wait_for) until the person answers, the turn is stopped, or WAIT_SECONDS pass.
 
 Requests live in memory only: a restart forgets them, and a button from before it says so.
+The values given stay redacted across restarts: they're also kept encrypted in
+SECRETS_FILE (owner-only, KEPT_DAYS) and handed back to agent.redact at startup
+(restore_redaction, from app.py).
 """
 from __future__ import annotations
 
@@ -35,8 +38,67 @@ OPEN_ACTION = "credentials_open"
 DECLINE_ACTION = "credentials_decline"
 SUBMIT_CALLBACK = "credentials_submit"
 
+SECRETS_FILE = "credential_secrets.json"
+SECRETS_KEY_FILE = "credential_secrets.key"
+SECRETS_ENV_KEY = "COOLTON_CREDENTIALS_KEY"
+KEPT_DAYS = 30
+MAX_KEPT = 300
+
 _lock = threading.Lock()
 _pending: dict[str, dict] = {}
+_secrets_lock = threading.Lock()
+
+
+def _fernet():
+    from agent.secret_box import fernet
+
+    return fernet(SECRETS_ENV_KEY, SECRETS_KEY_FILE, b"coolton-credentials-salt")
+
+
+def _remember_for_redaction(values: dict[str, str]) -> None:
+    """Redact `values` now, and after a restart too (restore_redaction)."""
+    from agent.json_file import load_json, save_json
+    from agent.redact import add_runtime_secret
+
+    for name, value in values.items():
+        add_runtime_secret(f"CREDENTIAL_{name}", value)
+    try:
+        f = _fernet()
+        with _secrets_lock:
+            kept = load_json(SECRETS_FILE, default=list, kind=list)
+            now = time.time()
+            kept = [e for e in kept if now - e.get("at", 0) < KEPT_DAYS * 86400]
+            kept += [{"name": n, "value": f.encrypt(v.encode()).decode(), "at": now} for n, v in values.items()]
+            save_json(SECRETS_FILE, kept[-MAX_KEPT:], private=True)
+    except Exception:
+        logger.exception("Couldn't keep requested credentials for redaction after a restart")
+
+
+def restore_redaction() -> int:
+    """Hand the credentials people gave in the last KEPT_DAYS back to agent.redact (at
+    startup: its list is in memory only). Returns how many."""
+    from agent.json_file import load_json
+    from agent.redact import add_runtime_secret
+
+    try:
+        with _secrets_lock:
+            kept = load_json(SECRETS_FILE, default=list, kind=list)
+        if not kept:
+            return 0
+        f = _fernet()
+    except Exception:
+        logger.exception("Couldn't read the kept credentials for redaction")
+        return 0
+    now, count = time.time(), 0
+    for e in kept:
+        if now - e.get("at", 0) >= KEPT_DAYS * 86400:
+            continue
+        try:
+            add_runtime_secret(f"CREDENTIAL_{e.get('name', '')}", f.decrypt(e["value"].encode()).decode())
+            count += 1
+        except Exception:
+            continue
+    return count
 
 
 def validate(credentials: list[dict]) -> tuple[list[tuple[str, str]], str]:
@@ -200,10 +262,7 @@ def submit(request_id: str, values: dict[str, str]) -> str:
     if request is None or request["result"] is not None:
         return "this request has already ended"
     if values:
-        from agent.redact import add_runtime_secret
-
-        for name, value in values.items():
-            add_runtime_secret(f"CREDENTIAL_{name}", value)
+        _remember_for_redaction(values)
         try:
             _write_to_sandbox(request["channel_id"], request["thread_ts"], values)
         except Exception as e:

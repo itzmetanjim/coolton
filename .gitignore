@@ -143,3 +143,5 @@ polls.json
 log_chars.py
 maintenance_state.json
 provider_probe_history.json
+credential_secrets.json
+credential_secrets.key

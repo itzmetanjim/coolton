@@ -52,6 +52,9 @@ def _notify_token_leak(keys, context):
 
 
 set_notifier(_notify_token_leak)
+from agent.credentials_request import restore_redaction  # noqa: E402
+
+restore_redaction()  # credentials people gave coolton stay redacted after a restart
 
 start_token_rotation()
 register_listeners(app)

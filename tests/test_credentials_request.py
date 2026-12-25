@@ -17,8 +17,11 @@ OWNER = "U0OWNER01"
 
 
 @pytest.fixture(autouse=True)
-def fresh(monkeypatch):
+def fresh(monkeypatch, tmp_path):
     monkeypatch.setattr(creds, "_pending", {})
+    monkeypatch.setattr(creds, "SECRETS_FILE", str(tmp_path / "credential_secrets.json"))
+    monkeypatch.setattr(creds, "SECRETS_KEY_FILE", str(tmp_path / "credential_secrets.key"))
+    monkeypatch.delenv(creds.SECRETS_ENV_KEY, raising=False)
     monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setenv("COOLTON_WEB_SECRET", "test-signing-secret")
     monkeypatch.setattr(creds, "WAIT_SECONDS", 5)
@@ -121,6 +124,33 @@ def test_the_prompt_lists_what_is_asked_and_only_names_come_back(sandbox, monkey
     from agent.redact import redact
 
     assert secret not in redact(f"token is {secret}", notify=False)
+
+
+def test_given_credentials_stay_redacted_after_a_restart(sandbox, monkeypatch, tmp_path):
+    """The live test echoed a key right after a deploy restarted coolton: redaction's list
+    was in memory only."""
+    import json
+
+    from agent import redact
+
+    monkeypatch.setattr(creds, "update_prompt", lambda *a, **k: None)
+    secret = "test-key-1234-abcde"
+    _run_tool(_ctx(), [{"name": "TEST_API_KEY", "description": ""}],
+              lambda kw: _submit(kw, OWNER, {"TEST_API_KEY": secret}))
+    assert secret not in open(creds.SECRETS_FILE).read()  # kept encrypted
+    assert oct(__import__("os").stat(creds.SECRETS_FILE).st_mode & 0o777) == "0o600"
+
+    monkeypatch.setattr(redact, "_runtime_secrets", {})  # a restart
+    assert secret in redact.redact(f"value: {secret}", notify=False)
+    assert creds.restore_redaction() == 1
+    assert secret not in redact.redact(f"value: {secret}", notify=False)
+
+    # Older than KEPT_DAYS: forgotten.
+    kept = json.load(open(creds.SECRETS_FILE))
+    kept[0]["at"] -= creds.KEPT_DAYS * 86400 + 1
+    json.dump(kept, open(creds.SECRETS_FILE, "w"))
+    monkeypatch.setattr(redact, "_runtime_secrets", {})
+    assert creds.restore_redaction() == 0
 
 
 def test_someone_else_cant_open_or_fill_the_form(sandbox, monkeypatch):
