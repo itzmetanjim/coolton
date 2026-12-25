@@ -222,6 +222,7 @@ def test_approve_in_a_channel_tagged_no_agents_as_members_leaves_silently(monkey
     _pending_request(monkeypatch, ch)
     _pending_request(monkeypatch, ch, "p9")  # another request waiting there
     rfc_tags.TEST_CHANNELS[ch] = {"topic": {"value": "!--no-agents-as-members--!"}}  # tagged since
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")  # leave() skips a token that isn't set
     joins = []
     monkeypatch.setattr(huddle, "_join", lambda *a, **kw: joins.append(a))
     client = Mock()
