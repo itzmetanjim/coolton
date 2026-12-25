@@ -29,6 +29,10 @@ _cache: dict[str, tuple[float, list[str]]] = {}  # slug -> (fetched_at, tags to 
 _refreshing: set[str] = set()
 
 
+def _now() -> float:
+    return time.time()
+
+
 def openrouter_slug(model_name: str) -> str:
     """The OpenRouter model slug behind a chain entry's model name."""
     return model_name.split(":", 1)[1] if model_name.startswith("openrouter:") else model_name
@@ -69,9 +73,9 @@ def _store(slug: str, tags: list[str] | None) -> None:
     with _lock:
         _refreshing.discard(slug)
         if tags is not None:
-            _cache[slug] = (time.time(), tags)
+            _cache[slug] = (_now(), tags)
         else:  # keep the last good list (or none) and try again in RETRY_SECONDS
-            _cache[slug] = (time.time() - REFRESH_SECONDS + RETRY_SECONDS, _cache.get(slug, (0.0, []))[1])
+            _cache[slug] = (_now() - REFRESH_SECONDS + RETRY_SECONDS, _cache.get(slug, (0.0, []))[1])
 
 
 def _refresh_in_background(slug: str) -> None:
@@ -83,7 +87,7 @@ def ignored_upstreams(model_name: str) -> list[str]:
     slug = openrouter_slug(model_name)
     with _lock:
         cached = _cache.get(slug)
-        stale = cached is None or time.time() - cached[0] > REFRESH_SECONDS
+        stale = cached is None or _now() - cached[0] > REFRESH_SECONDS
         start = stale and slug not in _refreshing
         if start:
             _refreshing.add(slug)

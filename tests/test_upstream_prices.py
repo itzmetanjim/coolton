@@ -78,8 +78,7 @@ def test_when_openrouter_cant_be_reached_nothing_is_ignored_and_it_retries_soon(
     assert upstream_prices.ignored_upstreams("m") == []  # not asked again straight away
     assert calls == ["m"]
     fetched_at, _ = upstream_prices._cache["m"]
-    monkeypatch.setattr(upstream_prices.time, "time",
-                        lambda: fetched_at + upstream_prices.REFRESH_SECONDS + 1)
+    monkeypatch.setattr(upstream_prices, "_now", lambda: fetched_at + upstream_prices.REFRESH_SECONDS + 1)
     upstream_prices.ignored_upstreams("m")
     for _ in range(100):
         if len(calls) == 2:
