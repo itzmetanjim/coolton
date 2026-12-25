@@ -176,7 +176,7 @@ def subagent_deps(deps: AgentDeps) -> AgentDeps:
     sub.loop_watch = None
     sub.should_skip = False
     sub.report_retry_used = False
-    sub.excluded_tools = SUBAGENT_EXCLUDED_TOOLS
+    sub.excluded_tools = SUBAGENT_EXCLUDED_TOOLS | getattr(deps, "excluded_tools", frozenset())  # + the caller's
     return sub
 
 
@@ -221,7 +221,7 @@ def _build_tools(target: str, sub: AgentDeps, is_vision: bool) -> tuple[list, li
         return [], []
     tools = _tool_map()
     names = set(tools) if wanted == _ALL else set(wanted)
-    names -= SUBAGENT_EXCLUDED_TOOLS | {SEARCH_TOOL, CALL_TOOL}
+    names -= SUBAGENT_EXCLUDED_TOOLS | getattr(sub, "excluded_tools", frozenset()) | {SEARCH_TOOL, CALL_TOOL}
     if not is_vision:
         names.discard("see_image_from_sandbox")
     if not sub.maintenance:

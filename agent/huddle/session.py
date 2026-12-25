@@ -72,6 +72,15 @@ _TASK_NOTE = (
     "(computer_use, or agent-browser with --headed), call computer_stream_tool or "
     "agent_browser_stream_tool first: in a huddle that shows your screen as coolton's video.)"
 )
+# What a huddle task never gets: tools that act on what someone already owns (their
+# scheduled tasks, polls, triggers and watches, Slack bots), found by whose task it is.
+# Anyone in the call can ask, and who spoke is a guess, so it isn't anyone's to manage.
+HUDDLE_EXCLUDED_TOOLS = frozenset({
+    "list_scheduled_tasks_tool", "pause_scheduled_task_tool", "resume_scheduled_task_tool",
+    "delete_scheduled_task_tool", "close_poll_tool", "list_triggers_tool", "cancel_trigger_tool",
+    "check_bot_install_status_tool", "register_bot_tokens_tool", "wrangler_bot_deploy_tool",
+    "update_slack_bot_manifest_tool",
+})
 _GREETING = "Hi, coolton here."
 # Longer than Voice.flush can wait for Deepgram's flush limit.
 _TTS_STALL_SECONDS = 75.0
@@ -172,6 +181,7 @@ class HuddleSession:
         self._names: dict[str, str] = {}
         self._looking_up: set[str] = set()
         self._stopping = False
+        self._quiet = False
         self._transcript: list[str] = []
         self._transcript_saved = 0
         self._last_save = 0.0
@@ -219,11 +229,13 @@ class HuddleSession:
         self._log("coolton joined the huddle")
         self._speak(_GREETING)
 
-    async def stop(self, reason: str, *, kicked: bool = False) -> None:
-        """Leave the huddle. `kicked`: someone typed !kick-coolton, so no notes either."""
+    async def stop(self, reason: str, *, kicked: bool = False, quiet: bool = False) -> None:
+        """Leave the huddle. `kicked`: someone typed !kick-coolton, so no notes either.
+        `quiet`: coolton may no longer act in the channel (RFC 2i), so it posts nothing there."""
         if self._stopping:
             return
         self._stopping = True
+        self._quiet = quiet
         logger.info("Leaving huddle %s/%s: %s", self.channel_id, self.thread_ts, reason)
         for task in self._tasks:
             task.cancel()
@@ -239,7 +251,8 @@ class HuddleSession:
                     await closing
                 except Exception as e:
                     logger.warning("Error while leaving the huddle: %s", e)
-        await self._post(f"left the huddle: {reason}.")
+        if not quiet:
+            await self._post(f"left the huddle: {reason}.")
         self._log(f"coolton left the huddle: {reason}")
         await self._save_transcript()
         self._executor.shutdown(wait=False)
@@ -591,20 +604,32 @@ class HuddleSession:
 
     def delegate(self, tasks: list[tuple[str, str]], user_id: str | None) -> int:
         """Start subagents in the background (voice_agent's tools) and return the task's
-        number; the result comes back through the queue as a new message."""
+        number; the result comes back through the queue as a new message. Raises
+        usage_budget.OverBudget, starting nothing, when its person's budget is used up."""
+        from agent import usage_budget
         from agent.background_jobs_poller import AUTOMATED_USER_ID
         from agent.deps import AgentDeps
         from agent.subagents import delegate_many
+        from agent.turn_guard import TurnGuard
 
+        person = user_id or self.requester_id
+        # Runs on coolton's models whatever BYOK endpoint they have (see below), so that
+        # doesn't exempt them.
+        if usage_budget.over_token_budget(person):
+            raise usage_budget.OverBudget(
+                f"<@{person}> has used today's coolton budget ({usage_budget.token_budget():,} tokens); "
+                "it resets at midnight UTC")
         self._task_seq += 1
         number = self._task_seq
         # Anyone in the call can ask, and coolton can't always tell who did: a task runs as
-        # no one (no personal MCP tools, BYOK endpoint or admin rights), on behalf of the
+        # no one (no personal MCP tools, BYOK endpoint or admin rights: its turn guard counts
+        # as steered by others, and it doesn't get HUDDLE_EXCLUDED_TOOLS), on behalf of the
         # speaker, else the requester, for budget and credit.
         deps = AgentDeps(
-            client=self.client, user_id=AUTOMATED_USER_ID, on_behalf_of=user_id or self.requester_id,
+            client=self.client, user_id=AUTOMATED_USER_ID, on_behalf_of=person,
             channel_id=self.channel_id, thread_ts=self.thread_ts, message_ts=self.thread_ts,
             run_started_at=time.time(), request_text=tasks[0][1],
+            turn_guard=TurnGuard(steered_by_other=person), excluded_tools=HUDDLE_EXCLUDED_TOOLS,
         )
         self._delegations += 1
         self._log(f"[task {number} started] " + "; ".join(f"{target}: {task[:300]}" for target, task in tasks))
@@ -624,6 +649,8 @@ class HuddleSession:
             result = result[:_RESULT_CHARS] + "\n[cut]"
         self._log(f"[task {number} {status}] {result[:1500]}")
         if self._stopping:
+            if self._quiet:
+                return
             asyncio.ensure_future(self._post(f"task {number} {status} after I left the huddle:\n{result[:3000]}"))
             return
         self._queue.put_nowait((f"[task {number} {status}]\n{result}", None))

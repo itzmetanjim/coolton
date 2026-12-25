@@ -187,6 +187,33 @@ def leave(channel_id: str, thread_ts: str | None, user_id: str) -> str:
     return "Left the huddle."
 
 
+def end_in_channel(channel_id: str, reason: str) -> None:
+    """coolton may no longer act in `channel_id` (RFC 2i, agent.rfc_tags.leave): leave every
+    huddle there without posting anything, stop joining any, and drop waiting requests."""
+    with _lock:
+        sessions = [s for (channel, _), s in _sessions.items() if channel == channel_id]
+        for pending_id in [i for i, p in _pending.items() if p["channel_id"] == channel_id]:
+            del _pending[pending_id]
+        for key in [key for key in _joining if key[0] == channel_id]:
+            _joining[key] = True  # _connect leaves once it's connected
+    for session in sessions:
+        asyncio.run_coroutine_threadsafe(session.stop(reason, quiet=True), session.loop)
+
+
+def tags_refusal(channel_id: str, *, refresh: bool = False) -> str | None:
+    """Why coolton can't be in a huddle in `channel_id`, or None: a huddle acts in its
+    channel, and its chat is that channel's messages, so not in one tagged
+    no-agents-as-members or no-agent-reads (RFC 2i)."""
+    from agent import rfc_tags
+
+    if refresh:
+        rfc_tags.tags_for(channel_id, refresh=True)  # member_error reads the cache
+    refused = rfc_tags.member_error(channel_id)
+    if not refused and rfc_tags.tags_for(channel_id).has(rfc_tags.READS):
+        refused = "this channel's topic or description has `!--no-agent-reads--!` (RFC 2i)"
+    return refused
+
+
 def _expire_pending() -> None:
     with _lock:
         for pending_id in [i for i, p in _pending.items() if time.time() - p["asked_at"] > _APPROVAL_TTL]:
@@ -251,6 +278,14 @@ def approve(client, pending_id: str, approver_id: str) -> None:
         return
     pending = _take_pending(pending_id)
     if pending is None:
+        return
+    # The channel's tags may have changed since the request (up to _APPROVAL_TTL ago).
+    refused = tags_refusal(pending["channel_id"], refresh=True)
+    if refused:
+        with _lock:
+            for i in [i for i, p in _pending.items() if p["channel_id"] == pending["channel_id"]]:
+                del _pending[i]
+        _settle(client, pending, f"coolton can't join this huddle: {refused}.")
         return
     with _lock:  # one approval answers every request for this huddle
         others = [_pending.pop(i) for i, p in list(_pending.items())
