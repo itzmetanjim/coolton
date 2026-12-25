@@ -391,6 +391,11 @@ def _fire_task(task_id: str, force: bool = False):
     if is_banned(task["user_id"]):
         logger.warning("Scheduled task %s: owner %s is banned; not firing", task_id, task["user_id"])
         return
+    from web.runner import WEB_CHANNEL_ID
+    if task["channel_id"] == WEB_CHANNEL_ID:
+        # Made in the web UI: it runs in its web conversation, not through Slack.
+        _fire_web_task(task, expired)
+        return
     if member_error(task["channel_id"]):
         logger.warning("Scheduled task %s: %s is tagged no-agents-as-members; not firing", task_id, task["channel_id"])
         return
@@ -464,6 +469,64 @@ def _fire_task(task_id: str, force: bool = False):
         _run_scheduled_turn, client, task["channel_id"], thread_ts, message_ts,
         task["user_id"], _task_prompt(task), quiet, task_id,
     )
+
+
+def _fire_web_task(task: dict, expired: bool) -> None:
+    """_fire_task for a task made in the web UI: its thread_ts is the web
+    conversation it was made in, and each run is a turn there (web.runner), with
+    the same quiet, busy, expiry and failure-streak rules as a Slack task."""
+    from agent.active_runs import is_run_active
+    from agent.attribution import attribute_text
+    from agent.mentions import defuse_mass_mentions
+    from web import conversation_log as log
+    from web.runner import WEB_CHANNEL_ID
+
+    task_id, conversation_id = task["id"], task["thread_ts"]
+    meta = log.get_conversation_meta(conversation_id) if conversation_id else None
+    if not meta or meta.get("owner_id") != task["user_id"]:
+        # Deleted (or never the owner's): writing to it would bring its log back.
+        if not expired:
+            logger.warning("Scheduled task %s: web conversation %s is gone; pausing", task_id, conversation_id)
+            with scheduled_tasks_lock:
+                data = _load_tasks()
+                stored = next((t for t in data["tasks"] if t["id"] == task_id), None)
+                if stored:
+                    stored.update(paused=True, last_outcome="error",
+                                  last_error="the web conversation it was made in was deleted")
+                    _save_tasks(data)
+                    _add_cron_job(stored)  # paused: this only removes the job
+        return
+    if expired:
+        why = f' before "{defuse_mass_mentions(task["until"])}" came true' if task.get("until") else ""
+        log.append_event(conversation_id, {"type": "agent_message", "variant": "final", "text":
+                         f":hourglass: Scheduled task `{task_id}` reached its expiry date{why}, so it's been deleted."})
+        return
+    if is_run_active(WEB_CHANNEL_ID, conversation_id):
+        logger.info("Scheduled task %s: a run is still active in its conversation; skipping this run", task_id)
+        _advance_task(task_id)
+        _update_task(task_id, last_outcome="busy")
+        return
+    quiet = bool(task.get("quiet"))
+    banner = None if quiet else attribute_text(
+        f":timer_clock: *Scheduled task:* {defuse_mass_mentions(task['prompt'])}", task["user_id"])
+    _advance_task(task_id, conversation_id, "")
+    logger.info("Scheduled task %s fired to web conversation %s", task_id, conversation_id)
+    _task_executor.submit(_run_scheduled_web_turn, conversation_id, task["user_id"], _task_prompt(task),
+                          banner, quiet, task_id)
+
+
+def _run_scheduled_web_turn(conversation_id: str, user_id: str, prompt: str, banner: str | None,
+                            quiet: bool, task_id: str) -> None:
+    from web.runner import run_scheduled_turn
+
+    try:
+        outcome = run_scheduled_turn(conversation_id, user_id, prompt, banner, quiet, task_id)
+    except Exception as e:
+        logger.exception("Scheduled task turn failed for web conversation %s", conversation_id)
+        outcome = f"error:{type(e).__name__}"
+    # The bot client is only for the owner's DM if this run pauses the task.
+    _record_task_outcome(WebClient(token=os.environ.get("SLACK_BOT_TOKEN", "")), task_id, outcome,
+                         thread_ts=conversation_id)
 
 
 def _run_scheduled_turn(client: WebClient, channel_id: str, thread_ts: str, message_ts: str, user_id: str,
@@ -573,7 +636,7 @@ def _dm_auto_paused(client, task: dict) -> None:
     prompt = " ".join(task["prompt"].split())  # one line, so all of it sits in the quote
     prompt = prompt[:150] + ("..." if len(prompt) > 150 else "")
     text = defuse_mass_mentions(
-        f":double_vertical_bar: I paused your scheduled task in <#{task['channel_id']}> after "
+        f":double_vertical_bar: I paused your scheduled task in {_where(task['channel_id'])} after "
         f"{task['consecutive_failures']} failed runs in a row:\n> {prompt}\n"
         f"Last error: {task.get('last_error') or 'unknown'}\n"
         "Resume it (or try *Run now*) from my App Home once it's fixed."
@@ -582,6 +645,11 @@ def _dm_auto_paused(client, task: dict) -> None:
         client.chat_postMessage(channel=task["user_id"], text=text)
     except Exception:
         logger.exception("Couldn't DM %s that scheduled task %s was paused", task["user_id"], task["id"])
+
+
+def _where(channel_id: str) -> str:
+    """Where a task runs, for Slack text: its channel, or the web UI."""
+    return "the web UI" if channel_id == "web" else f"<#{channel_id}>"  # web.runner.WEB_CHANNEL_ID
 
 
 def run_scheduled_task_now(user_id: str, task_id: str) -> str:
@@ -766,7 +834,7 @@ def _run_link(channel_id: str, thread_ts: str, message_ts: str) -> str:
     """A link to a run's first message: in its thread, or at channel level (a code
     channel's channel-level conversation has no thread_ts)."""
     message_ts = message_ts or thread_ts
-    if not channel_id or not message_ts:
+    if not channel_id or not message_ts or channel_id == "web":  # web.runner.WEB_CHANNEL_ID: not in Slack
         return ""
     link = f"https://slack.com/archives/{channel_id}/p{message_ts.replace('.', '')}"
     return link if not thread_ts or message_ts == thread_ts else f"{link}?thread_ts={thread_ts}&cid={channel_id}"

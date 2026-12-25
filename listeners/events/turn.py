@@ -731,8 +731,7 @@ def resume_orphaned_runs(client: WebClient, logger: Logger) -> set[str]:
             resumed_web_ids.add(thread_ts)
 
             def _resume_web(conversation_id=thread_ts, user_id=user_id, text=text, message_seq=message_seq,
-                            checkpoint=checkpoint, on_behalf_of=on_behalf_of,
-                            steered_by=resume_kwargs["steered_by"]):
+                            checkpoint=checkpoint, on_behalf_of=on_behalf_of, resume_kwargs=resume_kwargs):
                 from web import conversation_log as log
                 from web.runner import resume_turn
 
@@ -743,7 +742,8 @@ def resume_orphaned_runs(client: WebClient, logger: Logger) -> set[str]:
                 except Exception:
                     logger.exception("Resume: failed to log the restart notice for conversation %s", conversation_id)
                 resume_turn(conversation_id, user_id, text, message_seq, on_behalf_of=on_behalf_of,
-                            resume_messages=checkpoint, steered_by=steered_by)
+                            resume_messages=checkpoint, steered_by=resume_kwargs["steered_by"],
+                            quiet=resume_kwargs["quiet"], scheduled_task_id=resume_kwargs["scheduled_task_id"])
 
             threading.Thread(target=_resume_web, daemon=True, name="resume-orphaned-turn").start()
 

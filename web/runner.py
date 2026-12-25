@@ -134,7 +134,8 @@ def _submit_turn(conversation_id: str, *args, **kwargs) -> None:
 
 
 def resume_turn(conversation_id: str, user_id: str, text: str, message_seq: int,
-                on_behalf_of: str = "", resume_messages: list | None = None, steered_by: str = "") -> None:
+                on_behalf_of: str = "", resume_messages: list | None = None, steered_by: str = "",
+                quiet: bool = False, scheduled_task_id: str = "") -> None:
     """Re-run a turn that was still in flight when the process died mid-turn
     (see agent.inflight_runs / listeners.events.turn.resume_orphaned_runs).
 
@@ -146,7 +147,8 @@ def resume_turn(conversation_id: str, user_id: str, text: str, message_seq: int,
     could have started a run for this conversation.
     """
     _submit_turn(conversation_id, user_id, text, message_seq, [],
-                 on_behalf_of=on_behalf_of, resume_messages=resume_messages, steered_by=steered_by)
+                 on_behalf_of=on_behalf_of, resume_messages=resume_messages, steered_by=steered_by,
+                 quiet=quiet, scheduled_task_id=scheduled_task_id)
 
 
 def wake_conversation(
@@ -188,16 +190,38 @@ def wake_conversation(
         _submit_turn(conversation_id, user_id, prompt_text, event["seq"], [], owner_id, steered_by=steered_by)
 
 
+def run_scheduled_turn(
+    conversation_id: str, user_id: str, prompt: str, banner_text: str | None, quiet: bool, task_id: str,
+) -> str:
+    """Run one scheduled task's turn in its web conversation, as its owner, on the
+    calling thread (agent.scheduler already runs it on its own executor), and
+    return how it ended (run_agent_turn's outcome) so the scheduler can count
+    failures. `banner_text` is shown first (a loud task); a quiet task shows
+    nothing before the turn and targets the conversation's latest event.
+
+    The caller checks the conversation still exists: appending an event would
+    otherwise bring a deleted conversation's log back.
+    """
+    from web import conversation_log as log
+
+    if banner_text:
+        seq = log.append_event(conversation_id, {"type": "agent_message", "variant": "final", "text": banner_text})["seq"]
+    else:
+        seq = log.last_seq(conversation_id)
+    return _run_turn(conversation_id, user_id, prompt, seq, [], quiet=quiet, scheduled_task_id=task_id)
+
+
 def _run_turn(
     conversation_id: str, user_id: str, text: str, message_seq: int, attachments: list[dict],
     on_behalf_of: str = "", resume_messages: list | None = None, steered_by: str = "",
-) -> None:
+    quiet: bool = False, scheduled_task_id: str = "",
+) -> str:
     # Taken now, so a turn queued after this one ends keeps its own mark.
     with _submit_lock:
         queued_at = _queued_marks.pop(conversation_id, None)
     try:
-        _run_turn_body(conversation_id, user_id, text, message_seq, attachments, on_behalf_of, resume_messages,
-                       steered_by)
+        return _run_turn_body(conversation_id, user_id, text, message_seq, attachments, on_behalf_of,
+                              resume_messages, steered_by, quiet, scheduled_task_id)
     finally:
         # Still this mark only if run_agent_turn never started (it refused, or
         # something failed before it got that far): mark_run_finished only
@@ -209,7 +233,8 @@ def _run_turn(
 def _run_turn_body(
     conversation_id: str, user_id: str, text: str, message_seq: int, attachments: list[dict],
     on_behalf_of: str, resume_messages: list | None, steered_by: str = "",
-) -> None:
+    quiet: bool = False, scheduled_task_id: str = "",
+) -> str:
     from listeners.events.turn import run_agent_turn
     from web import conversation_log as log
     from web.conversations import ATTACHMENTS_DIR
@@ -238,7 +263,7 @@ def _run_turn_body(
                     logger.warning("Attachment %s missing on disk for conversation %s", a.get("id"), conversation_id)
 
     try:
-        run_agent_turn(
+        return run_agent_turn(
             client=_client(),
             surface=surface,
             logger=logger,
@@ -253,8 +278,10 @@ def _run_turn_body(
             on_behalf_of=on_behalf_of,
             resume_messages=resume_messages,
             steered_by=steered_by,
+            quiet=quiet,
+            scheduled_task_id=scheduled_task_id,
         )
-    except Exception:
+    except Exception as e:
         # run_agent_turn already catches and reports its own errors (via
         # surface.post_error, which ends the turn) — this is a last-resort
         # backstop for something going wrong outside that, so a crash here can
@@ -264,3 +291,4 @@ def _run_turn_body(
             surface.post_error("Internal error running this turn.")
         except Exception:
             logger.exception("Failed to report the internal error itself to conversation %s", conversation_id)
+        return f"error:{type(e).__name__}"
