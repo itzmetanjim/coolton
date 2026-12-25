@@ -459,6 +459,8 @@ def report(channel_id: str) -> str:
     if not tags.known:
         return f"*RFC 2i tags*\nCouldn't read this channel's topic and description ({tags.error}): tags unknown."
     lines = ["*RFC 2i tags in this channel*"]
+    if tags.error:
+        lines.append(f"_couldn't re-read the topic and description just now ({tags.error}): these are the last known tags_")
     if tags.found:
         for f in tags.found:
             lines.append(f"• `!--{f.tag}--!` in the {f.field} ({'Unicode tag characters' if f.form == 'unicode' else 'normal characters'})")

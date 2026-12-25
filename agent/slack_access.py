@@ -175,17 +175,22 @@ def acting_target_error(target: str) -> str | None:
     is checked as the public channel it resolves to: Slack posts by name too, but a name's
     tags can't be looked up, so one that doesn't resolve is refused."""
     from agent import rfc_tags
+    from agent.tools.slack_info import _resolve_channel_id
 
     target = (target or "").strip()
     if not _CONVERSATION_ID.match(target):
-        from agent.tools.slack_info import _resolve_channel_id
-
         resolved = _resolve_channel_id(target)
         if not _CONVERSATION_ID.match(resolved):
             return f"couldn't tell which channel {target!r} is: pass its id (C...), not its name"
         target = resolved
     if target[0] in "UW":  # a user id: a DM, which has no tags
         return None
+    if target[0] != "D" and not rfc_tags.tags_for(target).known:
+        # Looks like an id but couldn't be read: it may be a name in capitals, which Slack
+        # can still post to, so check the public channel of that name if there is one.
+        resolved = _resolve_channel_id("#" + target.lower())
+        if _CONVERSATION_ID.match(resolved):
+            target = resolved
     return rfc_tags.member_error(target)
 
 

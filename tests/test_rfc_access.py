@@ -94,6 +94,15 @@ def test_posting_by_name_into_a_members_tagged_channel_is_refused(quiet, monkeyp
         assert denied and "no-agents-as-members" in denied, name
 
 
+def test_posting_by_a_name_in_capitals_into_a_members_tagged_channel_is_refused(quiet, monkeypatch):
+    from agent.slack_access import check_api_call
+
+    _public_channels(monkeypatch, [{"id": quiet, "name": "quiet"}])
+    rfc_tags.TEST_CHANNELS["QUIET"] = LookupError("channel_not_found")  # looks like an id, isn't one
+    denied = check_api_call("chat.postMessage", {"channel": "QUIET", "text": "hi"}, "C0CUR00001")
+    assert denied and "no-agents-as-members" in denied
+
+
 def test_posting_by_a_name_that_doesnt_resolve_is_refused(monkeypatch):
     from agent.slack_access import check_api_call
 
@@ -197,6 +206,14 @@ def test_an_expired_entry_whose_lookup_fails_keeps_its_tags(monkeypatch):
     rfc_tags._cache["C9"] = (when - rfc_tags.CACHE_SECONDS - 1, tags)
     _failing_lookup(monkeypatch)
     assert rfc_tags.read_error("C9", "C1", "", "1.0")
+
+
+def test_rfc_report_says_when_it_shows_last_known_tags(monkeypatch):
+    rfc_tags.TEST_CHANNELS["C9"] = {"topic": {"value": "!--no-agent-reads--!"}}
+    assert "couldn't re-read" not in rfc_tags.report("C9")
+    _failing_lookup(monkeypatch)
+    out = rfc_tags.report("C9")
+    assert "no-agent-reads" in out and "ratelimited" in out and "last known" in out
 
 
 def test_last_known_tags_dont_let_coolton_join_without_a_fresh_read(monkeypatch):
