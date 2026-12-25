@@ -19,10 +19,10 @@ from listeners.events.shared import (
     is_ignored,
     pass_to_private_hooks,
     report_failure,
-    steered_into_active_run,
+    steer_or_reserve,
     stop_thread,
 )
-from listeners.events.turn import run_agent_turn
+from listeners.events.turn import release_reservation, run_agent_turn
 from thread_context import conversation_store
 
 
@@ -128,77 +128,84 @@ def handle_app_mentioned(
         # What a voice or video clip on it says (agent.voice_clips), only now that they've opted in.
         from agent.voice_clips import notes_for as _clip_notes
         clip_text = _clip_notes(client, event)
-        if steered_into_active_run(client, logger, channel_id, thread_ts, text + _extra_text(event) + clip_text,
-                                  user_id, event["ts"]):
+        reserved_at = steer_or_reserve(client, logger, channel_id, thread_ts,
+                                       text + _extra_text(event) + clip_text, user_id, event["ts"])
+        if reserved_at is None:
             return
-        if held_by_private_hooks(client, event, channel_id, thread_ts):
-            return
+        try:
+            if held_by_private_hooks(client, event, channel_id, thread_ts):
+                return
 
-        # Silently make sure cooltonUser is a member of this channel (not in DMs; never
-        # one whose RFC 2i tags rule joining out, see ensure_coolton_user_in_channel).
-        if event.get("channel_type") != "im":
-            ensure_coolton_user_in_channel(client, channel_id)
+            # Silently make sure cooltonUser is a member of this channel (not in DMs; never
+            # one whose RFC 2i tags rule joining out, see ensure_coolton_user_in_channel).
+            if event.get("channel_type") != "im":
+                ensure_coolton_user_in_channel(client, channel_id)
 
-        # A mention on the thread's starter message auto-joins the thread so we
-        # respond to every subsequent message. A mid-thread mention answers once
-        # but does NOT join — we only respond again when mentioned again. A
-        # code channel's channel level has no thread to join — it already
-        # responds to everything by definition.
-        # Not in a channel tagged no-agent-thread-subscriptions (RFC 2i).
-        if not at_channel_level and event["ts"] == thread_ts and rfc_tags.subscription_error(channel_id) is None:
-            join_thread(channel_id, thread_ts)
+            # A mention on the thread's starter message auto-joins the thread so we
+            # respond to every subsequent message. A mid-thread mention answers once
+            # but does NOT join — we only respond again when mentioned again. A
+            # code channel's channel level has no thread to join — it already
+            # responds to everything by definition.
+            # Not in a channel tagged no-agent-thread-subscriptions (RFC 2i).
+            if not at_channel_level and event["ts"] == thread_ts and rfc_tags.subscription_error(channel_id) is None:
+                join_thread(channel_id, thread_ts)
 
-        # The bot mention stays in the text verbatim — the model is taught to read
-        # <@BOTID> as "@coolton". A bare, contentless mention ("@coolton" with nothing
-        # else) still runs a real turn rather than a hardcoded canned reply — with
-        # thread history prefilled (below) the model can respond to what's actually
-        # going on instead of a generic greeting, and without any history it still
-        # generates a natural one itself from the system prompt/personality.
+            # The bot mention stays in the text verbatim — the model is taught to read
+            # <@BOTID> as "@coolton". A bare, contentless mention ("@coolton" with nothing
+            # else) still runs a real turn rather than a hardcoded canned reply — with
+            # thread history prefilled (below) the model can respond to what's actually
+            # going on instead of a generic greeting, and without any history it still
+            # generates a natural one itself from the system prompt/personality.
 
-        # Get conversation history
-        history = conversation_store.get_history(channel_id, thread_ts)
+            # Get conversation history
+            history = conversation_store.get_history(channel_id, thread_ts)
 
-        # Mentioned in a thread we've never been part of: pull in the earlier
-        # Slack messages so the model has the conversation's context.
-        if history is None and event.get("thread_ts"):
-            from thread_context.thread_history import build_thread_context
+            # Mentioned in a thread we've never been part of: pull in the earlier
+            # Slack messages so the model has the conversation's context.
+            if history is None and event.get("thread_ts"):
+                from thread_context.thread_history import build_thread_context
 
-            history = build_thread_context(
-                client, channel_id, thread_ts, exclude_ts=event["ts"]
-            )
-        # Mentioned in a thread we DO have context for, but people may have
-        # kept talking since our last turn without mentioning us: add those
-        # messages so we don't answer blind to them.
-        elif history is not None and event.get("thread_ts"):
-            last_seen_ts = conversation_store.get_last_seen_ts(channel_id, thread_ts)
-            if last_seen_ts:
-                from thread_context.thread_history import build_unseen_messages
-
-                unseen = build_unseen_messages(
-                    client, channel_id, thread_ts, last_seen_ts, exclude_ts=event["ts"], history=history,
+                history = build_thread_context(
+                    client, channel_id, thread_ts, exclude_ts=event["ts"]
                 )
-                if unseen:
-                    logger.info(f"Adding {len(unseen) - 1} unseen thread message(s) to {channel_id}/{thread_ts}")
-                    history = [*history, *unseen]
+            # Mentioned in a thread we DO have context for, but people may have
+            # kept talking since our last turn without mentioning us: add those
+            # messages so we don't answer blind to them.
+            elif history is not None and event.get("thread_ts"):
+                last_seen_ts = conversation_store.get_last_seen_ts(channel_id, thread_ts)
+                if last_seen_ts:
+                    from thread_context.thread_history import build_unseen_messages
 
-        from agent.tools.vision import download_attached_images
-        from thread_context.message_text import extra_text
-        images = download_attached_images(client, event.get("files"))
+                    unseen = build_unseen_messages(
+                        client, channel_id, thread_ts, last_seen_ts, exclude_ts=event["ts"], history=history,
+                    )
+                    if unseen:
+                        logger.info(f"Adding {len(unseen) - 1} unseen thread message(s) to {channel_id}/{thread_ts}")
+                        history = [*history, *unseen]
 
-        run_agent_turn(
-            client=client,
-            say_stream=say_stream,
-            say=say,
-            logger=logger,
-            channel_id=channel_id,
-            thread_ts=thread_ts,
-            message_ts=event["ts"],
-            user_id=user_id,
-            user_token=context.user_token,
-            # Forwards, bot cards and link previews, after what they typed (thread_context.message_text).
-            text=text + extra_text(event) + clip_text,
-            history=history,
-            images=images,
-        )
+            from agent.tools.vision import download_attached_images
+            from thread_context.message_text import extra_text
+            images = download_attached_images(client, event.get("files"))
+
+            run_agent_turn(
+                client=client,
+                say_stream=say_stream,
+                say=say,
+                logger=logger,
+                channel_id=channel_id,
+                thread_ts=thread_ts,
+                message_ts=event["ts"],
+                user_id=user_id,
+                user_token=context.user_token,
+                # Forwards, bot cards and link previews, after what they typed (thread_context.message_text).
+                text=text + extra_text(event) + clip_text,
+                history=history,
+                images=images,
+                reserved_at=reserved_at,
+            )
+        finally:
+            release_reservation(client=client, logger=logger, channel_id=channel_id, thread_ts=thread_ts,
+                                reserved_at=reserved_at, say=say, say_stream=say_stream,
+                                user_token=context.user_token)
     except Exception as e:
         report_failure(say, logger, event, e)

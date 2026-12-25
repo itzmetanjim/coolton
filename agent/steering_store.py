@@ -21,7 +21,9 @@ def queue_steering_message(
     channel_id: str, thread_ts: str, text: str, user_id: str, message_ts: str = "",
     owner: str = "", steered_by: str = "",
 ) -> None:
-    """Record a message sent into a thread coolton is already working in."""
+    """Record a message sent into a thread coolton is already working in. A system note
+    (user_id "") names in `owner` whose job, wait or subagent it is: if it outlives the
+    run, its own turn runs for them (listeners.events.turn)."""
     with _lock:
         _queued.setdefault((channel_id, thread_ts), []).append({
             "text": text, "user_id": user_id, "message_ts": message_ts, "queued_at": time.time(),
@@ -80,6 +82,19 @@ def take_next_sender_messages(channel_id: str, thread_ts: str) -> list[dict]:
         else:
             _queued.pop((channel_id, thread_ts), None)
         return taken
+
+
+def drop_queued_before(channel_id: str, thread_ts: str, before: float) -> int:
+    """Drop what was queued at or before `before` (a !stop's time), keeping anything sent
+    after it. Returns how many were dropped."""
+    with _lock:
+        queued = _queued.get((channel_id, thread_ts), [])
+        left = [m for m in queued if m["queued_at"] > before]
+        if left:
+            _queued[(channel_id, thread_ts)] = left
+        else:
+            _queued.pop((channel_id, thread_ts), None)
+        return len(queued) - len(left)
 
 
 def clear_steering_messages(channel_id: str, thread_ts: str) -> None:

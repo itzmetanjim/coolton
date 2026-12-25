@@ -3,8 +3,9 @@
 import importlib
 import logging
 import threading
+import time
 
-from agent.active_runs import is_run_active
+from agent.active_runs import atomically, is_run_active, mark_run_started
 from agent.ban_store import apply_ban_command, is_authorized, parse_ban_command
 from agent.code_channel_store import is_expected_origin_context
 from agent.steering_store import queue_steering_message
@@ -183,15 +184,26 @@ def handled_threadrip_command(client, text: str, bot_id: str, user_id: str, chan
     return True
 
 
-def steered_into_active_run(client, logger, channel_id: str, thread_ts: str, text: str, user_id: str, message_ts: str) -> bool:
+def steer_or_reserve(client, logger, channel_id: str, thread_ts: str, text: str, user_id: str,
+                     message_ts: str) -> float | None:
     """coolton is already working in this thread: steer the run in flight instead of racing
-    a second one alongside it (agent/steering_store.py, plan_block.after_tool)."""
-    if not is_run_active(channel_id, thread_ts):
-        return False
+    a second one alongside it (agent/steering_store.py, plan_block.after_tool), and return
+    None. Otherwise reserve the thread for this message's turn in the same step, so a
+    second message arriving meanwhile steers into it instead of starting its own, and
+    return the reservation's start time: the caller passes it to run_agent_turn as
+    `reserved_at`, and to turn.release_reservation when it's done, whatever happened."""
+    reserved_at = time.time()
+    with atomically():
+        steered = is_run_active(channel_id, thread_ts)
+        if steered:
+            queue_steering_message(channel_id, thread_ts, text, user_id, message_ts)
+        else:
+            mark_run_started(channel_id, thread_ts, reserved_at)
+    if not steered:
+        return reserved_at
     logger.info(f"Steering: queuing message into active run {channel_id}/{thread_ts}: {text[:200]}")
-    queue_steering_message(channel_id, thread_ts, text, user_id, message_ts)
     _react_done(client, logger, channel_id, message_ts)
-    return True
+    return None
 
 
 def handle_btw(client, say, event: dict, channel_id: str, thread_ts: str, user_id: str, question: str, *,

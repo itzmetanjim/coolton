@@ -383,7 +383,7 @@ def _tell(channel_id: str, owner_id: str, key: str, pr: dict, token: str,
         from agent.steering_store import queue_steering_message
 
         queue_steering_message(channel_id, CODE_CHANNEL_THREAD_TS, _prompt(pr, token, failing, trusted),
-                               user_id="", message_ts="")
+                               user_id="", message_ts="", owner=owner_id)
         if untrusted_line:
             _post(channel_id, untrusted_line.strip())
         return

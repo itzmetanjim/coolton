@@ -42,6 +42,14 @@ def stop_requested_for(channel_id: str, thread_ts: str, run_started_at: float) -
         return any(ts is not None and ts > run_started_at for ts in times)
 
 
+def stopped_at(channel_id: str, thread_ts: str) -> float | None:
+    """When the latest !stop for this thread (or its whole channel) was requested, or None."""
+    with _lock:
+        times = [t for t in (_stop_times.get((channel_id, thread_ts)), _stop_times.get((channel_id, "*")))
+                 if t is not None]
+        return max(times) if times else None
+
+
 def is_stop_command(text: str, bot_id: str = "") -> bool:
     """True if `text` IS a !stop command and nothing else — optionally preceded by an
     @-mention of the bot, with only whitespace anywhere else. A prompt that merely

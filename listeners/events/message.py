@@ -20,10 +20,10 @@ from listeners.events.shared import (
     is_ignored,
     pass_to_private_hooks,
     report_failure,
-    steered_into_active_run,
+    steer_or_reserve,
     stop_thread,
 )
-from listeners.events.turn import run_agent_turn
+from listeners.events.turn import release_reservation, run_agent_turn
 from thread_context import conversation_store
 
 _module_logger = logging.getLogger(__name__)
@@ -270,13 +270,14 @@ def handle_message(
     # What a voice or video clip on it says (agent.voice_clips), only now that they've opted in.
     from agent.voice_clips import notes_for as _clip_notes
     clip_text = _clip_notes(client, event)
-    if steered_into_active_run(client, logger, channel_id, thread_ts, text + _extra_text(event) + clip_text,
-                              user_id, event["ts"]):
-        return
-    if held_by_private_hooks(client, event, channel_id, thread_ts):
+    reserved_at = steer_or_reserve(client, logger, channel_id, thread_ts, text + _extra_text(event) + clip_text,
+                                   user_id, event["ts"])
+    if reserved_at is None:
         return
 
     try:
+        if held_by_private_hooks(client, event, channel_id, thread_ts):
+            return
         # Get conversation history
         history = conversation_store.get_history(channel_id, thread_ts)
 
@@ -298,7 +299,11 @@ def handle_message(
             text=text + extra_text(event) + clip_text,
             history=history,
             images=images,
+            reserved_at=reserved_at,
         )
 
     except Exception as e:
         report_failure(say, logger, event, e)
+    finally:
+        release_reservation(client=client, logger=logger, channel_id=channel_id, thread_ts=thread_ts,
+                            reserved_at=reserved_at, say=say, say_stream=say_stream, user_token=context.user_token)
