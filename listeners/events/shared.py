@@ -41,10 +41,13 @@ DONT_FLAG_MARKER = "[!DONTFLAGTHIS]"
 
 def skips_private_hooks(event: dict) -> bool:
     """An admin's message containing [!DONTFLAGTHIS] (testing coolton, often through an MCP
-    client) isn't given to private_hooks at all. Anyone else's marker does nothing."""
+    client) isn't given to private_hooks at all. Anyone else's marker does nothing, and so
+    does one in a card button's label (card_click): anyone could have had coolton write it,
+    and it would count as the admin's who clicks it."""
     from agent.admin_alerts import is_admin
 
-    return DONT_FLAG_MARKER.lower() in (event.get("text") or "").lower() and is_admin(event.get("user"))
+    return (not event.get("card_click") and DONT_FLAG_MARKER.lower() in (event.get("text") or "").lower()
+            and is_admin(event.get("user")))
 
 
 def strip_dont_flag(text: str) -> str:

@@ -714,6 +714,8 @@ FEATURES: tuple[Feature, ...] = (
         "Everyone gets a daily budget of model use, sandbox time and voice clip transcription, so coolton "
         "stays free for everyone. `!usage` shows yours.",
         "- It resets at midnight UTC. Turns on your own model (BYOK) don't count.\n"
+        "- Once it's used up, only your own model answers, and only turns you start yourself without "
+        "`[!WITH:...]`; automatic runs for you wait until it resets.\n"
         "- It's also in App Home and the web app's settings.",
         tip="Curious how much of today's coolton budget you've used? `!usage` tells you.",
         commands=("!usage",),

@@ -141,7 +141,8 @@ def get_runtime_model(deps_user_id: str | None = None):
     )
 
 
-def _resolve_provider_order(deps_user_id: str | None = None, tag: str | None = None) -> list:
+def _resolve_provider_order(deps_user_id: str | None = None, tag: str | None = None,
+                            byok_only: bool = False) -> list:
     """The provider fallback order the run loop will actually try, cache-adjusted.
 
     Applies the global fallback cache (skip dead providers, prefer the
@@ -152,10 +153,21 @@ def _resolve_provider_order(deps_user_id: str | None = None, tag: str | None = N
     agent.provider_config.extract_tag_directive) and skips the fallback
     cache's own reordering — a forced tag should not get silently overridden
     by "last known working provider."
+
+    `byok_only` (AgentDeps.byok_only: the person is over today's budget) keeps only
+    their own endpoint, so a failing one can't fall through to coolton's providers.
     """
     from agent.fallback_cache import get_dead_families, get_dead_providers, get_working_provider
 
     provider_order = _build_provider_order(deps_user_id, tag)
+    if byok_only:
+        own = [(n, c) for n, c in provider_order if n == "byok"]
+        if not own:
+            from agent.usage_budget import OverBudget
+
+            raise OverBudget("you've used today's coolton budget, and your own model couldn't be loaded. "
+                             "check it under \"Your models\" in coolton's Home tab or web settings.")
+        return own
     if not provider_order:
         raise RuntimeError("No AI provider configured.")
 
@@ -2890,7 +2902,8 @@ def run_agent(text, deps, message_history=None, images=None, resume_from=None):
     # the agent is vision-capable: attached images are passed straight to a vision model,
     # and see_image_from_sandbox is only exposed to one.
     try:
-        provider_order = _resolve_provider_order(deps.user_id, tag=deps.provider_tag_filter)
+        provider_order = _resolve_provider_order(deps.user_id, tag=deps.provider_tag_filter,
+                                                 byok_only=deps.byok_only)
         first_model = provider_order[0][1]["model"]
     except Exception:
         first_model = ""
@@ -3458,7 +3471,8 @@ def _run_provider_chain(agent_dynamic, run_kwargs, deps, run_label: str | None =
     from agent.plan_block import set_model_task
 
     # Provider fallback order: BYOK endpoint → Anthropic → OpenAI → OpenRouter → Cerebras
-    provider_order = _resolve_provider_order(deps.user_id, tag=deps.provider_tag_filter)
+    provider_order = _resolve_provider_order(deps.user_id, tag=deps.provider_tag_filter,
+                                             byok_only=getattr(deps, "byok_only", False))
 
     # Outages of a provider's account (agent.fallback_cache.outage_kind: no credits, a
     # spending limit, a banned key...) are checked BEFORE the generic retryable/hard-error

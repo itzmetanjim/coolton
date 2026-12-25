@@ -1,8 +1,8 @@
 from logging import Logger
+from types import SimpleNamespace
 
 from slack_sdk import WebClient
 
-from agent.admin_alerts import is_admin
 from agent.policy_consent import (
     POLICY_CHANNEL_ID,
     clear_pending_for_user,
@@ -61,12 +61,18 @@ def handle_policy_opt_in(ack, body: dict, client: WebClient, logger: Logger):
             pass
 
 
-def handle_policy_opt_out(ack, body: dict, client: WebClient, logger: Logger):
+def handle_policy_opt_out(ack, body: dict, client: WebClient, logger: Logger, context=None):
     ack()
     user_id = body.get("user", {}).get("id")
     try:
         revoke_consent(user_id, opted_out=True)
-        from listeners.views.app_home_builder import build_app_home_view
-        client.views_publish(user_id=user_id, view=build_app_home_view(has_policy_consent=False, is_admin=is_admin(user_id)))
     except Exception:
         logger.exception("Failed to handle policy opt-out for %s", user_id)
+        return
+    # The full Home, as on opening it: building it with only the consent flag showed
+    # no endpoints, tasks or settings, as if they'd been wiped.
+    from listeners.events.app_home_opened import handle_app_home_opened
+
+    if context is None or getattr(context, "user_id", None) != user_id:
+        context = SimpleNamespace(user_id=user_id, user_token=getattr(context, "user_token", None))
+    handle_app_home_opened(client, context, {"tab": "home"}, logger)

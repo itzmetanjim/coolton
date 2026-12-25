@@ -336,11 +336,15 @@ def collect_preloads(request: PreloadRequest | None) -> set[str]:
         mark_dead(request.name, f"tool preload took over {request.timeout:g}s")
         return set()
     except Exception as e:
+        from agent.fallback_cache import outage_kind
         from agent.provider_config import on_outage
 
         # The key's account is out but HCAI has another key: later turns use it
-        # (build_jev_provider_order), so Jev isn't down.
-        if request.provider and on_outage(request.provider, request.api_key, str(e))[0] == "next_key":
+        # (build_jev_provider_order), so Jev isn't down. Only a key's own outage goes to
+        # on_outage: a provider-wide one ("insufficient credits" from Jev's side) would
+        # mark every chat model of the provider dead, and only Jev is known to be out.
+        if (request.provider and outage_kind(str(e)) == "key"
+                and on_outage(request.provider, request.api_key, str(e))[0] == "next_key"):
             logger.warning("Jev tool preload failed on an API key that's out, switching keys: %s", e)
             return set()
         logger.warning("Tool preload (%s) failed, skipping (marked down): %s", request.name, e)

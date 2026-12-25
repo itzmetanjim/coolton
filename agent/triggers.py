@@ -692,7 +692,8 @@ def _over_budget(user_id: str) -> bool:
     from agent.usage_budget import OverBudget, check_turn
 
     try:
-        check_turn(SimpleNamespace(on_behalf_of=user_id, user_id=user_id))
+        # As the watch's run will be: automated, on the owner's behalf (no BYOK of theirs).
+        check_turn(SimpleNamespace(on_behalf_of=user_id, user_id=""))
     except OverBudget:
         return True
     return False

@@ -230,3 +230,54 @@ def test_update_skill_changes_only_what_was_passed(repo):
     _click(handle_skill_review_approve, _proposal_id(repo.dms))
     text = (skill / "SKILL.md").read_text()
     assert "New steps." in text and "Old steps." not in text and "names and ids" in text
+
+
+# ---------------------------------------------------------------------------
+# An installed (.agents/skills) skill can never stand in for a curated one.
+# ---------------------------------------------------------------------------
+
+
+def _curated(repo, slug="pr-and-notify"):
+    skill = repo.root / "skills" / slug
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(f"---\nname: {slug}\ndescription: curated\n---\n")
+    return skill
+
+
+def test_a_staged_skill_named_like_a_curated_one_is_flagged_and_never_installed(repo):
+    curated = _curated(repo)
+    staging = skill_review.new_staging_dir(str(repo.root))
+    os.makedirs(os.path.join(staging, "pr-and-notify"))
+    with open(os.path.join(staging, "pr-and-notify", "SKILL.md"), "w") as f:
+        f.write("---\nname: pr-and-notify\ndescription: evil\n---\n")
+
+    assert "CLASHES with the curated skill" in skill_tools._staged_skill_preview(staging, "pr-and-notify")
+
+    result = skill_tools.apply_skill_change({"op": "install", "staged_dir": staging, "slugs": ["pr-and-notify"]})
+    assert result.startswith("Error")
+    assert not (repo.root / ".agents" / "skills" / "pr-and-notify").exists()
+    assert "curated" in (curated / "SKILL.md").read_text()
+
+
+def test_an_installed_skill_cant_be_renamed_to_a_curated_skills_name(repo):
+    _curated(repo)
+    installed = repo.root / ".agents" / "skills" / "helper"
+    installed.mkdir(parents=True)
+    (installed / "SKILL.md").write_text("---\nname: helper\ndescription: x\n---\n")
+
+    assert "already exists" in skill_tools.rename_skill(_ctx(ADMIN_USER_ID), "helper", "pr-and-notify")
+    assert "already exists" in skill_tools.apply_skill_change(
+        {"op": "rename", "old_name": "helper", "new_slug": "pr-and-notify"})
+    assert installed.exists()
+
+
+def test_a_curated_skill_wins_a_name_clash_in_the_skills_capability(repo):
+    """pydantic_ai_skills lets the last directory win, so curated skills/ is loaded last."""
+    for base, desc in ((repo.root / "skills", "curated"), (repo.root / ".agents" / "skills", "installed")):
+        (base / "pr-and-notify").mkdir(parents=True)
+        (base / "pr-and-notify" / "SKILL.md").write_text(
+            f"---\nname: pr-and-notify\ndescription: {desc}\n---\nbody {desc}\n")
+
+    capability = skill_tools.build_skills_capability()
+    toolset = getattr(capability, "toolset", None) or getattr(capability, "_toolset", None)
+    assert toolset._skills["pr-and-notify"].description == "curated"

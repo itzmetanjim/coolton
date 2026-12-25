@@ -52,9 +52,14 @@ def handle_app_mentioned(
         if rfc_tags.ignored_text(text):
             logger.info(f"Ignoring an aside (##, ;; or aside ##): {text[:80]}")
             return
+        # Commands work after a mention of either of coolton's bots (agent.mention_ids);
+        # the model still gets the message exactly as written. A card button's click
+        # (listeners.actions.card_prompt_actions) is never a command: its label could
+        # have been written by anyone, and would run with the clicker's powers.
+        command_text = "" if event.get("card_click") else as_coolton_mention(text)
         # RFC 2i no-agents-as-members: leave and do nothing else, except honor !stop.
         if (event.get("channel_type") != "im"
-                and not is_stop_command(as_coolton_mention(text), os.environ.get("COOLTON_BOT_ID", ""))
+                and not is_stop_command(command_text, os.environ.get("COOLTON_BOT_ID", ""))
                 and rfc_tags.enforce(channel_id, mention=event)):
             return
         pass_to_private_hooks(event)
@@ -72,9 +77,6 @@ def handle_app_mentioned(
         thread_ts = CODE_CHANNEL_THREAD_TS if at_channel_level else (event.get("thread_ts") or event["ts"])
         user_id = context.user_id
         bot_id = os.environ.get("COOLTON_BOT_ID", "")
-        # Commands work after a mention of either of coolton's bots (agent.mention_ids);
-        # the model still gets the message exactly as written.
-        command_text = as_coolton_mention(text)
 
         # !stop: immediately halt every coolton run in this thread. Must be the
         # message's entire content aside from the mention (see is_stop_command) —
@@ -104,7 +106,7 @@ def handle_app_mentioned(
         # A mention in the thread of a huddle coolton is in goes to the huddle's voice agent
         # (no opt-in prompt: the huddle opted in when someone approved coolton joining).
         from agent import huddle
-        if huddle.kick(client, channel_id, thread_ts, user_id, text):
+        if huddle.kick(client, channel_id, thread_ts, user_id, "" if event.get("card_click") else text):
             return
         if huddle.session_for(channel_id, thread_ts) is not None:
             if not held_by_private_hooks(client, event, channel_id, thread_ts):

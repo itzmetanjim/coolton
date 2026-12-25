@@ -38,13 +38,18 @@ def timezone_of(user_id: str, client=None) -> str:
                 return ""
             client = WebClient(token=token)
         tz = (client.users_info(user=user_id).get("user") or {}).get("tz") or ""
-        if tz:
+    except Exception:
+        # Not cached: one rate-limited or failed lookup mustn't pin them to UTC for hours.
+        logger.info("Couldn't look up %s's timezone", user_id, exc_info=True)
+        return ""
+    if tz:
+        try:
             from zoneinfo import ZoneInfo
 
             ZoneInfo(tz)  # raises for a name this system doesn't know
-    except Exception:
-        logger.info("Couldn't look up %s's timezone", user_id, exc_info=True)
-        tz = ""
+        except Exception:
+            logger.info("Unknown timezone %r for %s", tz, user_id)
+            tz = ""
     with _lock:
         _cache[user_id] = (now, tz)
     return tz

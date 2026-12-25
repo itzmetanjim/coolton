@@ -178,3 +178,29 @@ def test_commit_hash_footer_present():
     assert len(context_blocks) == 1
     footer_text = context_blocks[0]["elements"][0]["text"]
     assert "Running commit" in footer_text
+
+
+def test_app_home_byok_options_fit_slacks_75_char_limit():
+    """An over-long option makes views.publish fail, so the Home (and its Delete
+    button for that endpoint) never renders."""
+    ep = {"id": "e1", "name": "My very descriptive OpenRouter endpoint",
+          "model": "anthropic/claude-opus-5.5-thinking-extended", "base_url": "https://openrouter.ai/api/v1"}
+    view = build_app_home_view(endpoints=[ep], text_endpoint_id="e1", image_endpoint_id="e1")
+    selects = {b["accessory"]["action_id"]: b["accessory"] for b in view["blocks"]
+               if (b.get("accessory") or {}).get("action_id", "").startswith("byok_select_")}
+    assert set(selects) == {"byok_select_text", "byok_select_image"}
+    for select in selects.values():
+        texts = [o["text"]["text"] for o in select["options"]] + [select["initial_option"]["text"]["text"]]
+        assert all(len(t) <= 75 for t in texts), texts
+        assert select["initial_option"]["value"] == "e1"
+
+
+def test_app_home_with_many_endpoints_stays_under_100_blocks_and_keeps_defaults_listed():
+    eps = [{"id": f"e{i}", "name": f"ep{i}", "model": "m", "base_url": "https://x.invalid/v1"} for i in range(40)]
+    view = build_app_home_view(endpoints=eps, text_endpoint_id="e39")
+    assert len(view["blocks"]) <= 100
+    delete_ids = [el["action_id"] for b in view["blocks"] if b["type"] == "actions"
+                  for el in b["elements"] if el["action_id"].startswith("byok_delete_")]
+    assert "byok_delete_e39" in delete_ids
+    assert any("Showing 10 of 40" in el.get("text", "") for b in view["blocks"] if b["type"] == "context"
+               for el in b["elements"])

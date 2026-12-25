@@ -176,3 +176,23 @@ def test_opt_in_prompt_goes_to_a_dm_when_the_channel_is_read_only(tmp_path, monk
     assert policy.ensure_consent(client, say, user_id="U9", channel_id="C1", thread_ts="1.1", message_ts="1.1") is False
     dm = client.chat_postMessage.call_args.kwargs
     assert dm["channel"] == "U9" and dm["blocks"][1]["elements"][0]["action_id"] == "policy_opt_in_join"
+
+
+def test_user_is_in_policy_channel_reads_a_real_slack_response():
+    """WebClient returns a SlackResponse, which isn't a dict: plain-dict mocks hid that
+    membership never counted in production."""
+    from unittest.mock import Mock
+
+    from slack_sdk.web.slack_response import SlackResponse
+
+    def _resp(data):
+        return SlackResponse(client=Mock(), http_verb="POST",
+                             api_url="https://slack.com/api/conversations.members",
+                             req_args={}, data=data, headers={}, status_code=200)
+
+    client = Mock()
+    client.conversations_members.side_effect = [
+        _resp({"ok": True, "members": ["U_a"], "response_metadata": {"next_cursor": "p2"}}),
+        _resp({"ok": True, "members": ["U_member"], "response_metadata": {"next_cursor": ""}}),
+    ]
+    assert policy.user_is_in_policy_channel(client, "U_member")
