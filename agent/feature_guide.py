@@ -431,6 +431,18 @@ FEATURES: tuple[Feature, ...] = (
         tip="If coolton hits a CAPTCHA, it hands you a private link to click through it, then keeps going.",
         tools=("ask_human_for_challenge_tool",),
     ),
+    Feature(
+        "credentials", "Giving coolton API keys and tokens", "Browsers and a desktop",
+        "When a task needs a secret (an API key, a token, a password), coolton asks for it with a message "
+        "only you can see. A form takes what you enter straight into the thread's sandbox, so coolton's AI "
+        "never sees the values, and they're redacted from its output.",
+        "- Fill in any of them, or click \"Decline all\".\n"
+        "- Anyone coolton works for in that thread can use its sandbox, so only give credentials you're "
+        "fine with being used there.\n"
+        "- Slack only for now.",
+        tip="Need coolton to use an API key? It asks for it privately, so you never paste a secret into the chat.",
+        tools=("request_credentials_tool",),
+    ),
     # --- Making things --------------------------------------------------------------------
     Feature(
         "image-generation", "Making and editing images", "Making things",

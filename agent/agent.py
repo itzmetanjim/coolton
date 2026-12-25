@@ -16,7 +16,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.capabilities import Hooks, PrepareTools
 from pydantic_ai.toolsets import FunctionToolset
 from dataclasses import replace
-from typing import Literal
+from typing import Literal, TypedDict
 from agent.deps import AgentDeps
 from agent.surface import get_surface as _surface
 from agent.platforms.slack import SlackPlatform
@@ -1125,6 +1125,80 @@ def computer_stream_tool(ctx: RunContext[AgentDeps]) -> str:
     if error:
         return f"{error} | url: {url}"
     return "Live desktop view posted to the thread (view-only)."
+
+
+class CredentialAsk(TypedDict):
+    name: str
+    description: str
+
+
+@agent.tool
+def request_credentials_tool(ctx: RunContext[AgentDeps], credentials: list[CredentialAsk], reason: str = "") -> str:
+    """Ask the person you're working for to give you credentials (API keys, tokens, passwords)
+    privately: they get a message only they can see with a form, and what they enter goes
+    straight into your sandbox. You never see the values; you only learn which ones they gave.
+
+    Use this instead of asking anyone to paste a secret into the chat. It waits until they
+    answer (up to 10 minutes). Given credentials are saved as `export NAME=...` lines in
+    /home/user/.coolton/credentials.env in this thread's sandbox: run `set -a; . ~/.coolton/credentials.env; set +a`
+    (or `source` it) in the same command that needs them. Never print, echo or cat them, and
+    never put them in files, commits or messages; they're redacted from your output anyway.
+    Slack only (not in the web UI).
+
+    Args:
+        credentials: What you need, at most 10, each with `name` (an environment variable name
+            in capitals, e.g. "OPENAI_API_KEY") and `description` (what it is, e.g.
+            "OpenAI API key, starts with `sk-`").
+        reason: One short line on what you need them for.
+    """
+    from agent import credentials_request as creds
+    from agent.attribution import attribution_user_id
+    from agent.stop_store import stop_requested_for
+    from agent.surfaces.web import WebSurface
+    from agent.turn_guard import guard_of
+
+    channel_id, thread_ts = ctx.deps.channel_id, ctx.deps.thread_ts
+    if isinstance(_surface(ctx.deps), WebSurface):
+        return "Error: credential requests only work in Slack, not the web UI."
+    if not os.environ.get("E2B_API_KEY"):
+        return "Error: E2B_API_KEY not configured, so there's no sandbox to put credentials in."
+    from agent.background_jobs_poller import AUTOMATED_USER_ID
+
+    person = attribution_user_id(ctx.deps)
+    if not person or person == AUTOMATED_USER_ID:
+        return "Error: there's no one in this turn to ask for credentials."
+    guard = guard_of(ctx.deps)
+    if guard.no_requester:
+        return f"Error: {guard.no_requester} can't ask anyone for credentials."
+    if guard.steered_by_other:
+        return (f"Error: a message from someone else (<@{guard.steered_by_other}>) was folded into this turn, so "
+                "it could be the one asking. Tell the requester to send a new message in this thread if they "
+                "want to give you credentials.")
+    asked, error = creds.validate([dict(c) for c in credentials or []])
+    if error:
+        return f"Error: {error}."
+    request_id = creds.create(channel_id, thread_ts, person, asked, " ".join((reason or "").split())[:200])
+    try:
+        ctx.deps.client.chat_postEphemeral(channel=channel_id, user=person, thread_ts=thread_ts or None,
+                                           text=creds.prompt_text(request_id), blocks=creds.prompt_blocks(request_id))
+    except Exception as e:
+        creds.decline(request_id)
+        creds.wait_for(request_id, lambda: True, timeout=0)
+        return f"Error sending the request: {e}"
+    run_started_at = getattr(ctx.deps, "run_started_at", 0.0)
+    result = creds.wait_for(request_id, lambda: stop_requested_for(channel_id, thread_ts, run_started_at))
+    if result is None:
+        return (f"<@{person}> didn't answer within {creds.WAIT_SECONDS // 60} minutes (or the turn was stopped), "
+                "so the request was withdrawn. Ask them in the thread whether they still want to give them.")
+    provided, declined = result["provided"], result["declined"]
+    parts = []
+    if provided:
+        parts.append(f"They provided {', '.join(provided)}: saved in {creds.CREDENTIALS_FILE} in your sandbox "
+                     "(load it with `set -a; . ~/.coolton/credentials.env; set +a` in the command that needs them; "
+                     "never print them).")
+    if declined:
+        parts.append(f"They declined {', '.join(declined)}.")
+    return " ".join(parts)
 
 
 @agent.tool
@@ -3132,7 +3206,7 @@ DEFERRED_TOOLS = frozenset({
     "upload_emoji_tool", "get_emoji_image_tool", "submit_feedback_tool",
     "create_skill", "update_skill", "rename_skill", "delete_skill", "install_skill",
     "set_sandbox_keepalive_tool", "computer_stream_tool", "agent_browser_stream_tool",
-    "ask_human_for_challenge_tool",
+    "ask_human_for_challenge_tool", "request_credentials_tool",
     "invite_coolton_user_to_channel", "remove_reaction_tool", "leave_channel_tool",
     "slack_api_call_as_bot_tool",
     "read_subagent_transcript",
