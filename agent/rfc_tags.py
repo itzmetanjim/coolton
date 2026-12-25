@@ -354,14 +354,18 @@ def _explain_in_thread(channel_id: str, mention: dict) -> None:
         logger.exception("rfc_tags: couldn't post the leave line in %s", channel_id)
 
 
+# Every account coolton has in channels: its bot, cooltonUser, and the code channels app's bot.
+MEMBER_TOKENS = ("SLACK_BOT_TOKEN", "SLACK_USER_TOKEN", "SLACK_CODE_CHANNEL_BOT_TOKEN")
+
+
 def leave(channel_id: str, mention: dict | None = None) -> None:
-    """Leave `channel_id` as coolton's bot and cooltonUser (no-agents-as-members) and stop
+    """Leave `channel_id` as every account of coolton's (MEMBER_TOKENS; no-agents-as-members) and stop
     anything coolton is running there. With `mention` (a message mentioning coolton that
     is being handled now and added it to the channel), first say why in its thread."""
     if mention:
         _explain_in_thread(channel_id, mention)
     _joined_at.pop(channel_id, None)
-    for name in ("SLACK_BOT_TOKEN", "SLACK_USER_TOKEN"):
+    for name in MEMBER_TOKENS:
         token = os.environ.get(name)
         if not token:
             continue
@@ -418,11 +422,11 @@ def enforce(channel_id: str, refresh: bool = False, mention: dict | None = None)
 
 
 def poll_memberships() -> int:
-    """Refresh the tags of every channel coolton's bot or cooltonUser is in (one listing
+    """Refresh the tags of every channel any of coolton's accounts (MEMBER_TOKENS) is in (one listing
     each, which carries topic and description) and leave any with no-agents-as-members.
     Slack sends no topic events for channels the bot isn't in. Returns how many it left."""
     left = 0
-    for name in ("SLACK_BOT_TOKEN", "SLACK_USER_TOKEN"):
+    for name in MEMBER_TOKENS:
         token = os.environ.get(name)
         if not token:
             continue

@@ -160,6 +160,7 @@ def slack_posts(monkeypatch):
     monkeypatch.setattr(stop_store, "_stop_times", {})  # leaving stops a channel's runs
     monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb")
     monkeypatch.setenv("SLACK_USER_TOKEN", "xoxp")
+    monkeypatch.delenv("SLACK_CODE_CHANNEL_BOT_TOKEN", raising=False)
     return calls
 
 
@@ -169,6 +170,24 @@ def test_coolton_leaves_a_members_tagged_channel_without_a_word(slack_posts):
     methods = [m for m, _ in slack_posts]
     assert "chat.postMessage" not in methods
     assert methods.count("conversations.leave") == 4  # bot and cooltonUser, each time
+
+
+def test_the_code_channels_bot_leaves_too(slack_posts, monkeypatch):
+    """The code channels app's bot is coolton's too: it used to stay in tagged channels."""
+    monkeypatch.setenv("SLACK_CODE_CHANNEL_BOT_TOKEN", "xoxb-codechannels")
+    seen = []
+    monkeypatch.setattr(rfc_tags.requests, "post", lambda url, **k: seen.append(
+        (url.rsplit("/", 1)[1], k["headers"]["Authorization"])) or Mock(json=lambda: {"ok": True}))
+    tagged("C1", purpose="!--no-agents-as-members--!")
+    rfc_tags.enforce("C1")
+    assert ("conversations.leave", "Bearer xoxb-codechannels") in seen
+
+    listing = {"ok": True, "channels": [{"id": "C3", "topic": {"value": "!--no-agents--!"}, "purpose": {"value": ""}}]}
+    listed_with = []
+    monkeypatch.setattr(rfc_tags.requests, "get", lambda url, **k: listed_with.append(k["headers"]["Authorization"])
+                        or Mock(json=lambda: listing))
+    rfc_tags.poll_memberships()
+    assert "Bearer xoxb-codechannels" in listed_with
 
 
 def test_a_mention_that_just_added_coolton_is_told_why_in_its_thread(slack_posts, monkeypatch):

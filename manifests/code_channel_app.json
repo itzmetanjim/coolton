@@ -28,7 +28,11 @@
         "channels:history",
         "groups:history",
         "channels:write.invites",
-        "groups:write.invites"
+        "groups:write.invites",
+        "channels:read",
+        "groups:read",
+        "channels:write",
+        "groups:write"
       ],
       "user": [
         "openid"
