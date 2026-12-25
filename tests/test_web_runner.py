@@ -329,3 +329,43 @@ def test_a_turn_ending_keeps_the_mark_of_the_turn_queued_after_it(conversation_i
 
     assert len(busy.queue) == 1
     assert is_run_active("web", conversation_id)
+
+
+def test_a_wake_landing_while_a_message_turn_is_queued_folds_into_it(conversation_id, monkeypatch):
+    """A background job / wait / watch decided to wake the conversation, and the
+    owner's message queued a turn before the wake ran: the wake must steer into
+    that turn, not queue a second one beside it."""
+    from agent.steering_store import peek_steering_messages
+    from web import runner
+
+    busy = _BusyExecutor()
+    monkeypatch.setattr(runner, "_executor", busy)
+    runner.submit_message(conversation_id, "U1", "hi")
+    runner.wake_conversation(conversation_id, "AUTOMATED", "job finished", "[SYSTEM: job done]", "U1")
+
+    assert len(busy.queue) == 1
+    assert [m["text"] for m in peek_steering_messages("web", conversation_id)] == ["[SYSTEM: job done]"]
+    assert [e["type"] for e in log.read_events(conversation_id)] == ["user_message"]
+
+
+def test_a_turn_queued_for_a_conversation_deleted_meanwhile_never_runs(conversation_id, monkeypatch):
+    import os
+    from unittest.mock import patch
+
+    from agent.active_runs import is_run_active
+    from web import runner
+
+    busy = _BusyExecutor()
+    monkeypatch.setattr(runner, "_executor", busy)
+    ran = []
+    monkeypatch.setattr("listeners.events.turn.run_agent_turn", lambda **kw: ran.append(kw))
+    monkeypatch.setattr(runner, "_client", lambda: Mock())
+    runner.submit_message(conversation_id, "U1", "hi")
+    with patch("agent.sandbox_helpers.kill_thread_sandbox"):
+        log.delete_conversation(conversation_id)
+
+    busy.run_next()
+
+    assert ran == []
+    assert not os.path.exists(log._path(conversation_id))
+    assert not is_run_active("web", conversation_id)

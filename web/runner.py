@@ -171,10 +171,18 @@ def wake_conversation(
         logger.info("Not waking deleted web conversation %s", conversation_id)
         return
 
-    event = log.append_event(conversation_id, {
-        "type": "agent_message", "variant": "final", "text": banner_text,
-    })
-    _submit_turn(conversation_id, user_id, prompt_text, event["seq"], [], owner_id)
+    # The caller's is_run_active check isn't under _submit_lock (and a channel
+    # watch makes none), so a message can have queued a turn since: fold the
+    # wake into that turn, as the callers do for a live one, rather than queue a
+    # second turn on the same history.
+    with _submit_lock:
+        if is_run_active(WEB_CHANNEL_ID, conversation_id):
+            queue_steering_message(WEB_CHANNEL_ID, conversation_id, prompt_text, user_id="", message_ts="")
+            return
+        event = log.append_event(conversation_id, {
+            "type": "agent_message", "variant": "final", "text": banner_text,
+        })
+        _submit_turn(conversation_id, user_id, prompt_text, event["seq"], [], owner_id)
 
 
 def _run_turn(
@@ -201,6 +209,12 @@ def _run_turn_body(
     from listeners.events.turn import run_agent_turn
     from web import conversation_log as log
     from web.conversations import ATTACHMENTS_DIR
+
+    if log.get_conversation_meta(conversation_id) is None:
+        # Deleted while this turn waited for a worker: running it would re-create
+        # the log and a sandbox nobody can see or stop.
+        logger.info("Not running a queued turn for deleted web conversation %s", conversation_id)
+        return
 
     surface = WebSurface(conversation_id, user_id)
     surface.set_target_message(message_seq)
