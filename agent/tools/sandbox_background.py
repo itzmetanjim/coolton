@@ -175,13 +175,18 @@ def _rearm_or_pause(sandbox, channel_id: str, thread_ts: str, still_running: boo
 
 def _start_script(job_id: str, command: str, cwd: str, pty: bool) -> str:
     d = job_dir(job_id)
-    marker = f"COOLTON_CMD_{uuid.uuid4().hex}"
+    # base64, not a heredoc with the command inline: this whole script is the argv of
+    # the `bash -c` that runs it, so a heredoc left the command text in the harness
+    # shell's own command line for as long as the job ran. `pkill -f <anything in the
+    # command>` (e.g. `pkill -f mock_llm.py`) then matched that shell, killed the
+    # harness mid-job, and the call failed as "couldn't start or follow the command
+    # (exit -1)" with no output at all - and `pgrep -af` sprayed the entire harness
+    # script into the result. The command still lands verbatim in $d/command.
+    payload = base64.b64encode(command.encode()).decode()
     return "\n".join([
         f"d={shlex.quote(d)}",
         'mkdir -p "$d"',
-        f"cat > \"$d/command\" <<'{marker}'",
-        command,
-        marker,
+        f"printf %s {shlex.quote(payload)} | base64 -d > \"$d/command\"",
         ': > "$d/stdin"; : > "$d/stdout"; : > "$d/stderr"',
         # On its own line: `&` with && or ; around it would background a wrapping
         # subshell, and $! would then be that subshell, not the job's group leader.
