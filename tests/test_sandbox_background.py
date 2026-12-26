@@ -97,8 +97,14 @@ def test_the_command_is_written_verbatim_and_started_detached_in_its_own_group()
     command = "cd /tmp\necho \"$HOME\" 'quoted' `date`"
     bg.run_and_wait(sb, command, 10)
     script = sb.scripts[0]
-    heredoc = re.search(r"<<'(COOLTON_CMD_[0-9a-f]+)'\n(.*?)\n\1\n", script, re.S)
-    assert heredoc and heredoc.group(2) == command
+    import base64
+    encoded = re.search(r'printf %s (\S+) \| base64 -d > "\$d/command"', script)
+    assert encoded and base64.b64decode(encoded.group(1)).decode() == command
+    # The command text must not appear in the script itself: this script is the argv of
+    # the harness's own `bash -c`, so a `pkill -f <something in the command>` would match
+    # the harness and kill it mid-job (the call then failed with "couldn't start or
+    # follow the command (exit -1)" and no output).
+    assert command not in script
     # Backgrounded on its own (no && or ; around the &), so $! is the setsid'd group leader.
     assert re.search(r'^setsid nohup bash -c .* job "\$d" \S+ [01] </dev/null >/dev/null 2>&1 &\necho \$! > "\$d/pid"$',
                      script, re.S | re.M)
