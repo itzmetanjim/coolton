@@ -1,12 +1,12 @@
-slack-sdk==3.43.0
+slack-sdk==3.53.0
 slack-bolt>=1.29.0
 slack-cli-hooks<1.0.0
-pydantic-ai[openai,anthropic,groq,openrouter,mistral]==2.83.0
+pydantic-ai[openai,anthropic,groq,openrouter,mistral]==2.84.0
 pydantic-ai-skills>=1.4,<2
 fastapi
 uvicorn
 python-multipart
-python-dotenv==1.2.2
+python-dotenv==1.2.5
 requests
 pypdf
 e2b-code-interpreter
