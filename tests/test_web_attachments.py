@@ -16,11 +16,6 @@ from web.server import app
 @pytest.fixture(autouse=True)
 def tmp_dirs(monkeypatch, tmp_path):
     monkeypatch.setenv("COOLTON_WEB_SECRET", "test-secret")
-    monkeypatch.setattr(log, "STORE_DIR", str(tmp_path / "web_conversations"))
-    log._locks.clear()
-    log._last_seq.clear()
-    with log._subscribers_guard:
-        log._subscribers.clear()
     from web import conversations as routes
     monkeypatch.setattr(routes, "ATTACHMENTS_DIR", str(tmp_path / "web_attachments"))
 
@@ -50,21 +45,24 @@ def test_upload_then_fetch_roundtrips(client):
     assert fetched.content == b"hello world"
 
 
-def test_path_traversal_asset_id_in_attachment_ids_is_rejected(client):
+def test_path_traversal_asset_id_in_attachment_ids_is_rejected(client, tmp_path, monkeypatch):
     """attachment_ids reaches _load_attachment_meta straight from the JSON
     body of send_message_route with no other validation — a crafted id must
     not be able to read an arbitrary "*.json" file on disk."""
+    import json
+
     _signed_in(client)
     cid = log.create_conversation("U1")
+    # A well-formed record just outside the attachments folder.
+    tmp_path.joinpath("planted.json").write_text(json.dumps(
+        {"id": "../planted", "media_type": "image/png", "mime": "image/png", "name": "x.png", "conversation_id": cid}))
+    submitted = []
+    monkeypatch.setattr("web.runner.submit_message", lambda *a: submitted.append(a))
 
-    resp = client.post(
-        f"/api/conversations/{cid}/messages",
-        json={"text": "hi", "attachment_ids": ["../../../../etc/passwd"]},
-    )
-    # Rejected as an invalid id (never even opened) rather than 500ing or
-    # attaching whatever it found — the message still sends with a filtered
-    # (empty) attachment list.
+    resp = client.post(f"/api/conversations/{cid}/messages", json={"text": "hi", "attachment_ids": ["../planted"]})
+    # Rejected as an invalid id, never opened: the message still sends, with no attachments.
     assert resp.status_code == 200
+    assert submitted and submitted[0][3] == []
 
 
 def test_path_traversal_asset_id_via_file_route_is_rejected(client):

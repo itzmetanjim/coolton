@@ -5,9 +5,7 @@ import pytest
 import github_proxy as gp
 
 
-# ---------------------------------------------------------------------------
 # _is_allowed_upstream — the SSRF / token-exfiltration guard
-# ---------------------------------------------------------------------------
 
 _ALLOWED = [
     "https://github.com/owner/repo",
@@ -47,73 +45,26 @@ def test_denied_upstream_hosts():
         assert not gp._is_allowed_upstream(url), url
 
 
-# ---------------------------------------------------------------------------
 # translate_ghe_to_github / _rewrite_url
-# ---------------------------------------------------------------------------
 
 HOST = gp.PROXY_HOST_SUFFIX
 
 
-def test_translate_api_v3():
-    url = f"https://{HOST}/api/v3/repos/o/r"
-    assert gp.translate_ghe_to_github(url) == "https://api.github.com/repos/o/r"
-
-
-def test_translate_api_graphql():
-    url = f"https://{HOST}/api/graphql"
-    assert gp.translate_ghe_to_github(url) == "https://api.github.com/graphql"
-
-
-def test_translate_bare_host():
-    url = f"https://{HOST}/owner/repo"
-    assert gp.translate_ghe_to_github(url) == "https://github.com/owner/repo"
-
-
-def test_translate_raw_subpath():
-    url = f"https://{HOST}/owner/repo/raw/main/file.py"
-    assert (
-        gp.translate_ghe_to_github(url)
-        == "https://raw.githubusercontent.com/owner/repo/main/file.py"
-    )
-
-
-def test_translate_raw_subdomain():
-    url = f"https://raw.{HOST}/owner/repo/main/file.py"
-    assert (
-        gp.translate_ghe_to_github(url)
-        == "https://raw.githubusercontent.com/owner/repo/main/file.py"
-    )
-
-
-def test_translate_gist_subdomain():
-    url = f"https://gist.{HOST}/user/abc123"
-    assert gp.translate_ghe_to_github(url) == "https://gist.github.com/user/abc123"
-
-
-def test_translate_pages_subdomain():
-    url = f"https://pages.{HOST}/myowner/some/path"
-    assert gp.translate_ghe_to_github(url) == "https://myowner.github.io/some/path"
-
-
-def test_translate_pages_subpath():
-    url = f"https://{HOST}/pages/myowner"
-    assert gp.translate_ghe_to_github(url) == "https://myowner.github.io/"
-
-
-def test_translate_uploads():
-    url = f"https://{HOST}/api/v3/uploads/assets/1"
-    assert gp.translate_ghe_to_github(url) == "https://uploads.github.com/assets/1"
-
-
-def test_translate_ssh():
-    assert (
-        gp.translate_ghe_to_github(f"git@{HOST}:o/r.git") == "git@github.com:o/r.git"
-    )
-
-
-def test_translate_unknown_host_unchanged():
-    url = "https://example.com/x"
-    assert gp.translate_ghe_to_github(url) == url
+@pytest.mark.parametrize("url,expected", [
+    (f"https://{HOST}/api/v3/repos/o/r", "https://api.github.com/repos/o/r"),
+    (f"https://{HOST}/api/graphql", "https://api.github.com/graphql"),
+    (f"https://{HOST}/owner/repo", "https://github.com/owner/repo"),
+    (f"https://{HOST}/owner/repo/raw/main/file.py", "https://raw.githubusercontent.com/owner/repo/main/file.py"),
+    (f"https://raw.{HOST}/owner/repo/main/file.py", "https://raw.githubusercontent.com/owner/repo/main/file.py"),
+    (f"https://gist.{HOST}/user/abc123", "https://gist.github.com/user/abc123"),
+    (f"https://pages.{HOST}/myowner/some/path", "https://myowner.github.io/some/path"),
+    (f"https://{HOST}/pages/myowner", "https://myowner.github.io/"),
+    (f"https://{HOST}/api/v3/uploads/assets/1", "https://uploads.github.com/assets/1"),
+    (f"git@{HOST}:o/r.git", "git@github.com:o/r.git"),
+    ("https://example.com/x", "https://example.com/x"),
+])
+def test_translate_ghe_to_github(url, expected):
+    assert gp.translate_ghe_to_github(url) == expected
 
 
 def test_rewrite_url():
@@ -121,9 +72,7 @@ def test_rewrite_url():
     assert gp._rewrite_url("api.github.com", "/repos/o/r") == "https://api.github.com/repos/o/r"
 
 
-# ---------------------------------------------------------------------------
 # _real_auth
-# ---------------------------------------------------------------------------
 
 
 def test_real_auth_api_token_form(monkeypatch):
@@ -137,11 +86,9 @@ def test_real_auth_basic_form(monkeypatch):
     assert gp._real_auth("https://github.com/o/r") == expected
 
 
-# ---------------------------------------------------------------------------
 # _needs_auth — must never attach the real PAT to a GitHub Pages host, since
 # *.github.io is literally any GitHub user's own free static site (unlike
 # every other allowed upstream, which is fixed GitHub-operated infrastructure)
-# ---------------------------------------------------------------------------
 
 
 def test_needs_auth_false_for_pages_hosts():
@@ -205,18 +152,14 @@ def test_forward_never_sends_real_pat_to_a_pages_host(monkeypatch):
     assert "Authorization" not in captured["headers"]
 
 
-# ---------------------------------------------------------------------------
 # translate "ghproxy host" netloc handling in _rewrite_url
-# ---------------------------------------------------------------------------
 
 
 def test_rewrite_url_with_port_in_host():
     assert gp._rewrite_url(f"{HOST}:443", "/o/r") == "https://github.com/o/r"
 
 
-# ---------------------------------------------------------------------------
 # _AdminHandler._admin_ok — timing-safe comparison, fail-closed on empty token
-# ---------------------------------------------------------------------------
 
 
 def _admin_handler(auth_header):
@@ -225,27 +168,18 @@ def _admin_handler(auth_header):
     return handler
 
 
-def test_admin_ok_accepts_the_real_token(monkeypatch):
-    monkeypatch.setattr(gp, "ADMIN_TOKEN", "correct-admin-token")
-    assert _admin_handler("Bearer correct-admin-token")._admin_ok() is True
-
-
-def test_admin_ok_rejects_wrong_token(monkeypatch):
-    monkeypatch.setattr(gp, "ADMIN_TOKEN", "correct-admin-token")
-    assert _admin_handler("Bearer wrong-token")._admin_ok() is False
-
-
-def test_admin_ok_rejects_missing_header(monkeypatch):
-    monkeypatch.setattr(gp, "ADMIN_TOKEN", "correct-admin-token")
-    assert _admin_handler(None)._admin_ok() is False
-
-
-def test_admin_ok_fails_closed_when_admin_token_unconfigured(monkeypatch):
-    """An empty ADMIN_TOKEN must never be trivially satisfiable by an empty
-    presented value (mirrors coolton_web_helper._authorized's own posture)."""
-    monkeypatch.setattr(gp, "ADMIN_TOKEN", "")
-    assert _admin_handler("Bearer ")._admin_ok() is False
-    assert _admin_handler("Bearer anything")._admin_ok() is False
+@pytest.mark.parametrize("admin_token,header,expected", [
+    ("correct-admin-token", "Bearer correct-admin-token", True),
+    ("correct-admin-token", "Bearer wrong-token", False),
+    ("correct-admin-token", None, False),
+    # An empty ADMIN_TOKEN must never be satisfied by an empty presented value
+    # (mirrors coolton_web_helper._authorized's own posture).
+    ("", "Bearer ", False),
+    ("", "Bearer anything", False),
+])
+def test_admin_ok(monkeypatch, admin_token, header, expected):
+    monkeypatch.setattr(gp, "ADMIN_TOKEN", admin_token)
+    assert _admin_handler(header)._admin_ok() is expected
 
 
 def test_admin_ok_uses_constant_time_comparison(monkeypatch):
@@ -262,9 +196,7 @@ def test_admin_ok_uses_constant_time_comparison(monkeypatch):
     assert calls == [("wrong-token", "correct-admin-token")]
 
 
-# ---------------------------------------------------------------------------
 # _forward's denial log never contains the presented token verbatim
-# ---------------------------------------------------------------------------
 
 
 def test_forward_denial_log_never_contains_the_raw_token(monkeypatch, caplog):
@@ -288,10 +220,8 @@ def test_forward_denial_log_never_contains_the_raw_token(monkeypatch, caplog):
     assert "a-mistakenly-pasted-real-pat" not in caplog.text
 
 
-# ---------------------------------------------------------------------------
 # _forbidden_reason — sandboxed code can use GitHub normally through the proxy,
 # but not for destructive / access-granting / code-exposing account actions.
-# ---------------------------------------------------------------------------
 
 
 _API = "https://api.github.com"
@@ -337,12 +267,10 @@ def test_non_api_hosts_are_not_filtered():
     assert gp._forbidden_reason("POST", "https://github.com/coolton-agent/coolton.git/git-receive-pack", b"...") is None
 
 
-# ---------------------------------------------------------------------------
 # The allowlist must agree with the HTTP client about which host a URL means:
 # urllib's urlparse and urllib3 (what requests uses) disagree on some URLs, and
 # a URL that looks like *.githubusercontent.com to one but evil.example to the
 # other would forward the real PAT to evil.example.
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("url", [
@@ -395,9 +323,7 @@ def test_forward_never_contacts_an_ambiguous_host(monkeypatch):
     assert calls == []
 
 
-# ---------------------------------------------------------------------------
 # request bodies: gzip (git's larger requests) and chunked (large pushes)
-# ---------------------------------------------------------------------------
 
 
 def _send(monkeypatch, path, headers, raw_body, method="POST"):

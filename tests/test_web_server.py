@@ -66,7 +66,6 @@ def test_websocket_rejects_a_signed_out_viewer(client):
 
 def test_websocket_accepts_a_signed_in_conversation(client, tmp_path, monkeypatch):
     monkeypatch.setenv("COOLTON_WEB_SECRET", "test-secret")
-    monkeypatch.setenv("WEB_CONVERSATIONS_DIR", str(tmp_path))
     from web import conversation_log as log
     monkeypatch.setattr(log, "STORE_DIR", str(tmp_path))
     conversation_id = log.create_conversation("U1")
@@ -89,7 +88,7 @@ def test_a_write_from_another_site_is_refused(monkeypatch):
     still ride along; its Origin gives it away."""
     from fastapi.testclient import TestClient
 
-    from web import auth, server
+    from web import server
 
     monkeypatch.setenv("COOLTON_WEB_SECRET", "test-secret")
     client = TestClient(server.app)

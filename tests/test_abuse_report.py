@@ -94,9 +94,6 @@ def test_reports_from_one_person_dm_at_most_once_per_category_per_window(monkeyp
 
 
 def test_the_maintainer_is_never_reported_or_stopped(monkeypatch):
-    from types import SimpleNamespace
-
-    from agent import abuse_report
     from agent.admin_alerts import MAINTAINER_ID as ADMIN_USER_ID
 
     sent = []

@@ -148,18 +148,14 @@ def _notify_abandoned(job: dict) -> None:
 def _notify_lost(job: dict, reason: str) -> None:
     """Tell the thread a job vanished with its sandbox. It didn't finish, so it's not
     reported as finished, and it's a plain message, not a new turn."""
-    if job.get("user_id") and _is_banned(job["user_id"]):
+    from agent.ban_store import is_banned
+
+    if job.get("user_id") and is_banned(job["user_id"]):
         return
     shown = _shown_command(job)
     text = (f":warning: the background job `{shown}` is gone: {reason[:1].lower()}{reason[1:]} "
             "ask coolton to start it again if you still need it.")
     _tell_thread(job, text, f"[SYSTEM: background job `{job['job_id']}` (`{shown}`) did not finish: {reason}]")
-
-
-def _is_banned(user_id: str) -> bool:
-    from agent.ban_store import is_banned
-
-    return is_banned(user_id)
 
 
 def _tell_thread(job: dict, text: str, steering_text: str) -> None:

@@ -82,8 +82,6 @@ def _clip(text: str) -> str:
     return text if len(text) <= MAX_TRANSCRIPT_CHARS else text[:MAX_TRANSCRIPT_CHARS].rstrip() + "…"
 
 
-# --- cache -----------------------------------------------------------------------------
-
 def _cached(file_id: str) -> dict | None:
     with _lock:
         entry = load_json(CACHE_FILE).get(file_id)
@@ -99,8 +97,6 @@ def _remember(file_id: str, text: str, source: str) -> None:
             data = dict(newest[-CACHE_LIMIT:])
         save_json(CACHE_FILE, data, private=True)
 
-
-# --- Slack's own transcript ------------------------------------------------------------
 
 _VTT_TIMING = re.compile(r"^\d{1,2}:\d{2}(:\d{2})?[.,]\d{3}\s+-->")
 
@@ -176,30 +172,20 @@ def slack_transcript(client, file: dict) -> str:
     return text
 
 
-# --- Deepgram ---------------------------------------------------------------------------
-
 def _download(client, file: dict) -> bytes | None:
-    from agent.tools.slack_file_download import is_slack_host
+    from agent.tools.slack_file_download import fetch_slack_file
 
-    token = getattr(client, "token", None)
-    url = file.get("url_private_download") or file.get("url_private")
-    if not token or not url or not is_slack_host(url):
-        return None
+    # A five-minute video can be big, and its size isn't known up front.
     try:
-        with requests.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=(10, 60), stream=True) as resp:
-            if resp.status_code != 200:
-                return None
-            # Streamed with a cap: a five-minute video can be big, and its size isn't known up front.
-            audio = bytearray()
-            for chunk in resp.iter_content(chunk_size=64 * 1024):
-                audio.extend(chunk)
-                if len(audio) > MAX_CLIP_BYTES:
-                    logger.warning("Clip %s is over %d bytes; not transcribed", file.get("id"), MAX_CLIP_BYTES)
-                    return None
+        audio = fetch_slack_file(file.get("url_private_download") or file.get("url_private"),
+                                 getattr(client, "token", None), MAX_CLIP_BYTES)
     except requests.RequestException:
         logger.warning("Couldn't download clip %s", file.get("id"), exc_info=True)
         return None
-    return bytes(audio) or None
+    if audio is None:
+        logger.info("Clip %s wasn't downloaded (not Slack's, refused, or over %d bytes)", file.get("id"),
+                    MAX_CLIP_BYTES)
+    return audio or None
 
 
 def deepgram_transcript(audio: bytes, mimetype: str) -> str | None:
@@ -222,8 +208,6 @@ def deepgram_transcript(audio: bytes, mimetype: str) -> str | None:
         logger.warning("Deepgram transcription failed", exc_info=True)
         return None
 
-
-# --- one clip ---------------------------------------------------------------------------
 
 def _full_file(client, file: dict) -> dict:
     """The file object with its fields: a message event sometimes carries only the id."""
@@ -256,7 +240,7 @@ def note_for(client, file: dict, sender: str) -> str:
     if file.get("subtype") not in _SLACK_CLIP_SUBTYPES:
         return ""  # an uploaded recording or song: left to get_slack_file, not transcribed
 
-    reason = _deepgram_refusal(file, sender, seconds)
+    reason = _deepgram_refusal(sender, seconds)
     if reason:
         return f"[{label}: not transcribed, {reason}]"
     audio = _download(client, file)
@@ -273,7 +257,7 @@ def note_for(client, file: dict, sender: str) -> str:
     return f"[{label}, transcript by Deepgram: {_clip(text) or '(no speech)'}]"
 
 
-def _deepgram_refusal(file: dict, sender: str, seconds: float | None) -> str:
+def _deepgram_refusal(sender: str, seconds: float | None) -> str:
     """Why this clip won't be sent to Deepgram, or "" if it can be."""
     if not os.environ.get("DEEPGRAM_API_KEY"):
         return "transcription isn't set up on this server"

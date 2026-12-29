@@ -46,8 +46,7 @@ def _is_public_search_channel(channel: dict) -> bool:
 
 
 def search_slack_messages(
-    query: str, count: int = 5, sort: str = "score", sort_dir: str = "desc",
-    current_channel_id: str = "",
+    query: str, count: int = 5, current_channel_id: str = "",
 ) -> str:
     """Search Slack messages using the user token, keeping only matches from
     public channels or the conversation the request came from — the token can
@@ -55,9 +54,7 @@ def search_slack_messages(
 
     Args:
         query: The search query (supports Slack search syntax like `in:#channel`, `from:@user`).
-        count: Number of results to return (default 5, max 20).
-        sort: Sort by 'score' or 'timestamp'.
-        sort_dir: Direction 'desc' or 'asc'.
+        count: Number of results to return (default 5, max 20), best matches first.
         current_channel_id: The conversation the request came from.
     """
     user_token = os.environ.get("SLACK_USER_TOKEN")
@@ -71,8 +68,8 @@ def search_slack_messages(
             "query": query,
             # Over-fetch: private/DM matches are filtered out below.
             "count": min(count * 5, 100),
-            "sort": sort,
-            "sort_dir": sort_dir,
+            "sort": "score",
+            "sort_dir": "desc",
         }
         team_id = os.environ.get("SLACK_TEAM_ID")
         if team_id:

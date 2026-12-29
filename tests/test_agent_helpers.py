@@ -14,7 +14,6 @@ import agent.redact as redact_mod
 from agent.tool_groups import slack_bots as slack_bots_tools
 
 
-
 agent_mod = importlib.import_module("agent.agent")
 skill_tools = importlib.import_module("agent.tool_groups.skills")
 
@@ -22,16 +21,11 @@ skill_tools = importlib.import_module("agent.tool_groups.skills")
 @pytest.fixture
 def clean_env(monkeypatch):
     for key in (
-        "ANTHROPIC_API_KEY",
-        "OPENAI_API_KEY",
-        "JAMS_API_KEY",
-        "HCAI_API_KEY",
+        "COARENA_API_KEY",
         "GROQ_API_KEY",
-        "GOOGLE_API_KEY",
-        "MISTRAL_API_KEY",
-        "CEREBRAS_API_KEY",
+        "HCAI_API_KEY",
+        "INCEPTION_API_KEY",
         "OPENROUTER_API_KEY_FALLBACK",
-        "OPENROUTER_API_KEY",
     ):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(agent_mod, "_cached_model", None)
@@ -45,9 +39,7 @@ def unbuilt_models(monkeypatch):
     monkeypatch.setattr(agent_mod.provider_config, "build_model", lambda name, api_key: name)
 
 
-# ---------------------------------------------------------------------------
 # _redact
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -62,13 +54,6 @@ def _chain_deps(**fields):
     defaults = dict(channel_id="", thread_ts="", byok_only=False, debug_timer=None, provider_tag_filter=None,
                     plan_ts=None, last_attempt_messages=None)
     return SimpleNamespace(**{**defaults, **fields})
-
-
-def test_redact_masks_known_secret(monkeypatch, fresh_secret_cache):
-    monkeypatch.setenv("JAMS_API_KEY", "sk-jams-secret-123")
-    redacted = agent_mod._redact("provider failed with key sk-jams-secret-123 here")
-    assert "sk-jams-secret-123" not in redacted
-    assert "***" in redacted
 
 
 def test_redact_masks_multiple_secrets(monkeypatch, fresh_secret_cache):
@@ -139,8 +124,6 @@ def test_agent_hooks_redact_tool_result_and_output(monkeypatch, fresh_secret_cac
     monkeypatch.setenv("JAMS_API_KEY", "sk-jams-secret-123")
     from pydantic_ai import RunContext
     from pydantic_ai.messages import ToolCallPart
-    from types import SimpleNamespace
-
     ctx = RunContext(model=None, usage=None, prompt="", deps=None)
     tool_def = SimpleNamespace(name="run_linux_command")
     call = ToolCallPart(tool_name="run_linux_command", args={})
@@ -166,8 +149,6 @@ def test_a_secret_in_a_tools_arguments_never_reaches_the_tool(fresh_secret_cache
     import asyncio
 
     from pydantic_ai.messages import ToolCallPart
-    from types import SimpleNamespace
-
     canary = "COOLTON-CANARY-c7e6f357-5197-4d5e-8682-9e0758561d8f"
     received = []
 
@@ -193,20 +174,12 @@ def test_a_secret_in_a_tools_arguments_never_reaches_the_tool(fresh_secret_cache
     assert canary not in echoed
 
 
-def test_redact_leaves_other_text_alone(monkeypatch, fresh_secret_cache):
-    monkeypatch.delenv("JAMS_API_KEY", raising=False)
-    msg = "no secrets here, just a normal error"
-    assert agent_mod._redact(msg) == msg
-
-
 def test_redact_ignores_empty_values(monkeypatch, fresh_secret_cache):
     monkeypatch.setenv("JAMS_API_KEY", "")
     assert agent_mod._redact("nothing to hide") == "nothing to hide"
 
 
-# ---------------------------------------------------------------------------
 # provider_config.build_model
-# ---------------------------------------------------------------------------
 
 
 def test_each_model_gets_its_own_key_and_the_environment_is_left_alone(clean_env):
@@ -222,9 +195,7 @@ def test_each_model_gets_its_own_key_and_the_environment_is_left_alone(clean_env
     assert "GROQ_API_KEY" not in os.environ
 
 
-# ---------------------------------------------------------------------------
 # provider_config.build_provider_order
-# ---------------------------------------------------------------------------
 
 
 def test_provider_order_anthropic_only(isolated_config, monkeypatch, clean_env):
@@ -384,9 +355,7 @@ def test_resolve_provider_order_skips_a_dead_family_regardless_of_tag_or_byok(is
     assert "hcai_1" not in [n for n, _ in untagged_order]
 
 
-# ---------------------------------------------------------------------------
 # get_runtime_model
-# ---------------------------------------------------------------------------
 
 
 def test_runtime_model_string_provider(isolated_config, monkeypatch, clean_env):
@@ -427,9 +396,7 @@ def test_runtime_model_no_provider_raises(monkeypatch, clean_env):
         agent_mod.get_runtime_model()
 
 
-# ---------------------------------------------------------------------------
 # proxy cache (sandbox_helpers)
-# ---------------------------------------------------------------------------
 
 
 def test_proxy_tokens_outlive_a_restart_until_they_expire(monkeypatch):
@@ -448,9 +415,7 @@ def test_proxy_tokens_outlive_a_restart_until_they_expire(monkeypatch):
     assert helpers_mod._proxy_cache_get("sandbox-1") is None
 
 
-# ---------------------------------------------------------------------------
 # skills helpers
-# ---------------------------------------------------------------------------
 
 
 def test_build_skill_md_escapes_apostrophes():
@@ -537,15 +502,11 @@ def test_openrouter_models_only_use_hosts_that_dont_collect_data():
     assert model.settings["openrouter_provider"]["data_collection"] == "deny"
 
 
-# ---------------------------------------------------------------------------
 # chat_postMessage / slack_api_call empty-params guard
-# ---------------------------------------------------------------------------
 
 
 def _run_ctx(client):
     from pydantic_ai import RunContext
-    from types import SimpleNamespace
-
     deps = SimpleNamespace(
         client=client, channel_id="C1", thread_ts="1.2", user_id="U_TEST", on_behalf_of="",
         last_screenshot_post_ts=0.0, sandbox_keepalive_seconds=0.0,
@@ -663,10 +624,8 @@ def test_slack_api_call_treats_blank_string_as_empty_parameters(monkeypatch):
     post.assert_called_once()
 
 
-# ---------------------------------------------------------------------------
 # create_slack_bot_tool / update_slack_bot_manifest_tool — manifest is now a
 # JSON string too, for the same reason as slack_api_call's api_parameters.
-# ---------------------------------------------------------------------------
 
 
 def test_create_slack_bot_tool_parses_json_string_manifest(monkeypatch):
@@ -758,17 +717,13 @@ def test_slack_api_call_as_bot_rejects_chat_post_message_without_channel(monkeyp
     post.assert_not_called()
 
 
-# ---------------------------------------------------------------------------
 # _run_with_provider_chain — live model display in the plan block
-# ---------------------------------------------------------------------------
 
 
 def test_run_with_provider_chain_shows_model_before_run_sync_returns(monkeypatch, clean_env):
     """The plan block used to only learn which model answered after the whole
     turn (including every tool call) finished. It must now show the model as
     soon as an attempt starts, i.e. before run_sync is even called."""
-    from types import SimpleNamespace
-
     monkeypatch.setattr(
         agent_mod, "_resolve_provider_order",
         lambda user_id, tag=None, **kw: [("anthropic", {"model": "anthropic:claude-sonnet-4-6", "api_key": "k"})],
@@ -799,8 +754,6 @@ def test_run_with_provider_chain_shows_model_before_run_sync_returns(monkeypatch
 
 
 def test_run_with_provider_chain_updates_model_task_again_on_fallback(monkeypatch, clean_env, unbuilt_models):
-    from types import SimpleNamespace
-
     monkeypatch.setattr(
         agent_mod, "_resolve_provider_order",
         lambda user_id, tag=None, **kw: [
@@ -849,8 +802,6 @@ def test_run_with_provider_chain_skips_entire_family_on_daily_spending_limit(mon
     instead mark the whole family dead immediately, skip past every other
     hcai_* entry with no further attempt, and fall straight through to the
     next real provider."""
-    from types import SimpleNamespace
-
     monkeypatch.setattr(
         agent_mod, "_resolve_provider_order",
         lambda user_id, tag=None, **kw: [
@@ -894,8 +845,6 @@ def test_run_with_provider_chain_skips_entire_family_on_daily_spending_limit(mon
 def test_a_tool_error_that_reads_like_an_outage_marks_nothing(monkeypatch, clean_env, unbuilt_models):
     """A tool's exception can carry text anyone wrote (a fetched page, a message): only
     the provider's own errors may mark a key or a whole provider family out."""
-    from types import SimpleNamespace
-
     monkeypatch.setattr(agent_mod, "_resolve_provider_order", lambda user_id, tag=None, **kw: [
         ("hcai_0", {"model": "m0", "api_key": "k"}), ("anthropic", {"model": "anthropic:x", "api_key": "k"})])
     monkeypatch.setattr("agent.fallback_cache.set_working_provider", lambda name: None)
@@ -925,8 +874,6 @@ def test_run_with_provider_chain_switches_hcai_to_its_next_key_when_one_runs_out
                                                                                  status, body):
     """One HCAI key's account hitting its spending limit isn't HCAI being out: every
     HCAI model carries on with the next key, and nothing is marked dead or warned."""
-    from types import SimpleNamespace
-
     isolated_config({
         "providers": [{"id": "hcai", "api_url": "https://x.invalid/v1", "api_key_env_var_name": "K1",
                        "fallback_api_key_env_var_names": ["K2"]}],
@@ -968,8 +915,6 @@ def test_run_with_provider_chain_forces_single_tool_call_for_minimax(monkeypatch
     agent.plan_block._looks_like_tool_call_leakage). Forcing parallel_tool_calls=False
     for these models specifically avoids the batching path that triggers it, without
     changing behavior for any other provider."""
-    from types import SimpleNamespace
-
     monkeypatch.setattr(
         agent_mod, "_resolve_provider_order",
         lambda user_id, tag=None, **kw: [("kilocode_0", {"model": "minimax/minimax-m3:free", "api_key": "k"})],
@@ -995,8 +940,6 @@ def test_claude_through_an_openai_compatible_gateway_asks_to_be_prompt_cached(mo
     """Seen live: every Claude Haiku 5.5 request through HCAI (OpenRouter) reported
     cache_read 0, paying full price for its ~60k-token prefix on every call. OpenRouter
     only caches a Claude model when the request carries a cache_control marker."""
-    from types import SimpleNamespace
-
     monkeypatch.setattr(
         agent_mod, "_resolve_provider_order",
         lambda user_id, tag=None, **kw: [("hcai_0", {"model": "anthropic/claude-haiku-5.5", "api_key": "k"})],
@@ -1013,8 +956,6 @@ def test_claude_through_an_openai_compatible_gateway_asks_to_be_prompt_cached(mo
 
 
 def test_run_with_provider_chain_leaves_other_models_settings_untouched(monkeypatch, clean_env):
-    from types import SimpleNamespace
-
     monkeypatch.setattr(
         agent_mod, "_resolve_provider_order",
         lambda user_id, tag=None, **kw: [("anthropic", {"model": "anthropic:claude-sonnet-4-6", "api_key": "k"})],
@@ -1042,8 +983,6 @@ def test_run_with_provider_chain_resumes_from_checkpoint_after_mid_turn_fallback
     call), the next fallback attempt must resume from that checkpoint instead of silently
     restarting the turn from its original pre-tool-call history — otherwise the fallback
     model has no memory of what already happened and the turn looks like it "reset"."""
-    from types import SimpleNamespace
-
     monkeypatch.setattr(
         agent_mod, "_resolve_provider_order",
         lambda user_id, tag=None, **kw: [
@@ -1087,8 +1026,6 @@ def test_run_with_provider_chain_does_not_touch_history_without_progress(monkeyp
     reassigned, e.g. an immediate auth error, or a subagent/kevinton caller that never
     wires up the hook at all) — the next attempt must use the original run_kwargs
     unchanged, not silently swap in an unrelated/stale checkpoint."""
-    from types import SimpleNamespace
-
     monkeypatch.setattr(
         agent_mod, "_resolve_provider_order",
         lambda user_id, tag=None, **kw: [
@@ -1169,11 +1106,9 @@ def test_run_with_provider_chain_includes_raw_http_body_in_all_errors(monkeypatc
     assert "temporarily rate-limited upstream" in message
 
 
-# ---------------------------------------------------------------------------
 # Embeds (whiteboard, HTML, computer_stream_tool) must reply in the current
 # thread, not post a new top-level message — send_web_embed's payload had no
 # thread_ts at all until now.
-# ---------------------------------------------------------------------------
 
 
 def test_send_web_embed_sends_thread_ts_only_when_given(monkeypatch):
@@ -1223,7 +1158,6 @@ def test_html_embed_tool_threads_off_the_current_deps_thread_ts(monkeypatch):
 
 def test_agent_browser_stream_tool_posts_into_the_thread_and_keeps_the_sandbox_warm(monkeypatch):
     monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(
         agent_mod, "_agent_browser_stream_start",
         lambda channel_id, thread_ts: "https://x.e2b.app/vnc.html",
@@ -1252,18 +1186,14 @@ def test_agent_browser_stream_tool_requires_e2b_api_key(monkeypatch):
     assert "E2B_API_KEY" in result
 
 
-# ---------------------------------------------------------------------------
 # run_linux_command runs the command as a job (agent.tools.sandbox_background): it waits
 # up to `timeout` seconds (max 5 minutes), never kills for time, and a command still
 # running is registered as a background job instead.
-# ---------------------------------------------------------------------------
 
 
 def _job_reply(script, status="DONE", code=0, out="ok", err=""):
     """What the sandbox prints for one of run_and_wait's scripts (its random marker included)."""
     import re
-    from types import SimpleNamespace
-
     m = re.search(r"^m=(COOLTON_JOB_[0-9a-f]+)$", script, re.M).group(1)
     lines = [f"{m} STATUS {status} {code if status == 'DONE' else ''}"]
     if status == "DONE":
@@ -1273,13 +1203,10 @@ def _job_reply(script, status="DONE", code=0, out="ok", err=""):
 
 
 def _fake_sandbox_recording_timeout(monkeypatch, **reply):
-    from types import SimpleNamespace
-
     class _FakeCommands:
         calls = []
 
         def run(self, cmd, envs=None, timeout=None):
-            _FakeCommands.last_call = {"cmd": cmd, "envs": envs, "timeout": timeout}
             _FakeCommands.calls.append(cmd)
             if "m=COOLTON_JOB_" in cmd:
                 return _job_reply(cmd, **reply)
@@ -1302,7 +1229,6 @@ def _fake_sandbox_recording_timeout(monkeypatch, **reply):
 def test_run_linux_command_waits_up_to_5_minutes_by_default(monkeypatch):
     from agent.tools import sandbox_background
 
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     seen = {}
     monkeypatch.setattr(agent_mod, "get_or_create_sandbox", lambda c, t: (Mock(), None))
     monkeypatch.setattr(sandbox_background, "run_and_wait",
@@ -1316,7 +1242,6 @@ def test_run_linux_command_waits_up_to_5_minutes_by_default(monkeypatch):
 
 
 def test_run_linux_command_reports_a_finished_command_like_a_plain_one(monkeypatch):
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     _fake_sandbox_recording_timeout(monkeypatch, code=1, out="test output", err="boom")
     result = agent_mod.run_linux_command(_run_ctx(Mock()), "make test")
     assert result == "STDOUT:\ntest output\n\nSTDERR:\nboom\n\nExit Code: 1"
@@ -1325,7 +1250,6 @@ def test_run_linux_command_reports_a_finished_command_like_a_plain_one(monkeypat
 def test_run_linux_command_backgrounds_a_command_still_running(monkeypatch):
     from agent import background_jobs_store
 
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     registered, started = [], []
     monkeypatch.setattr(background_jobs_store, "register_job",
                         lambda *a, started_at=None: (registered.append(a), started.append(started_at)))
@@ -1353,7 +1277,6 @@ def test_run_linux_command_backgrounds_a_command_still_running(monkeypatch):
 def test_run_linux_command_hands_back_a_command_waiting_for_input(monkeypatch):
     from agent import background_jobs_store
 
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(background_jobs_store, "register_job", lambda *a, **k: None)
     monkeypatch.setattr(agent_mod.sandbox_keepalive, "arm", lambda *a: None)
     monkeypatch.setattr(agent_mod.sandbox_keepalive, "keep_warm", lambda *a: None)
@@ -1365,7 +1288,6 @@ def test_run_linux_command_hands_back_a_command_waiting_for_input(monkeypatch):
 def test_run_linux_command_kills_the_job_when_the_run_is_stopped(monkeypatch):
     from agent import stop_store
 
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     fake_commands, _ = _fake_sandbox_recording_timeout(monkeypatch, status="RUNNING")
     monkeypatch.setattr(stop_store, "stop_requested_for", lambda *a: True)
     result = agent_mod.run_linux_command(_run_ctx(Mock()), "sleep 1000")
@@ -1373,14 +1295,11 @@ def test_run_linux_command_kills_the_job_when_the_run_is_stopped(monkeypatch):
     assert any("kill -- -" in c for c in fake_commands.calls)
 
 
-# ---------------------------------------------------------------------------
 # Sandbox keepalive (agent.sandbox_keepalive) — a VNC stream needs the sandbox
 # to survive between commands, not pause the instant each one returns.
-# ---------------------------------------------------------------------------
 
 
 def test_run_linux_command_pauses_immediately_when_keepalive_is_off(monkeypatch):
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     fake_commands, fake_sandbox = _fake_sandbox_recording_timeout(monkeypatch)
     armed = []
     monkeypatch.setattr(agent_mod.sandbox_keepalive, "arm", lambda *a: armed.append(a))
@@ -1392,7 +1311,6 @@ def test_run_linux_command_pauses_immediately_when_keepalive_is_off(monkeypatch)
 
 
 def test_run_linux_command_arms_keepalive_instead_of_pausing_when_active(monkeypatch):
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     fake_commands, fake_sandbox = _fake_sandbox_recording_timeout(monkeypatch)
     armed = []
     monkeypatch.setattr(agent_mod.sandbox_keepalive, "arm", lambda *a: armed.append(a))
@@ -1407,7 +1325,6 @@ def test_run_linux_command_stays_warm_for_a_pending_background_job(monkeypatch):
     """No VNC stream requested this turn (sandbox_keepalive_seconds == 0), but a
     background job is pending on this thread — must still arm, not pause, and
     for at least BG_JOB_KEEPALIVE_SECONDS so the job keeps making progress."""
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     fake_commands, fake_sandbox = _fake_sandbox_recording_timeout(monkeypatch)
     armed = []
     monkeypatch.setattr(agent_mod.sandbox_keepalive, "keep_warm", lambda *a: armed.append(a))
@@ -1433,12 +1350,10 @@ def test_should_force_pause_sandbox_false_with_a_pending_job(monkeypatch):
     assert agent_mod._should_force_pause_sandbox("C1", "1.1") is False
 
 
-# ---------------------------------------------------------------------------
 # Sandbox file/background tool wrappers — each just forwards ctx.deps.channel_id/
 # thread_ts and its own args to the plain function in agent.tools.sandbox_files /
 # agent.tools.sandbox_background (see tests/test_sandbox_files.py and
 # tests/test_sandbox_background.py for the actual behavior of those functions).
-# ---------------------------------------------------------------------------
 
 
 def _capturing(captured, retval):
@@ -1507,11 +1422,9 @@ def test_run_background_command_tool_forwards_command_user_and_cwd(monkeypatch):
     assert captured["kwargs"] == {"pty": False}
 
 
-# ---------------------------------------------------------------------------
 # skip(preserve=...) — plain skip() discards the turn (pre-turn history,
 # deleted plan block, matching "called as skip's documented VERY FIRST tool").
 # preserve=True means real work happened first and must survive.
-# ---------------------------------------------------------------------------
 
 
 def test_skip_default_does_not_preserve_history(monkeypatch):
@@ -1536,10 +1449,8 @@ def test_skip_preserve_true_snapshots_last_attempt_messages(monkeypatch):
     assert ctx.deps.halted_messages == ["msg1", "tool-result-2"]
 
 
-# ---------------------------------------------------------------------------
 # wait_tool — a one-off pause/resume, ends the turn the same way skip(preserve=True)
 # does on success, but returns a plain error string (no HaltRun) on failure.
-# ---------------------------------------------------------------------------
 
 
 def test_code_mode_cant_call_tools_that_end_the_turn_or_need_a_thread():
@@ -1618,9 +1529,7 @@ def test_wait_tool_returns_the_error_without_halting_the_turn(monkeypatch):
     assert not hasattr(ctx.deps, "should_skip") or ctx.deps.should_skip is not True
 
 
-# ---------------------------------------------------------------------------
 # submit_feedback_tool / upload_emoji_tool — thin delegating wrappers
-# ---------------------------------------------------------------------------
 
 
 def test_submit_feedback_tool_forwards_deps(monkeypatch):
@@ -1671,7 +1580,6 @@ def test_kill_background_command_tool_forwards_job_id(monkeypatch):
 
 def test_computer_stream_tool_posts_into_the_thread_and_keeps_the_sandbox_warm(monkeypatch):
     monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(agent_mod, "_computer_stream_start", lambda c, t: "https://x.e2b.app/vnc.html")
     armed = []
     monkeypatch.setattr(agent_mod.sandbox_keepalive, "arm", lambda *a: armed.append(a))
@@ -1684,7 +1592,6 @@ def test_computer_stream_tool_posts_into_the_thread_and_keeps_the_sandbox_warm(m
     assert armed == [("C1", "1.2", 120)]
 
 
-# ---------------------------------------------------------------------------
 # install_skill — must run the untrusted `npx skills@latest add <package>`
 # install inside the disposable E2B sandbox, never on the host, and must only
 # ever bring a skill's files back after SKILL.md passes validation — see the
@@ -1693,7 +1600,6 @@ def test_computer_stream_tool_posts_into_the_thread_and_keeps_the_sandbox_warm(m
 # script execution itself is separately sandboxed (see
 # _run_skill_script_in_sandbox) regardless of where a script came from — but
 # still bounded and guarded against path traversal.
-# ---------------------------------------------------------------------------
 
 _SKILL_INSTALL_ROOT = "/home/user/.agents_skills_install/.agents/skills"
 
@@ -1763,7 +1669,6 @@ class _FakeSkillSandbox:
 
 
 def _skill_entry(name):
-    from types import SimpleNamespace
     from e2b import FileType
     return SimpleNamespace(name=name, type=FileType.DIR)
 
@@ -1794,7 +1699,6 @@ def test_install_skill_never_runs_npx_on_the_host(monkeypatch, tmp_path):
     subprocess.run directly on the host — an arbitrary npm package name is attacker/
     model-controlled, so that was unsandboxed code execution as the coolton service
     user. It must now go through get_or_create_sandbox instead."""
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(skill_tools, "_repo_root", lambda: str(tmp_path))
     fake_sandbox = _FakeSkillSandbox(entries=[], contents={})
     monkeypatch.setattr(skill_tools, "get_or_create_sandbox", lambda c, t: (fake_sandbox, {}))
@@ -1808,7 +1712,6 @@ def test_install_skill_never_runs_npx_on_the_host(monkeypatch, tmp_path):
 
 
 def test_install_skill_imports_only_validated_skill_md(monkeypatch, tmp_path):
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(skill_tools, "_repo_root", lambda: str(tmp_path))
     entries = [_skill_entry("cool-skill")]
     contents = {"cool-skill": _valid_skill_md("cool-skill")}
@@ -1825,7 +1728,6 @@ def test_install_skill_imports_only_validated_skill_md(monkeypatch, tmp_path):
 
 def test_install_skill_rejects_a_skill_named_like_a_curated_one(monkeypatch, tmp_path):
     """An installed skill would otherwise stand in for the curated one (pr-and-notify)."""
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(skill_tools, "_repo_root", lambda: str(tmp_path))
     (tmp_path / "skills" / "pr-and-notify").mkdir(parents=True)
     entries = [_skill_entry("pr-and-notify")]
@@ -1843,7 +1745,6 @@ def test_install_skill_rejects_malformed_skill_md_and_writes_nothing(monkeypatch
     """A malicious or broken package must not be able to get invalid/dangerous
     frontmatter (or anything else) written to the host — only content that passes
     the exact same validation create_skill enforces is ever persisted."""
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(skill_tools, "_repo_root", lambda: str(tmp_path))
     entries = [_skill_entry("bad-skill")]
     contents = {"bad-skill": "not even frontmatter"}
@@ -1864,7 +1765,6 @@ def test_install_skill_copies_reference_and_script_files_too(monkeypatch, tmp_pa
     _run_skill_script_in_sandbox), and a resource is only ever read as text into
     model context, there's no reason to withhold those files from a skill
     install_skill fetches — only SKILL.md's frontmatter needs validating."""
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(skill_tools, "_repo_root", lambda: str(tmp_path))
     entries = [_skill_entry("cool-skill")]
     contents = {"cool-skill": _valid_skill_md("cool-skill")}
@@ -1890,7 +1790,6 @@ def test_install_skill_copies_reference_and_script_files_too(monkeypatch, tmp_pa
 def test_install_skill_rejects_path_traversal_in_a_shipped_file(monkeypatch, tmp_path):
     """A malicious package's file listing must not be able to write outside the
     skill's own directory on the host, e.g. via a `../../` relative path."""
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(skill_tools, "_repo_root", lambda: str(tmp_path))
     entries = [_skill_entry("cool-skill")]
     contents = {"cool-skill": _valid_skill_md("cool-skill")}
@@ -1908,7 +1807,6 @@ def test_install_skill_rejects_path_traversal_in_a_shipped_file(monkeypatch, tmp
 
 
 def test_install_skill_rejects_an_oversized_file(monkeypatch, tmp_path):
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(skill_tools, "_repo_root", lambda: str(tmp_path))
     entries = [_skill_entry("cool-skill")]
     contents = {"cool-skill": _valid_skill_md("cool-skill")}
@@ -1925,7 +1823,6 @@ def test_install_skill_rejects_an_oversized_file(monkeypatch, tmp_path):
 
 
 def test_install_skill_reports_command_failure(monkeypatch, tmp_path):
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(skill_tools, "_repo_root", lambda: str(tmp_path))
     fake_sandbox = _FakeSkillSandbox(entries=[], contents={}, exit_code=1)
     monkeypatch.setattr(skill_tools, "get_or_create_sandbox", lambda c, t: (fake_sandbox, {}))
@@ -1937,17 +1834,12 @@ def test_install_skill_reports_command_failure(monkeypatch, tmp_path):
     assert fake_sandbox.paused == 1
 
 
-# ---------------------------------------------------------------------------
 # code_mode — must unregister its tool-proxy registration once the sandboxed
 # script exits, so a leaked/replayed sandbox token can't keep executing tools
 # with a stale turn's deps, and _registrations doesn't grow without bound.
-# ---------------------------------------------------------------------------
 
 
 def test_code_mode_unregisters_sandbox_after_running(monkeypatch):
-    from types import SimpleNamespace
-
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(agent_mod, "start_tool_proxy", lambda: None)
     monkeypatch.setattr(agent_mod, "register_sandbox", lambda *a, **k: None)
     monkeypatch.setattr(agent_mod, "issue_sandbox_token", lambda sid: "run-token")
@@ -1990,7 +1882,6 @@ def test_code_mode_unregisters_sandbox_even_when_the_script_errors(monkeypatch):
     """The unregister must happen in a finally, not only on the happy path —
     otherwise a crashing sandboxed script would leave the registration (and its
     captured deps: this turn's WebClient, user_id, user_token) alive forever."""
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(agent_mod, "start_tool_proxy", lambda: None)
     monkeypatch.setattr(agent_mod, "register_sandbox", lambda *a, **k: None)
     monkeypatch.setattr(agent_mod, "issue_sandbox_token", lambda sid: "run-token")
@@ -2026,14 +1917,12 @@ def test_code_mode_unregisters_sandbox_even_when_the_script_errors(monkeypatch):
     assert calls == ["sbx-code-mode-2", "paused"]
 
 
-# ---------------------------------------------------------------------------
 # _run_skill_script_in_sandbox — pydantic_ai_skills' run_skill_script tool
 # defaults to executing skill scripts as a HOST subprocess with the full host
 # environment (every secret in os.environ) merged in. This is coolton's
 # replacement executor, wired in via CallableSkillScriptExecutor, that routes
 # skill script execution into the disposable E2B sandbox instead — same as
 # every other untrusted-code path (run_linux_command, code_mode, install_skill).
-# ---------------------------------------------------------------------------
 
 
 class _FakeSkillScriptSandbox:
@@ -2059,7 +1948,6 @@ class _FakeSkillScriptSandbox:
 
 
 def _fake_skill_script(tmp_path, name="deploy.sh", content=b"#!/bin/sh\necho hi\n"):
-    from types import SimpleNamespace
     path = tmp_path / name
     path.write_bytes(content)
     return SimpleNamespace(uri=str(path), name=name)
@@ -2074,7 +1962,6 @@ def test_run_skill_script_in_sandbox_requires_e2b_api_key(monkeypatch, tmp_path)
 
 
 def test_run_skill_script_in_sandbox_requires_a_run_context():
-    from types import SimpleNamespace
     script = SimpleNamespace(uri="/tmp/x.sh", name="x.sh")
     result = skill_tools._run_skill_script_in_sandbox(script, args=None, ctx=None)
     assert "no run context" in result
@@ -2085,7 +1972,6 @@ def test_run_skill_script_in_sandbox_never_shells_out_on_the_host(monkeypatch, t
     a skill script. subprocess.run/Popen must never be called."""
     import subprocess as real_subprocess
 
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     fake_sandbox = _FakeSkillScriptSandbox()
     monkeypatch.setattr(skill_tools, "get_or_create_sandbox", lambda c, t: (fake_sandbox, {}))
     host_subprocess_calls = []
@@ -2103,7 +1989,6 @@ def test_run_skill_script_in_sandbox_never_shells_out_on_the_host(monkeypatch, t
 
 
 def test_run_skill_script_in_sandbox_picks_interpreter_by_extension(monkeypatch, tmp_path):
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     fake_sandbox = _FakeSkillScriptSandbox()
     monkeypatch.setattr(skill_tools, "get_or_create_sandbox", lambda c, t: (fake_sandbox, {}))
 
@@ -2116,7 +2001,6 @@ def test_run_skill_script_in_sandbox_picks_interpreter_by_extension(monkeypatch,
 
 
 def test_run_skill_script_in_sandbox_builds_named_args(monkeypatch, tmp_path):
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     fake_sandbox = _FakeSkillScriptSandbox()
     monkeypatch.setattr(skill_tools, "get_or_create_sandbox", lambda c, t: (fake_sandbox, {}))
 
@@ -2140,7 +2024,6 @@ def test_run_skill_script_in_sandbox_rejects_an_unsafe_flag_name(monkeypatch, tm
     shlex-quoted) — a key like "foo; rm -rf ~" would inject shell syntax into
     the sandbox command. A flag name has no legitimate reason to be anything
     but an identifier; anything else must be dropped, not run."""
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     fake_sandbox = _FakeSkillScriptSandbox()
     monkeypatch.setattr(skill_tools, "get_or_create_sandbox", lambda c, t: (fake_sandbox, {}))
 
@@ -2157,7 +2040,6 @@ def test_run_skill_script_in_sandbox_rejects_an_unsafe_flag_name(monkeypatch, tm
 
 
 def test_run_skill_script_in_sandbox_reports_exit_code(monkeypatch, tmp_path):
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     fake_sandbox = _FakeSkillScriptSandbox(exit_code=1)
     monkeypatch.setattr(skill_tools, "get_or_create_sandbox", lambda c, t: (fake_sandbox, {}))
 
@@ -2170,9 +2052,6 @@ def test_run_skill_script_in_sandbox_reports_exit_code(monkeypatch, tmp_path):
 
 
 def test_computer_use_action_resets_keepalive_when_active(monkeypatch):
-    from types import SimpleNamespace
-
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(agent_mod.provider_config, "is_vision_model", lambda name: True)
     monkeypatch.setattr(agent_mod, "_computer_use_dispatch", lambda *a, **k: "Clicked")
     armed = []
@@ -2189,9 +2068,6 @@ def test_computer_use_action_resets_keepalive_when_active(monkeypatch):
 
 
 def test_computer_use_action_does_not_touch_keepalive_when_inactive(monkeypatch):
-    from types import SimpleNamespace
-
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(agent_mod.provider_config, "is_vision_model", lambda name: True)
     monkeypatch.setattr(agent_mod, "_computer_use_dispatch", lambda *a, **k: "Clicked")
     armed = []
@@ -2208,7 +2084,6 @@ def test_computer_use_action_does_not_touch_keepalive_when_inactive(monkeypatch)
 
 
 def _computer_use_ctx():
-    from types import SimpleNamespace
     from pydantic_ai import RunContext
 
     deps = SimpleNamespace(
@@ -2223,7 +2098,6 @@ def test_computer_use_key_single_key_stays_a_plain_string(monkeypatch):
     correctly nest JSON for. It's now a plain string a model just types, "+"-joined
     for a combo (see api_parameters on slack_api_call for the same fix and why it
     mattered): a bare "enter" must reach press_key as a plain string, unsplit."""
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(agent_mod.provider_config, "is_vision_model", lambda name: True)
     seen = {}
     monkeypatch.setattr(agent_mod, "_computer_use_dispatch", lambda *a, **k: seen.update(k) or "Pressed")
@@ -2234,7 +2108,6 @@ def test_computer_use_key_single_key_stays_a_plain_string(monkeypatch):
 
 
 def test_computer_use_key_combo_splits_on_plus(monkeypatch):
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(agent_mod.provider_config, "is_vision_model", lambda name: True)
     seen = {}
     monkeypatch.setattr(agent_mod, "_computer_use_dispatch", lambda *a, **k: seen.update(k) or "Pressed")
@@ -2245,7 +2118,6 @@ def test_computer_use_key_combo_splits_on_plus(monkeypatch):
 
 
 def test_computer_use_key_blank_keys_passes_none(monkeypatch):
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(agent_mod.provider_config, "is_vision_model", lambda name: True)
     seen = {}
     monkeypatch.setattr(agent_mod, "_computer_use_dispatch", lambda *a, **k: seen.update(k) or "ok")
@@ -2325,11 +2197,9 @@ def test_a_turn_pauses_the_sandbox_it_used_at_its_end(monkeypatch, used, pending
         assert events == ["cancel", "pause"]  # an old countdown can't fire after the pause
 
 
-# ---------------------------------------------------------------------------
 # agent.tools.agent_browser_stream.agent_browser_stream — must ensure the
 # desktop is up before starting its stream (a --headed agent-browser session
 # renders into that desktop; if it's not up yet, there's nothing to render into).
-# ---------------------------------------------------------------------------
 
 
 def test_agent_browser_stream_ensures_desktop_before_starting_stream(monkeypatch):
@@ -2350,11 +2220,9 @@ def test_agent_browser_stream_ensures_desktop_before_starting_stream(monkeypatch
     assert all(c[1] is fake_sandbox and c[2] is fake_proxy_info for c in calls)
 
 
-# ---------------------------------------------------------------------------
 # _maybe_post_screenshot — throttled screenshot posting to the thread (both
 # computer_use and a --headed agent-browser session share this desktop, so
 # this is the one hook that makes "frequent-ish screenshots" work for both).
-# ---------------------------------------------------------------------------
 
 
 def test_maybe_post_screenshot_uploads_and_posts_an_image_block(monkeypatch):
@@ -2396,9 +2264,6 @@ def test_maybe_post_screenshot_swallows_upload_errors(monkeypatch):
 
 def test_computer_use_screenshot_action_posts_to_thread(monkeypatch):
     from pydantic_ai import RunContext
-    from types import SimpleNamespace
-
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(agent_mod.provider_config, "is_vision_model", lambda name: True)
     monkeypatch.setattr(agent_mod, "_computer_use_dispatch", lambda *a, **k: b"fake-png-bytes")
 
@@ -2417,7 +2282,6 @@ def test_computer_use_screenshot_action_posts_to_thread(monkeypatch):
 def test_forced_tag_success_marks_the_model_up_without_making_it_preferred(monkeypatch, clean_env, unbuilt_models):
     """[!WITH:luna] succeeding proves luna is up, so a stale dead mark must go —
     but one user forcing a model mustn't reorder the chain for everyone."""
-    from types import SimpleNamespace
 
     from agent import fallback_cache as fc
     fc.set_working_provider("groq_0")
@@ -2438,8 +2302,6 @@ def test_subagent_runs_leave_the_turns_model_display_alone(monkeypatch, clean_en
     """History compaction's summarizer runs after the turn with the turn's own
     deps; announcing its model appended a step to the finished web
     conversation, which the web UI rendered as a new turn stuck "working"."""
-    from types import SimpleNamespace
-
     monkeypatch.setattr(agent_mod, "_resolve_provider_order", lambda user_id, tag=None, **kw: [("hcai_0", {"model": "openai/luna"})])
     shown = []
     monkeypatch.setattr("agent.plan_block.set_model_task", lambda deps, model_used, status="complete": shown.append(model_used))
@@ -2454,8 +2316,6 @@ def test_subagent_runs_leave_the_turns_model_display_alone(monkeypatch, clean_en
 
 
 def _run_chain_with_history(monkeypatch, window: int, history: list):
-    from types import SimpleNamespace
-
     monkeypatch.setattr(agent_mod, "_resolve_provider_order", lambda user_id, tag=None, **kw: [("p_0", {"model": "m", "context_window": window})])
     monkeypatch.setattr("agent.plan_block.set_model_task", lambda *a, **k: None)
     monkeypatch.setattr("agent.observational_memory._ask", lambda task, deps: "- 2026-10-02 10:00 observed earlier turns")

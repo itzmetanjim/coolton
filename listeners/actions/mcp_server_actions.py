@@ -39,7 +39,3 @@ def handle_mcp_server_delete(ack: Ack, body: dict, client: WebClient, context: B
         client.chat_postEphemeral(channel=user_id, user=user_id, text="MCP server removed.")
     except Exception as e:
         logger.exception("Failed to delete MCP server: %s", e)
-
-
-def mcp_server_delete_pattern(ack, body, client, context, logger):
-    handle_mcp_server_delete(ack, body, client, context)

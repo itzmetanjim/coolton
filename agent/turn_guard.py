@@ -50,10 +50,7 @@ def guard_of(deps) -> TurnGuard:
     guard = getattr(deps, "turn_guard", None)
     if guard is None:
         guard = TurnGuard()
-        try:
-            deps.turn_guard = guard
-        except Exception:
-            pass
+        deps.turn_guard = guard
     return guard
 
 

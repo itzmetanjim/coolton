@@ -47,31 +47,27 @@ def load_json(path, default: Callable[[], Any] = dict, kind: type = dict) -> Any
 _NOT_JSON = object()
 
 
-def save_json(path, data: Any, *, private: bool = False, indent: int | None = 2) -> None:
+def _atomic_write(path, data: bytes, private: bool) -> None:
+    """Write `data` to `path` through a temp file in the same folder, so a crash never
+    leaves it half-written; `private` makes it readable by this user only."""
     directory = os.path.dirname(os.path.abspath(path))
     os.makedirs(directory, exist_ok=True)
     fd, temp = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", suffix=".tmp", dir=directory)
     try:
         if private:
             os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w") as f:
-            json.dump(data, f, indent=indent)
-        os.replace(temp, path)
-    finally:
-        if os.path.exists(temp):
-            os.unlink(temp)
-
-
-def write_private_bytes(path, data: bytes) -> None:
-    """Write `data` to `path` atomically, readable by this user only."""
-    directory = os.path.dirname(os.path.abspath(path))
-    os.makedirs(directory, exist_ok=True)
-    fd, temp = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", suffix=".tmp", dir=directory)
-    try:
-        os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(data)
         os.replace(temp, path)
     finally:
         if os.path.exists(temp):
             os.unlink(temp)
+
+
+def save_json(path, data: Any, *, private: bool = False, indent: int | None = 2) -> None:
+    _atomic_write(path, json.dumps(data, indent=indent).encode(), private)
+
+
+def write_private_bytes(path, data: bytes) -> None:
+    """Write `data` to `path` atomically, readable by this user only."""
+    _atomic_write(path, data, private=True)

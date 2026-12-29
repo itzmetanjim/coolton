@@ -46,16 +46,6 @@ def _with_key_fallback(call, api_key: str, provider: str | None) -> str:
     return result
 
 
-def _resolve_size(size: str, aspect_ratio: str | None) -> str:
-    if aspect_ratio:
-        normalized = aspect_ratio.strip().lower()
-        mapped = ASPECT_TO_SIZE.get(normalized)
-        if mapped:
-            return mapped
-        return size
-    return size
-
-
 def generate_image(
     user_id: str, prompt: str, n: int = 1, size: str = "1024x1024",
     aspect_ratio: str | None = None, quality: str = "low",
@@ -202,7 +192,7 @@ def _edit_via_chat_completions(api_key: str, base_url: str, model: str, prompt: 
 def _generate_openai_compatible(api_key: str, base_url: str, model: str, prompt: str, n: int, size: str, aspect_ratio: str | None = None) -> str:
     url = f"{base_url.rstrip('/')}/images/generations"
     try:
-        payload = {"model": model, "prompt": prompt, "n": min(n, 4), "size": _resolve_size(size, aspect_ratio)}
+        payload = {"model": model, "prompt": prompt, "n": min(n, 4), "size": ASPECT_TO_SIZE.get((aspect_ratio or "").strip().lower(), size)}
         if aspect_ratio:
             normalized = aspect_ratio.strip().lower()
             if normalized not in ASPECT_TO_SIZE:

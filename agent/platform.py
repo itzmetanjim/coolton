@@ -27,13 +27,9 @@ class PlatformAdapter(Protocol):
         ...
 
     def build_context_prompt(self, deps: Any) -> str:
-        """Build the platform context appended to the system prompt.
-
-        Only stable-per-thread facts belong here (channel/thread/user ids) —
-        this text becomes part of the cached system-prompt prefix, so anything
-        that changes turn to turn (see build_turn_context) would silently
-        break prompt caching for every turn of the conversation.
-        """
+        """The per-thread context (channel/thread/user ids) put before the user prompt.
+        Only facts stable for the thread belong here; what changes each turn goes in
+        build_turn_context."""
         ...
 
     def build_turn_context(self, deps: Any, model: str, is_vision: bool) -> str:

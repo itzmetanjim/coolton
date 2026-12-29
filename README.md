@@ -149,7 +149,7 @@ reached through a browser instead of chat. a few things underpin that:
 - **background-safe turns**: a turn runs on a thread pool, decoupled from the HTTP request that
   started it. closing the tab doesn't stop it; reopening the conversation replays the whole thing
   from an append-only per-conversation event log (`web_conversations/<id>.jsonl`), live updates
-  arrive over SSE.
+  arrive over a WebSocket.
 - **the same steering and `!stop` semantics as Slack**: a message sent into a conversation
   coolton's already working on folds into that run instead of racing a second one
   (`agent.active_runs` / `agent.steering_store`, shared in-memory with the Slack side since the
@@ -232,8 +232,8 @@ account or OAuth needed on the user's end. See the `slack-bot-deploy` and `cf-wr
 | `agent/platforms/web.py`, `agent/platforms/web_prompt.md` | the web UI's `PlatformAdapter` — same base system prompt as Slack, plus a short delta. |
 | `web/server.py` | the web UI's FastAPI app (routes, static files), started on a daemon thread by `app.py`. |
 | `web/auth.py` | Hack Club Auth sign-in + the signed session cookie. |
-| `web/conversation_log.py` | the append-only per-conversation event log (JSONL) SSE streams from. |
-| `web/conversations.py`, `web/runner.py` | conversation CRUD/attachments/SSE routes, and background-thread turn execution. |
+| `web/conversation_log.py` | the append-only per-conversation event log (JSONL) the WebSocket streams from. |
+| `web/conversations.py`, `web/runner.py` | conversation CRUD/attachments/WebSocket routes, and background-thread turn execution. |
 | `web/static/` | the web UI itself (no build step: plain HTML/CSS/JS). |
 | `listeners/` | Slack event/action/view handlers (`events/`, `actions/`, `views/`). |
 | `thread_context/` | conversation history store + training-log trace persistence. |

@@ -18,7 +18,7 @@ def _ctx(maintenance_run=True):
     return SimpleNamespace(deps=SimpleNamespace(maintenance=maintenance_run))
 
 
-# --- when it runs --------------------------------------------------------------------------
+# when it runs
 
 def test_it_is_due_from_monday_15_utc_until_it_runs():
     monday_slot = _ts(2026, 12, 28, 15)  # a Monday
@@ -145,7 +145,7 @@ def test_two_starts_at_once_start_one_run(monkeypatch):
                                                   "Maintenance run started in your DM."]
 
 
-# --- who can use the tools -----------------------------------------------------------------
+# who can use the tools
 
 @pytest.mark.parametrize("tool,args", [
     (tools.maintenance_read_feedback, ()),
@@ -165,7 +165,7 @@ def test_code_mode_never_offers_them():
     assert tools.TOOL_NAMES <= CODE_MODE_EXCLUDED_TOOLS
 
 
-# --- what they show ------------------------------------------------------------------------
+# what they show
 
 def test_feedback_is_shown_with_secrets_redacted(monkeypatch):
     from agent import feedback_store

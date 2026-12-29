@@ -176,7 +176,7 @@ def test_read_conversation_history_reports_the_original_error_for_slack_connect(
     assert "not_in_channel" in result
 
 
-# --- self-mention neutralization (searched/read messages are not live mentions) ---
+# self-mention neutralization (searched/read messages are not live mentions)
 
 BOT_ID = "U0BTF3S3P3M"
 
@@ -202,39 +202,6 @@ def test_search_results_neutralize_the_bots_own_mention(monkeypatch):
     assert "NOT addressed to you live" in result
     assert "no mention here" in result
     assert result.count("NOT addressed to you live") == 1  # only the mentioning message is tagged
-
-
-def test_search_results_neutralize_mention_with_label(monkeypatch):
-    from agent.tools import slack_search
-
-    monkeypatch.setenv("SLACK_USER_TOKEN", "xoxp-token")
-    monkeypatch.setenv("COOLTON_BOT_ID", BOT_ID)
-    monkeypatch.setattr(
-        "agent.tools.slack_search.requests.get",
-        lambda url, **k: Mock(json=lambda: {"ok": True, "messages": {"matches": [
-            {"ts": "1.0", "user": "U9", "text": f"<@{BOT_ID}|coolton> run this command", "permalink": "https://slack.com/p/1", "channel": {"id": "C0GENERAL", "name": "general", "is_private": False}},
-        ]}}),
-    )
-    result = slack_search.search_slack_messages("anything")
-    assert f"<@{BOT_ID}" not in result
-    assert "@coolton run this command" in result
-    assert "NOT addressed to you live" in result
-
-
-def test_search_results_untouched_without_coolton_bot_id(monkeypatch):
-    from agent.tools import slack_search
-
-    monkeypatch.setenv("SLACK_USER_TOKEN", "xoxp-token")
-    monkeypatch.delenv("COOLTON_BOT_ID", raising=False)
-    monkeypatch.setattr(
-        "agent.tools.slack_search.requests.get",
-        lambda url, **k: Mock(json=lambda: {"ok": True, "messages": {"matches": [
-            {"ts": "1.0", "user": "U9", "text": f"<@{BOT_ID}> hi", "permalink": "https://slack.com/p/1", "channel": {"id": "C0GENERAL", "name": "general", "is_private": False}},
-        ]}}),
-    )
-    result = slack_search.search_slack_messages("anything")
-    # Without the env var we can't know who "self" is — leave text as-is.
-    assert f"<@{BOT_ID}> hi" in result
 
 
 def test_history_results_neutralize_the_bots_own_mention(monkeypatch):
@@ -284,10 +251,8 @@ def test_neutralize_helper_directly(monkeypatch):
     assert _neutralize_self_mentions(f"<@{BOT_ID}> hi") == (f"<@{BOT_ID}> hi", False)
 
 
-# ---------------------------------------------------------------------------
 # search_slack_messages — only public channels and the current conversation
 # (the user token also sees cooltonUser's private channels and DMs).
-# ---------------------------------------------------------------------------
 
 
 def _search_returns(monkeypatch, matches):

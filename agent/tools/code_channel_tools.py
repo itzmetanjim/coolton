@@ -30,11 +30,6 @@ _view_locks = KeyedLocks()
 
 _COMMAND_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,30}$")
 
-def _pr_view_key(pr_url: str) -> str:
-    """The PR tab's view_key (Slack requires one on every view type but diff):
-    owner/repo#number when pr_url is a github.com pull request, else the bare url."""
-    return pr_key(pr_url) or (pr_url or "").strip()
-
 
 def not_a_code_channel(channel_id: str) -> str | None:
     if not is_code_channel(channel_id):
@@ -103,7 +98,8 @@ def set_view(channel_id: str, view_type: str, view_key: str = "", name: str = ""
         # Slack requires a view_key on every view type except diff (it's the upsert key), so a
         # PR tab without one fails with a bare missing_required_arg. Derive owner/repo#number
         # from the url when none was passed, so the same PR keeps updating the same tab.
-        view_key = view_key or _pr_view_key(pr_url)
+        # Slack requires a view_key on every view type but diff: owner/repo#number, else the url.
+        view_key = view_key or pr_key(pr_url) or (pr_url or "").strip()
         params.update(pr_url=pr_url, view_key=view_key)
     elif view_type == "canvas":
         if not markdown:

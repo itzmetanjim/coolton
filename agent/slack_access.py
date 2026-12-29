@@ -331,15 +331,9 @@ def file_info_read_error(file_info: dict, current_channel_id: str, requester_id:
     the current conversation, or it's shared in a public channel."""
     if requester_id and file_info.get("user") == requester_id:
         return None
-    shares = file_info.get("shares") or {}
-    public_shares = shares.get("public") or {}
-    private_shares = shares.get("private") or {}
-    shared_in = set(public_shares) | set(private_shares)
-    for key in ("channels", "groups", "ims"):
-        shared_in.update(file_info.get(key) or [])
-    if current_channel_id and current_channel_id in shared_in:
+    if current_channel_id and current_channel_id in _shared_in(file_info):
         return None
-    public_in = set(public_shares) | set(file_info.get("channels") or [])
+    public_in = set((file_info.get("shares") or {}).get("public") or {}) | set(file_info.get("channels") or [])
     if public_in:
         # Readable through a public channel, unless every one it's in is tagged
         # no-agent-reads (RFC 2i: that channel's messages are never context elsewhere).
@@ -351,6 +345,20 @@ def file_info_read_error(file_info: dict, current_channel_id: str, requester_id:
     if file_info.get("is_public"):
         return None
     return "that file isn't shared in this conversation or in a public channel, and you didn't upload it."
+
+
+def _shared_in(file_info: dict) -> set[str]:
+    """Every conversation a file is shared in."""
+    shares = file_info.get("shares") or {}
+    shared_in = set(shares.get("public") or {}) | set(shares.get("private") or {})
+    for key in ("channels", "groups", "ims"):
+        shared_in.update(file_info.get(key) or [])
+    return shared_in
+
+
+def _lookup_token() -> str:
+    """cooltonUser's token, the identity that reads and edits files; the bot's without it."""
+    return os.environ.get("SLACK_USER_TOKEN") or os.environ.get("SLACK_BOT_TOKEN", "")
 
 
 def fetch_file_info(file_id: str, token: str) -> tuple[dict | None, str | None]:
@@ -373,15 +381,10 @@ def fetch_file_info(file_id: str, token: str) -> tuple[dict | None, str | None]:
 def file_edit_error(file_id: str, current_channel_id: str) -> str | None:
     """None if a canvas or list may be edited from this conversation: it's shared in it.
     Being readable (shared in some public channel) isn't enough to edit it. Fails closed."""
-    token = os.environ.get("SLACK_USER_TOKEN") or os.environ.get("SLACK_BOT_TOKEN", "")
-    info, error = fetch_file_info(file_id, token)
+    info, error = fetch_file_info(file_id, _lookup_token())
     if info is None:
         return f"couldn't verify file {file_id} is shared here ({error}); refusing."
-    shares = info.get("shares") or {}
-    shared_in = set(shares.get("public") or {}) | set(shares.get("private") or {})
-    for key in ("channels", "groups", "ims"):
-        shared_in.update(info.get(key) or [])
-    if current_channel_id and current_channel_id in shared_in:
+    if current_channel_id and current_channel_id in _shared_in(info):
         return None
     return "that canvas or list isn't shared in this conversation, so it's not yours to edit from here."
 
@@ -389,8 +392,7 @@ def file_edit_error(file_id: str, current_channel_id: str) -> str | None:
 def file_read_error(file_id: str, current_channel_id: str, requester_id: str) -> str | None:
     """Look the file up (as cooltonUser, the identity that would read it) and
     apply file_info_read_error. Fails closed when the lookup fails."""
-    token = os.environ.get("SLACK_USER_TOKEN") or os.environ.get("SLACK_BOT_TOKEN", "")
-    info, error = fetch_file_info(file_id, token)
+    info, error = fetch_file_info(file_id, _lookup_token())
     if info is None:
         return f"couldn't verify file {file_id} is shared with you ({error}); refusing."
     return file_info_read_error(info, current_channel_id, requester_id)

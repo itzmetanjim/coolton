@@ -29,34 +29,17 @@ def _write_env(tmp_path, text):
     (tmp_path / ".env").write_text(text)
 
 
-def test_unquoted_env_secret_is_redacted(tmp_path):
-    _write_env(tmp_path, "SOME_API_KEY=sk-plainvalue\n")
-    assert redact.redact("leaked sk-plainvalue here") == "leaked *** here"
-
-
-def test_double_quoted_env_secret_is_unwrapped_and_redacted(tmp_path):
-    _write_env(tmp_path, 'SOME_API_KEY="sk-quotedvalue"\n')
-    assert redact.redact("leaked sk-quotedvalue here") == "leaked *** here"
-
-
-def test_single_quoted_env_secret_is_unwrapped_and_redacted(tmp_path):
-    _write_env(tmp_path, "SOME_API_KEY='sk-singlequoted'\n")
-    assert redact.redact("leaked sk-singlequoted here") == "leaked *** here"
-
-
-def test_export_prefixed_env_secret_is_redacted(tmp_path):
-    _write_env(tmp_path, "export SOME_API_KEY=sk-exportedvalue\n")
-    assert redact.redact("leaked sk-exportedvalue here") == "leaked *** here"
-
-
-def test_export_and_quotes_together(tmp_path):
-    _write_env(tmp_path, 'export SOME_API_KEY="sk-both"\n')
-    assert redact.redact("leaked sk-both here") == "leaked *** here"
-
-
-def test_whitespace_around_key_and_value_is_stripped(tmp_path):
-    _write_env(tmp_path, "SOME_API_KEY = sk-spaced \n")
-    assert redact.redact("leaked sk-spaced here") == "leaked *** here"
+@pytest.mark.parametrize("env_line,secret", [
+    ("SOME_API_KEY=sk-plainvalue", "sk-plainvalue"),
+    ('SOME_API_KEY="sk-quotedvalue"', "sk-quotedvalue"),
+    ("SOME_API_KEY='sk-singlequoted'", "sk-singlequoted"),
+    ("export SOME_API_KEY=sk-exportedvalue", "sk-exportedvalue"),
+    ('export SOME_API_KEY="sk-both"', "sk-both"),
+    ("SOME_API_KEY = sk-spaced ", "sk-spaced"),
+])
+def test_env_file_secrets_are_redacted(tmp_path, env_line, secret):
+    _write_env(tmp_path, env_line + "\n")
+    assert redact.redact(f"leaked {secret} here") == "leaked *** here"
 
 
 def test_non_secret_key_is_left_alone(tmp_path):

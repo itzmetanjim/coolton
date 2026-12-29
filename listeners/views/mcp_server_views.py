@@ -1,10 +1,7 @@
 import logging
+from listeners.views.byok_views import _pt
 
 logger = logging.getLogger(__name__)
-
-
-def _pt(text: str) -> dict:
-    return {"type": "plain_text", "text": text}
 
 
 _TRANSPORT_OPTIONS = [

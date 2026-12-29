@@ -57,19 +57,15 @@ def _note(removed: int) -> str:
             "run the tool again (or read the file) if you need them]")
 
 
-def _content_text(content) -> str | None:
-    return content if isinstance(content, str) else None
-
-
 def trim_to_window(ctx: RunContext, messages: list) -> list:
     # Annotated: pydantic-ai passes the run context only to a processor that declares it.
     deps = ctx.deps
-    window = getattr(deps, "model_context_window", 0) or 0
+    window = deps.model_context_window
     if not window or len(messages) <= KEEP_RECENT_MESSAGES:
         return messages
     from agent.observational_memory import _CHARS_PER_TOKEN, _estimate_tokens
 
-    budget = int(window * FILL_FRACTION) - (getattr(deps, "model_request_overhead", 0) or 0)
+    budget = int(window * FILL_FRACTION) - deps.model_request_overhead
     over = _estimate_tokens(messages) - budget
     if over <= 0:
         return messages
@@ -82,7 +78,7 @@ def trim_to_window(ctx: RunContext, messages: list) -> list:
         parts = list(message.parts)
         changed = False
         for pi, part in enumerate(parts):
-            text = _content_text(getattr(part, "content", None)) if isinstance(part, ToolReturnPart) else None
+            text = part.content if isinstance(part, ToolReturnPart) and isinstance(part.content, str) else None
             if text is None or len(text) < MIN_TRIM_CHARS:
                 continue
             removed = len(text) - KEEP_CHARS

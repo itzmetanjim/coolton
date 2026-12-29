@@ -91,10 +91,8 @@ def test_every_desktop_command_carries_display_env():
         assert envs.get("DISPLAY") == ":0"
 
 
-# ---------------------------------------------------------------------------
 # start_stream — the shared link must be view-only at the SERVER, not just via
 # noVNC's client-side view_only=true URL param.
-# ---------------------------------------------------------------------------
 
 
 class _StreamCommands(_FakeCommands):

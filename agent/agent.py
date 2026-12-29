@@ -353,7 +353,10 @@ def _run_in_thread_sandbox(ctx: RunContext[AgentDeps], use, command: str, wait: 
             should_stop=lambda: stop_requested_for(channel_id, thread_ts, getattr(ctx.deps, "run_started_at", 0.0)),
         )
         if job_id:
-            sandbox_background.register(channel_id, thread_ts, job_id, person_of(ctx.deps), command, started_at)
+            from agent import background_jobs_store
+
+            background_jobs_store.register_job(job_id, channel_id, thread_ts, person_of(ctx.deps), command,
+                                               started_at=started_at)
         return text
     finally:
         # A VNC stream (deps.sandbox_keepalive_seconds > 0) needs the sandbox to
@@ -2878,7 +2881,8 @@ def read_subagent_transcript(ctx: RunContext[AgentDeps], transcript_id: str, off
         offset: Where to start reading, in characters; a long transcript comes in pages
             and each page says the offset of the next.
     """
-    from agent.subagent_transcripts import read, requester_of
+    from agent.subagent_transcripts import read
+    from agent.usage_budget import person_of
     from agent.turn_guard import guard_of
 
     # A transcript can hold raw results from the requester's own MCP servers, so it's
@@ -2890,7 +2894,7 @@ def read_subagent_transcript(ctx: RunContext[AgentDeps], transcript_id: str, off
                 f"(<@{guard.steered_by_other}>) was folded into it, and a transcript can hold results from "
                 "the requester's own accounts. Rely on the subagent's report, or tell the requester to send "
                 "a new message in this thread, which starts a new turn that can open it.")
-    out = read(ctx.deps.channel_id, ctx.deps.thread_ts, transcript_id, offset, requester_of(ctx.deps))
+    out = read(ctx.deps.channel_id, ctx.deps.thread_ts, transcript_id, offset, person_of(ctx.deps))
     if not out.startswith("Error"):
         guard.used_personal_tools = True
         if getattr(ctx, "tool_call_id", None):

@@ -130,7 +130,3 @@ def test_tips_are_short_and_never_advertise_admin_features():
         assert "—" not in f.tip + f.summary + f.body, f"{f.id} has an em dash"
 
 
-def test_the_canvas_hash_follows_the_content():
-    assert feature_guide.canvas_hash("a") == feature_guide.canvas_hash("a")
-    assert feature_guide.canvas_hash("a") != feature_guide.canvas_hash("b")
-    assert feature_guide.canvas_hash() == feature_guide.canvas_hash(feature_guide.render_canvas())

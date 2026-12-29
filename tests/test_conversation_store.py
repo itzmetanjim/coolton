@@ -1,4 +1,5 @@
 import json
+import os
 import threading
 from datetime import datetime, timezone
 
@@ -15,7 +16,7 @@ from thread_context.store import ConversationStore
 
 
 def _store(tmp_path, **kwargs) -> ConversationStore:
-    return ConversationStore(directory=str(tmp_path / "conversations"), legacy_file=str(tmp_path / "conversations.json"), **kwargs)
+    return ConversationStore(directory=str(tmp_path / "conversations"), **kwargs)
 
 
 def _history(*texts: str) -> list:
@@ -75,32 +76,6 @@ def test_persists_and_reloads_from_disk(tmp_path):
     assert loaded[0].parts[0].content == "persisted"
 
 
-def test_the_old_single_file_is_split_into_one_file_per_conversation(tmp_path):
-    now = datetime.now().timestamp()
-    data = {
-        "C1:1.1": {"timestamp": now, "messages": [], "last_seen_ts": "5.0"},
-        "C2:2.2": {"nope": True},
-        "C3:3.3": {"timestamp": now, "messages": "not-a-list"},
-        "C4:4.4": {"timestamp": now - 100000, "messages": []},
-        "C5:": {"timestamp": now, "messages": []},  # a code channel's conversation
-    }
-    tmp_path.joinpath("conversations.json").write_text(json.dumps(data))
-
-    store = _store(tmp_path, ttl_seconds=86400)
-    # Nothing moves until the store is used: importing coolton (thread_context makes
-    # the store at import) must not touch the live conversations.
-    assert tmp_path.joinpath("conversations.json").exists()
-    assert not tmp_path.joinpath("conversations").exists()
-    assert store.get_history("C1", "1.1") == []
-    assert store.get_last_seen_ts("C1", "1.1") == "5.0"
-    assert store.get_history("C2", "2.2") is None
-    assert store.get_history("C3", "3.3") is None
-    assert store.get_history("C4", "4.4") is None  # expired
-    assert store.get_history("C5", "") == []
-    assert not tmp_path.joinpath("conversations.json").exists()
-    assert tmp_path.joinpath("conversations.json.migrated").exists()
-
-
 def test_corrupt_json_on_disk_no_crash(tmp_path):
     store = _store(tmp_path)
     store.set_history("C1", "1.1", _history("x"))
@@ -112,7 +87,6 @@ def test_corrupt_json_on_disk_no_crash(tmp_path):
 
 
 def test_expired_conversations_are_deleted_on_first_use(tmp_path):
-    import os
 
     store = _store(tmp_path)
     store.set_history("C1", "1.1", _history("old"))
@@ -134,13 +108,11 @@ def test_response_messages_roundtrip(tmp_path):
     assert loaded[0].parts[0].content == "the answer"
 
 
-# ---------------------------------------------------------------------------
 # One broken conversation must not stay broken forever — a stored history
 # with an unpaired tool call/return gets rejected by every provider on every
 # future turn (see agent/observational_memory.py's split-boundary fix for how
 # this could happen), so get_history()/_load_from_disk() discard it and let
 # the thread start fresh instead of failing identically forever.
-# ---------------------------------------------------------------------------
 
 
 def _paired_tool_round(call_id: str = "call_1") -> list:
@@ -200,10 +172,11 @@ def test_invalid_history_skipped_on_load_from_disk(tmp_path):
         }],
         "kind": "request",
     }
-    data = {"C1:1.1": {"timestamp": datetime.now().timestamp(), "messages": [orphan_return]}}
-    tmp_path.joinpath("conversations.json").write_text(json.dumps(data))
-
     store = _store(tmp_path)
+    path = store._path("C1", "1.1")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump({"timestamp": datetime.now().timestamp(), "messages": [orphan_return]}, f)
     assert store.get_history("C1", "1.1") is None
 
 
@@ -244,7 +217,6 @@ def test_conversation_trace_contains_thread_metadata_and_all_trace_parts(tmp_pat
         ModelResponse(parts=[TextPart(content="fixed it")]),
     ]
     path = ConversationTraceStore(str(tmp_path / "logs")).write("C/one", "1.2", messages)
-    import json
     document = json.loads(path.read_text())
     assert document["channel_id"] == "C/one"
     assert document["thread_ts"] == "1.2"

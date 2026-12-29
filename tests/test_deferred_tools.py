@@ -82,7 +82,6 @@ def test_searching_and_calling_a_deferred_tool_never_changes_the_tool_list(monke
     captured = {}
     monkeypatch.setattr(agent_mod, "_run_with_provider_chain", lambda a, kw, deps, run_label=None: (
         captured.update(agent=a, kwargs=kw), (SimpleNamespace(output="ok", all_messages=lambda: []), "x"))[1])
-    from agent.deps import AgentDeps
     import agent.plan_block as plan_block
     monkeypatch.setattr(plan_block, "update_plan_message", lambda deps: None)
     deps = AgentDeps(client=Mock(), user_id="U1", channel_id="C1", thread_ts="1.1", message_ts="1.0", platform=FakePlatform())

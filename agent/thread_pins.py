@@ -69,7 +69,7 @@ def pins_for(channel_id: str, thread_ts: str) -> list[dict]:
 
 
 def add(channel_id: str, thread_ts: str, text: str, author: str,
-        source_ts: str = "", source_author: str = "") -> tuple[bool, str]:
+        source_author: str = "") -> tuple[bool, str]:
     """Pin `text` in the thread for `author`: (pinned, what to tell them)."""
     from agent import rfc_tags
 
@@ -87,7 +87,7 @@ def add(channel_id: str, thread_ts: str, text: str, author: str,
         if any(p["text"] == line for p in pins):
             return False, "that's already pinned here."
         pins.append({
-            "id": uuid.uuid4().hex[:8], "text": line, "author": author, "source_ts": source_ts,
+            "id": uuid.uuid4().hex[:8], "text": line, "author": author,
             "source_author": source_author if source_author != author else "", "created_at": time.time(),
         })
         _save(data)
@@ -114,13 +114,6 @@ def remove(channel_id: str, thread_ts: str, number: int, user_id: str, thread_st
             data.pop(key, None)
         _save(data)
     return f"removed pin #{number}: {pin['text']}"
-
-
-def clear(channel_id: str, thread_ts: str) -> None:
-    with _lock:
-        data = _load()
-        if data.pop(_key(channel_id, thread_ts), None) is not None:
-            _save(data)
 
 
 def _date(ts: float) -> str:
@@ -297,7 +290,7 @@ def _pin_reacted_message(client, event: dict) -> None:
         return
     text = message.get("text") or ""
     if clean(text):
-        _, reply = add(channel_id, thread_ts, text, user_id, message_ts, author)
+        _, reply = add(channel_id, thread_ts, text, user_id, author)
     else:
         reply = "that message has no text i can pin."
     try:

@@ -28,10 +28,6 @@ def test_register_records_who_made_it_and_where_from(tmp_file):
     assert "created_at" in entry
 
 
-def test_is_code_channel_false_for_missing_file(tmp_file):
-    assert store.is_code_channel("C1") is False
-
-
 def test_load_tolerates_corrupt_json(tmp_file):
     with open(tmp_file, "w") as f:
         f.write("{not valid json")

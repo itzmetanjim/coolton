@@ -48,14 +48,8 @@ def _probe_and_report(
     """Shared by "Test All Providers" and "Test a Provider" (the latter passes
     a one-entry `order`), so both report exactly the same way — and both feed
     their results into the fallback cache (see _update_fallback_cache)."""
-    # A real (non-ephemeral) top-level message, so it has a genuine `ts` the
-    # rest of the run can thread off of — an ephemeral message can't anchor
-    # a thread. Everything after this — the "may take a minute" notice and
-    # every result chunk — replies into that one thread instead of posting
-    # as its own separate top-level message (which is what happened before:
-    # one un-chunked chat.postMessage over Slack's per-message char limit
-    # came back as several disconnected top-level posts, each looking like
-    # the start of a new conversation).
+    # A real message, not an ephemeral one, which has no ts to anchor a thread: the
+    # notice and every result chunk reply in its thread.
     header = client.chat_postMessage(channel=user_id, text=header_text)
     thread_ts = header.get("ts")
     client.chat_postMessage(channel=user_id, thread_ts=thread_ts, text="(this may take a minute)")

@@ -22,7 +22,8 @@ from types import SimpleNamespace
 
 from agent import rfc_tags
 
-# Subtypes of the edited message itself that are someone writing (as in message.py).
+# Message subtypes that are someone writing: a plain message, one with a file attached, and a
+# thread reply also sent to the channel (listeners.events.message answers only these).
 WRITTEN_SUBTYPES = {None, "file_share", "thread_broadcast"}
 # What steering shows of the message before the edit.
 _OLD_TEXT_LIMIT = 500

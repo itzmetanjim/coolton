@@ -192,7 +192,7 @@ def send_email_tool(
         text: Plain-text body.
         inbox_id: The inbox id or @agentmail.to address to send from (defaults to coolton's inbox).
         cc: Optional CC address(es), comma-separated.
-        html: Optional HTML body (used only if text is empty).
+        html: Optional HTML body, sent alongside text (multipart) when both are given.
 
     Returns: the sent message id.
     """

@@ -29,48 +29,50 @@ def _strip_mention(text: str) -> str:
     return text
 
 
+def _paged_list(method: str, key: str, params: dict):
+    """The items of a paged Slack list call (up to 10 pages), as the bot. Stops quietly on an
+    error, so a caller falls back to what it was given."""
+    params = {"limit": 200, **params}
+    team_id = _team_id()
+    if team_id:
+        params["team_id"] = team_id
+    for _ in range(10):
+        data = requests.get(f"{SLACK_API}/{method}", params=params, headers=_bot_headers(), timeout=15).json()
+        if not data.get("ok"):
+            if data.get("error") == "ratelimited":
+                time.sleep(0.5)
+                continue
+            return
+        yield from data.get(key) or []
+        next_cursor = (data.get("response_metadata") or {}).get("next_cursor")
+        if not next_cursor:
+            return
+        params["cursor"] = next_cursor
+        time.sleep(0.15)
+
+
 def _resolve_user_id(user_id: str) -> str:
     """Return a Slack user id (U...) given an id, <@mention>, or @username/display name."""
     user_id = _strip_mention(user_id)
     if re.match(r"^U[A-Z0-9]+$", user_id):
         return user_id
     name = user_id.lstrip("@").lower()
-    token = os.environ.get("SLACK_BOT_TOKEN")
-    if not token or not name:
+    if not os.environ.get("SLACK_BOT_TOKEN") or not name:
         return user_id
     try:
-        params = {"limit": 200}
-        team_id = _team_id()
-        if team_id:
-            params["team_id"] = team_id
-        for _ in range(10):
-            resp = requests.get(
-                f"{SLACK_API}/users.list", params=params, headers=_bot_headers(), timeout=15
-            )
-            data = resp.json()
-            if not data.get("ok"):
-                if data.get("error") == "ratelimited":
-                    time.sleep(0.5)
-                    continue
-                return user_id
-            for member in data.get("members", []):
-                if not member or member.get("deleted"):
-                    continue
-                profile = member.get("profile", {})
-                cands = {
-                    member.get("name", ""),
-                    profile.get("display_name", ""),
-                    profile.get("real_name", ""),
-                    (profile.get("email", "") or "").split("@")[0],
-                    profile.get("email", "") or "",
-                }
-                if name in {c.lower() for c in cands if c}:
-                    return member["id"]
-            next_cursor = (data.get("response_metadata") or {}).get("next_cursor")
-            if not next_cursor:
-                break
-            params["cursor"] = next_cursor
-            time.sleep(0.15)
+        for member in _paged_list("users.list", "members", {}):
+            if not member or member.get("deleted"):
+                continue
+            profile = member.get("profile", {})
+            cands = {
+                member.get("name", ""),
+                profile.get("display_name", ""),
+                profile.get("real_name", ""),
+                (profile.get("email", "") or "").split("@")[0],
+                profile.get("email", "") or "",
+            }
+            if name in {c.lower() for c in cands if c}:
+                return member["id"]
     except Exception:
         pass
     return user_id
@@ -82,33 +84,13 @@ def _resolve_channel_id(channel_id: str) -> str:
     if re.match(r"^[CDG][A-Z0-9]+$", channel_id):
         return channel_id
     name = channel_id.lstrip("#").lower()
-    token = os.environ.get("SLACK_BOT_TOKEN")
-    if not token or not name:
+    if not os.environ.get("SLACK_BOT_TOKEN") or not name:
         return channel_id
     try:
         # Only public names: a private channel's or group DM's name isn't for everyone.
-        params = {"limit": 200, "types": "public_channel"}
-        team_id = _team_id()
-        if team_id:
-            params["team_id"] = team_id
-        for _ in range(10):
-            resp = requests.get(
-                f"{SLACK_API}/conversations.list", params=params, headers=_bot_headers(), timeout=15
-            )
-            data = resp.json()
-            if not data.get("ok"):
-                if data.get("error") == "ratelimited":
-                    time.sleep(0.5)
-                    continue
-                return channel_id
-            for ch in data.get("channels", []):
-                if (ch.get("name") or "").lower() == name or ch.get("id") == channel_id:
-                    return ch["id"]
-            next_cursor = (data.get("response_metadata") or {}).get("next_cursor")
-            if not next_cursor:
-                break
-            params["cursor"] = next_cursor
-            time.sleep(0.15)
+        for ch in _paged_list("conversations.list", "channels", {"types": "public_channel"}):
+            if (ch.get("name") or "").lower() == name or ch.get("id") == channel_id:
+                return ch["id"]
     except Exception:
         pass
     return channel_id

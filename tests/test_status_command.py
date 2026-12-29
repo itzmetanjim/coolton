@@ -152,7 +152,7 @@ def test_a_store_that_fails_is_named_and_the_rest_still_shows(monkeypatch):
 def test_mention_answers_ephemerally_in_the_thread_and_doesnt_steer_the_run():
     active_runs.mark_run_started("C123", "1.1", NOW - 42)
     client, context = Mock(), Mock(channel_id="C123", user_id="U1")
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.queue_steering_message") as steer, \
          patch.dict("os.environ", {"COOLTON_BOT_ID": "BOT1"}):
         handle_app_mentioned(client=client, context=context, logger=Mock(), say=Mock(), say_stream=Mock(),
@@ -170,7 +170,7 @@ def test_top_level_dm_status_covers_every_thread_of_the_dm():
     _job("j1", "D1", "2.2", "U1", "pytest", NOW - 30)
     _job("j2", "D2", "2.2", "U1", "someone else's dm", NOW - 30)
     client, context = Mock(), Mock(channel_id="D1", user_id="U1")
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.queue_steering_message") as steer:
         handle_message(client, context, {"type": "message", "text": "!status", "ts": "3.3", "channel_type": "im"},
                        Mock(), Mock(), Mock(), None)
@@ -188,7 +188,7 @@ def test_dm_thread_status_covers_only_that_thread():
     _job("j1", "D1", "1.1", "U1", "pytest", NOW - 30)
     _job("j2", "D1", "2.2", "U1", "make other", NOW - 30)
     client, context = Mock(), Mock(channel_id="D1", user_id="U1")
-    with patch("listeners.events.message.run_agent_turn"):
+    with patch("listeners.events.turn.run_agent_turn"):
         handle_message(client, context, {"type": "message", "text": "!status", "ts": "3.3", "thread_ts": "1.1",
                                          "channel_type": "im"}, Mock(), Mock(), Mock(), None)
     kwargs = client.chat_postEphemeral.call_args.kwargs
@@ -231,7 +231,7 @@ def test_a_code_channels_channel_level_status_isnt_answered_under_no_agents_as_m
     monkeypatch.setattr(rfc_tags, "leave", left)
     rfc_tags.TEST_CHANNELS["C1"] = {"topic": {"value": "!--no-agents-as-members--!"}}
     client, context = Mock(), Mock(channel_id="C1", user_id="U1")
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         handle_message(client, context, {"type": "message", "text": "!status", "ts": "3.3", "channel": "C1",
                                          "channel_type": "channel"}, Mock(), Mock(), Mock(), None)
     run_turn.assert_not_called()
@@ -243,7 +243,7 @@ def test_a_code_channels_channel_level_status_is_answered_there(monkeypatch):
     monkeypatch.setattr("listeners.events.message.is_code_channel", lambda c: True)
     active_runs.mark_run_started("C1", "", NOW - 15)
     client, context = Mock(), Mock(channel_id="C1", user_id="U1")
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         handle_message(client, context, {"type": "message", "text": "!status", "ts": "3.3", "channel": "C1",
                                          "channel_type": "channel"}, Mock(), Mock(), Mock(), None)
     run_turn.assert_not_called()

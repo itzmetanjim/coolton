@@ -31,7 +31,7 @@ def _ctx(user_id, guard, on_behalf_of=""):
     return SimpleNamespace(deps=deps, usage=SimpleNamespace(requests=1))
 
 
-# --- F15: a wake into a busy thread is steering, not a second turn ----------------------
+# F15: a wake into a busy thread is steering, not a second turn
 
 def test_a_wake_into_a_thread_with_a_running_turn_is_queued_as_steering(monkeypatch):
     started = []
@@ -76,7 +76,7 @@ def test_a_steered_wake_passes_who_steered_it_to_the_turn(monkeypatch):
     assert (seen["user_id"], seen["on_behalf_of"], seen["steered_by"]) == ("AUTOMATED", "U0OWNER1", "U0OTHER1")
 
 
-# --- F18: someone else's background news in a turn ---------------------------------------
+# F18: someone else's background news in a turn
 
 def test_another_persons_subagent_result_is_held_back_from_a_private_turn(monkeypatch):
     monkeypatch.setattr("agent.active_runs.is_run_active", lambda ch, th: True)
@@ -110,7 +110,7 @@ def test_the_requesters_own_job_output_is_folded_in_as_before(monkeypatch):
     assert guard.steered_by_other == ""
 
 
-# --- F50: subagent transcripts are guarded like personal tools ---------------------------
+# F50: subagent transcripts are guarded like personal tools
 
 def _transcript(requester):
     from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart, UserPromptPart
@@ -151,7 +151,7 @@ def test_reading_a_transcript_counts_as_using_personal_tools(tmp_path, monkeypat
     assert deps.turn_guard.used_personal_tools and "t1" in deps.turn_guard.personal_call_ids
 
 
-# --- F68 / F73: automated turns credit the person they act for ---------------------------
+# F68 / F73: automated turns credit the person they act for
 
 def _wake_ctx(**extra):
     deps = SimpleNamespace(client=Mock(), user_id="AUTOMATED", on_behalf_of="U0REAL01", channel_id="C1",

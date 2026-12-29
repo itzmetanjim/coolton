@@ -14,8 +14,9 @@ _MAX_EXTRA = 6000
 _MAX_PREVIEW = 400
 
 
-def _clip(text: str, limit: int) -> str:
-    text = text.strip()
+def clip(text: str | None, limit: int) -> str:
+    """`text` stripped, cut to `limit` characters with an ellipsis."""
+    text = (text or "").strip()
     return text if len(text) <= limit else text[:limit].rstrip() + "…"
 
 
@@ -43,9 +44,8 @@ def _rich_text(element: dict) -> str:
         return f"```\n{inner}\n```"
     if kind == "rich_text_quote":
         return "\n".join(f"> {line}" for line in inner.splitlines())
-    if kind in ("rich_text_section", "rich_text"):
-        return inner if kind == "rich_text_section" else "\n".join(
-            _rich_text(e) for e in element.get("elements") or [] if isinstance(e, dict))
+    if kind == "rich_text":
+        return "\n".join(_rich_text(e) for e in element.get("elements") or [] if isinstance(e, dict))
     return inner
 
 
@@ -114,7 +114,7 @@ def _attachment_text(att: dict) -> str:
     body = att.get("text") or ""
     if att.get("service_name") or att.get("original_url"):
         # A link preview: the page's own words, kept short.
-        body = _clip(body, _MAX_PREVIEW)
+        body = clip(body, _MAX_PREVIEW)
         if not title and not body:
             return ""
     if body:
@@ -154,7 +154,7 @@ def extra_text(msg: dict) -> str:
             pieces.append(rendered)
     if not pieces:
         return ""
-    return "\n\n" + _clip("\n\n".join(pieces), _MAX_EXTRA)
+    return "\n\n" + clip("\n\n".join(pieces), _MAX_EXTRA)
 
 
 def full_text(msg: dict) -> str:

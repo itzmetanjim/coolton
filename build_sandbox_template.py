@@ -43,9 +43,6 @@ sudo apt-get install -y --no-install-recommends \
 # nodejs/npm come from NodeSource below, not apt (trixie's apt nodejs lags behind
 # what current tooling needs — e.g. Wrangler requires Node >=22, apt's was 20.x).
 
-# --- editor / search niceties (tolerant; don't fail the build if one is unavailable) ---
-sudo apt-get install -y --no-install-recommends ripgrep neovim 2>&1 | tail -3 || echo "NICETIES_INSTALL_FAILED"
-
 # --- GitHub CLI (latest official binary tarball; avoids apt-repo suite issues) ---
 GH_VERSION=$(curl -fsSL https://api.github.com/repos/cli/cli/releases/latest | grep -oP '"tag_name": "\K[^"]+')
 GH_VERSION=${GH_VERSION#v}
@@ -148,11 +145,7 @@ template = (
 
 
 def _log(entry):
-    try:
-        msg = entry.message
-    except Exception:
-        msg = str(entry)
-    print(msg, flush=True)
+    print(entry.message, flush=True)
 
 
 if __name__ == "__main__":
@@ -160,12 +153,7 @@ if __name__ == "__main__":
         print("E2B_API_KEY not set", file=sys.stderr)
         sys.exit(1)
     print(f"Building template '{TEMPLATE_NAME}' on Debian 13 (trixie/stable)...")
-    import traceback
-    try:
-        info = Template.build(template, TEMPLATE_NAME, skip_cache=True, on_build_logs=_log)
-    except Exception:
-        traceback.print_exc()
-        sys.exit(1)
+    info = Template.build(template, TEMPLATE_NAME, skip_cache=True, on_build_logs=_log)
     print("\n=== BUILD COMPLETE ===")
     print("template_id:", info.template_id)
     # Persist the ID for agent.py to pick up.

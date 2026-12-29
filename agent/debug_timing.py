@@ -25,9 +25,9 @@ _DEBUG_DIRECTIVE_RE = re.compile(r"(\\)?\[!DEBUG\]", re.IGNORECASE)
 _MAX_TIMELINE_ROWS = 60
 
 
-def extract_debug_directive(text: str) -> tuple[str, bool]:
-    """(text without any live `[!DEBUG]`, whether one was found). A leading
-    backslash escapes it: only the backslash is dropped and no timing runs."""
+def extract_directive(text: str, pattern: re.Pattern) -> tuple[str, bool]:
+    """(text without any live bracketed tag matching `pattern`, whether one was found). A
+    leading backslash (group 1) escapes it: only the backslash is dropped."""
     found = False
 
     def _sub(match: re.Match) -> str:
@@ -37,8 +37,13 @@ def extract_debug_directive(text: str) -> tuple[str, bool]:
         found = True
         return ""
 
-    cleaned = _DEBUG_DIRECTIVE_RE.sub(_sub, text)
+    cleaned = pattern.sub(_sub, text)
     return (cleaned.strip() if found else cleaned), found
+
+
+def extract_debug_directive(text: str) -> tuple[str, bool]:
+    """extract_directive for `[!DEBUG]`: an escaped one runs no timing."""
+    return extract_directive(text, _DEBUG_DIRECTIVE_RE)
 
 
 @dataclass
@@ -118,7 +123,7 @@ class TurnTimer:
             rows = []
             for s in timeline:
                 offset = s.start - self.started_at
-                kind = {"model": "model", "tool": "tool", "attempt": "attempt", "backoff": "backoff"}.get(s.category, s.category)
+                kind = s.category
                 row = f"+{offset:7.2f}s  {s.duration:7.2f}s  {kind:<8} {s.label}"
                 if s.detail and s.category != "model":
                     row += f"  [{s.detail[:80]}]"

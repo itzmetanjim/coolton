@@ -43,9 +43,7 @@ def _deps(**overrides):
     return SimpleNamespace(**kwargs)
 
 
-# ---------------------------------------------------------------------------
 # Block builders
-# ---------------------------------------------------------------------------
 
 
 def test_build_plan_blocks_structure():
@@ -58,9 +56,7 @@ def test_build_plan_blocks_structure():
     assert plan["tasks"][0]["task_id"] == "t1"
 
 
-# ---------------------------------------------------------------------------
 # send / update / finalize / complete / delete
-# ---------------------------------------------------------------------------
 
 
 def test_send_plan_message_returns_ts():
@@ -172,9 +168,7 @@ def test_finalize_plan_message_shows_model_first():
     assert ordered_titles[1:] == ["Thinking", "search_web", "Responding"]
 
 
-# ---------------------------------------------------------------------------
 # set_model_task — live, per-attempt model display
-# ---------------------------------------------------------------------------
 
 
 def test_set_model_task_noop_without_plan_ts():
@@ -234,11 +228,9 @@ def test_delete_plan_message_noop_without_plan_ts():
     deps.client.chat_delete.assert_not_called()
 
 
-# ---------------------------------------------------------------------------
 # _retrying — terminal plan-block transitions must not strand the spinner on
 # a transient Slack failure (chat_update rate-limited by the burst of live
 # updates a busy run produces, a network blip, etc).
-# ---------------------------------------------------------------------------
 
 
 def test_retrying_succeeds_first_try_without_sleeping(monkeypatch):
@@ -318,9 +310,7 @@ def test_delete_plan_message_retries_chat_delete_on_failure(monkeypatch):
     assert deps.plan_ts is None
 
 
-# ---------------------------------------------------------------------------
 # Hooks
-# ---------------------------------------------------------------------------
 
 
 def _hook(hooks, name):
@@ -446,6 +436,7 @@ def test_build_plan_hooks_does_not_flag_steering_message_from_the_same_user():
         clear_steering_messages("STEER4", "1.1")
 
     assert "also check that" in result
+    assert "DIFFERENT" not in result
 
 
 def test_build_plan_hooks_clears_steering_queue_once_delivered():
@@ -822,9 +813,7 @@ def test_build_plan_hooks_multiple_reasoning_rounds_do_not_overwrite():
     assert len(reasoning_titles) == 2
 
 
-# ---------------------------------------------------------------------------
 # Helpers
-# ---------------------------------------------------------------------------
 
 
 def test_display_for_tool_known():
@@ -906,9 +895,7 @@ def test_a_plan_past_slacks_task_limit_continues_in_a_new_message():
     assert [c.kwargs["ts"] for c in deps.client.chat_delete.call_args_list] == ["100.1", "200.2"]
 
 
-# ---------------------------------------------------------------------------
 # The streamed plan block
-# ---------------------------------------------------------------------------
 
 
 def _streaming_deps(monkeypatch):

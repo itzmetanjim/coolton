@@ -41,14 +41,12 @@ def test_help_lists_btw():
     assert "`!btw <question>`" in help_text()
 
 
-# ---------------------------------------------------------------------------
 # Answering
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
 def store(tmp_path, monkeypatch):
-    s = ConversationStore(directory=str(tmp_path / "conversations"), legacy_file=None)
+    s = ConversationStore(directory=str(tmp_path / "conversations"))
     monkeypatch.setattr("thread_context.conversation_store", s)
     monkeypatch.setattr(inflight_runs, "STORE_PATH", tmp_path / "inflight_runs.json")
     return s
@@ -281,9 +279,7 @@ def test_a_question_asked_outside_a_thread_is_answered_at_the_top_level(store, a
     assert client.chat_postEphemeral.call_args.kwargs["thread_ts"] is None
 
 
-# ---------------------------------------------------------------------------
 # Routing
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -309,7 +305,7 @@ def test_btw_in_an_engaged_thread_with_a_run_going_is_answered_not_steered(ctx, 
     with patch("listeners.events.message.is_thread_engaged", return_value=True), \
          patch("listeners.events.shared.is_run_active", return_value=True), \
          patch("listeners.events.shared.queue_steering_message") as queue, \
-         patch("listeners.events.message.run_agent_turn") as run_turn, \
+         patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("agent.btw.start") as start:
         client, _ = _send(handle_message, ctx, "!btw what's that error?", channel_type="channel", thread_ts=THREAD)
 
@@ -342,7 +338,7 @@ def test_btw_needs_policy_consent(ctx, monkeypatch):
 def test_btw_after_a_mention_is_answered_not_steered(ctx):
     with patch("listeners.events.shared.is_run_active", return_value=True), \
          patch("listeners.events.shared.queue_steering_message") as queue, \
-         patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+         patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("agent.btw.start") as start:
         client, _ = _send(handle_app_mentioned, ctx, "<@BOT1> !btw which file?", type="app_mention",
                           channel_type="channel", thread_ts=THREAD)
@@ -388,8 +384,6 @@ def test_ask_reads_usage_as_a_method_or_a_property(monkeypatch, as_method):
 def test_ask_uses_the_main_chain_and_tries_the_next_model_when_one_fails(monkeypatch):
     """!btw goes down the main provider chain (models marked dead are already left out)."""
     import pydantic_ai
-    from pydantic_ai.usage import RunUsage
-
     tried = []
 
     class FakeAgent:
@@ -415,8 +409,6 @@ def test_ask_keeps_a_model_off_costly_cache_upstreams(monkeypatch):
     """Upstreams that charge more for a cached prompt (OpenRouter provider.ignore, forwarded by HCAI)
     applies to !btw's call too, so a cache-hit-expensive upstream isn't picked."""
     import pydantic_ai
-    from pydantic_ai.usage import RunUsage
-
     sent = []
 
     class FakeAgent:

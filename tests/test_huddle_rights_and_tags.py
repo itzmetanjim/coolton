@@ -41,7 +41,7 @@ def _bare_session(requester="UADMIN"):
     return s, ran
 
 
-# -- F05: anyone in the call can ask, so a task has no one's admin rights or ownership --------
+# F05: anyone in the call can ask, so a task has no one's admin rights or ownership
 
 @pytest.mark.parametrize("speaker", [None, "UADMIN"])
 def test_a_huddle_task_has_no_admin_rights(monkeypatch, speaker):
@@ -95,7 +95,7 @@ def test_a_huddle_task_cant_leave_a_standing_job_in_someones_name(monkeypatch):
     assert standing <= sub.excluded_tools
 
 
-# -- F21: huddle tasks are within the charged person's daily budget ---------------------------
+# F21: huddle tasks are within the charged person's daily budget
 
 def _over_budget(monkeypatch, user="U1"):
     monkeypatch.setenv("COOLTON_DAILY_TOKEN_BUDGET", "1000")
@@ -124,7 +124,7 @@ def test_someone_else_in_budget_still_starts_tasks(monkeypatch):
     assert [d.on_behalf_of for d in ran] == ["U2"]
 
 
-# -- F47: a channel tagged no-agents-as-members mid-call ends the huddle -------------------
+# F47: a channel tagged no-agents-as-members mid-call ends the huddle
 
 CH, TS = "C0HUD", "1700000000.000100"
 
@@ -191,7 +191,7 @@ def test_a_stopped_quiet_session_doesnt_post_late_task_results():
     assert posted == []
 
 
-# -- F48: approving a join re-checks the channel's tags ------------------------------------
+# F48: approving a join re-checks the channel's tags
 
 def _pending_request(monkeypatch, ch, pending_id="p1"):
     monkeypatch.setitem(huddle._pending, pending_id, {

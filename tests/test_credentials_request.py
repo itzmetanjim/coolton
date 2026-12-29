@@ -22,7 +22,6 @@ def fresh(monkeypatch, tmp_path):
     monkeypatch.setattr(creds, "SECRETS_FILE", str(tmp_path / "credential_secrets.json"))
     monkeypatch.setattr(creds, "SECRETS_KEY_FILE", str(tmp_path / "credential_secrets.key"))
     monkeypatch.delenv(creds.SECRETS_ENV_KEY, raising=False)
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setenv("COOLTON_WEB_SECRET", "test-signing-secret")
     monkeypatch.setattr(creds, "WAIT_SECONDS", 5)
 
@@ -208,7 +207,7 @@ def test_a_stopped_turn_withdraws_the_request(sandbox, monkeypatch):
     assert creds.check_token(token, OWNER) is None  # the button now says it has ended
 
 
-# --- the web UI ------------------------------------------------------------------------------
+# the web UI
 
 @pytest.fixture
 def web(monkeypatch, tmp_path):
@@ -218,9 +217,6 @@ def web(monkeypatch, tmp_path):
     from web import conversation_log as log
     from web import conversations
 
-    monkeypatch.setattr(log, "STORE_DIR", str(tmp_path / "web_conversations"))
-    log._locks.clear()
-    log._last_seq.clear()
     signed_in = {"id": OWNER}
     monkeypatch.setattr(conversations, "require_slack_id", lambda request: signed_in["id"])
     app = FastAPI()

@@ -62,9 +62,7 @@ def sandbox_env(monkeypatch):
     return _patch
 
 
-# ---------------------------------------------------------------------------
 # _is_stale_sandbox_error
-# ---------------------------------------------------------------------------
 
 
 def test_stale_error_matches_streamreset():
@@ -84,9 +82,7 @@ def test_stale_error_does_not_match_ordinary_errors():
     assert not helpers_mod._is_stale_sandbox_error(Exception("pip install failed"))
 
 
-# ---------------------------------------------------------------------------
 # get_or_create_sandbox
-# ---------------------------------------------------------------------------
 
 
 def test_creates_and_provisions_when_none_stored(sandbox_env):
@@ -148,10 +144,8 @@ def test_non_stale_error_propagates(sandbox_env):
     assert bad.killed is False
 
 
-# ---------------------------------------------------------------------------
 # kill_thread_sandbox — used when a conversation/thread is deleted outright,
 # distinct from _recycle_dead_sandbox's "E2B already killed it" case.
-# ---------------------------------------------------------------------------
 
 
 def test_kill_thread_sandbox_kills_and_cleans_up(sandbox_env, monkeypatch):

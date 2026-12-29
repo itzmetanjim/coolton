@@ -18,7 +18,7 @@ def _people(monkeypatch):
     monkeypatch.setattr("agent.policy_consent.user_is_in_policy_channel", lambda client, uid: False)
 
 
-# --- the store ------------------------------------------------------------------------
+# the store
 
 def test_a_thread_holds_at_most_max_pins():
     for i in range(thread_pins.MAX_PINS):
@@ -76,7 +76,7 @@ def test_old_threads_are_forgotten(monkeypatch):
     assert thread_pins.pins_for("C1", "1.1") == []
 
 
-# --- commands ---------------------------------------------------------------------------
+# commands
 
 @pytest.mark.parametrize("text,command", [
     ("!pin use staging", "!pin use staging"),
@@ -156,7 +156,7 @@ def test_pin_in_a_followed_thread_needs_no_mention_but_help_still_does(monkeypat
 
     monkeypatch.setattr("listeners.events.message.is_thread_engaged", lambda c, t, dm=False: True)
     client, context = Mock(), Mock(channel_id="C1", user_id="U1")
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         for text in ("!pin use staging", "!help"):
             handle_message(client, context, {"type": "message", "text": text, "ts": "2.2", "thread_ts": "1.1",
                                              "channel": "C1"}, Mock(), Mock(), Mock(), None)
@@ -172,7 +172,7 @@ def test_a_bare_pin_in_a_followed_thread_is_ignored_once_subscriptions_are_ruled
     rfc_tags.TEST_CHANNELS["C1"] = {"topic": {"value": "!--no-agent-thread-subscriptions--!"}}
     monkeypatch.setattr("listeners.events.message.is_thread_engaged", lambda c, t, dm=False: True)
     client, context = Mock(), Mock(channel_id="C1", user_id="U1")
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         handle_message(client, context, {"type": "message", "text": "!pin use staging", "ts": "2.2",
                                          "thread_ts": "1.1", "channel": "C1"}, Mock(), Mock(), Mock(), None)
     run_turn.assert_not_called()
@@ -180,7 +180,7 @@ def test_a_bare_pin_in_a_followed_thread_is_ignored_once_subscriptions_are_ruled
     assert thread_pins.pins_for("C1", "1.1") == []
 
 
-# --- :pushpin: reactions ------------------------------------------------------------------
+# :pushpin: reactions
 
 def _reaction_client(message: dict) -> Mock:
     """A client whose conversations.replies answers like Slack's: given any ts in a thread,
@@ -217,7 +217,7 @@ def test_a_pushpin_by_the_messages_author_pins_it(coolton_in_thread):
                                "text": "deploy to staging only"})
     _react(client)
     (pin,) = thread_pins.pins_for("C1", "1.1")
-    assert pin["text"] == "deploy to staging only" and pin["author"] == "U1" and pin["source_ts"] == "2.2"
+    assert pin["text"] == "deploy to staging only" and pin["author"] == "U1"
     assert "pinned" in client.chat_postEphemeral.call_args.kwargs["text"]
 
 
@@ -270,7 +270,7 @@ def test_a_pushpin_in_a_no_agent_reads_and_subscriptions_channel_pins_nothing(co
     assert thread_pins.pins_for("C1", "1.1") == []
 
 
-# --- where pins are used ------------------------------------------------------------------
+# where pins are used
 
 def test_every_turn_in_the_thread_gets_the_pinned_block(monkeypatch):
     from tests.test_prompt_caching import FakePlatform

@@ -68,7 +68,7 @@ def test_rejects_a_response_with_no_usable_bot_token(monkeypatch):
     with patch.object(bot_oauth, "_exchange_code", return_value={"ok": True, "access_token": "xoxp-user-token"}):
         response = bot_oauth.bot_oauth_callback(code="abc", state=state)
     assert response.status_code == 400
-    assert "no bot token" in response.body.decode() or "didn&#x27;t return" in response.body.decode() or "didn't return" in response.body.decode()
+    assert "Slack didn't return a bot token." in response.body.decode()
 
 
 def test_exchange_network_failure_reported_not_swallowed(monkeypatch):

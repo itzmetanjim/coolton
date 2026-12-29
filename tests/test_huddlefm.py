@@ -46,9 +46,7 @@ def _client_with_history(*message_pages):
     return client
 
 
-# ---------------------------------------------------------------------------
 # _dm_channel / _send
-# ---------------------------------------------------------------------------
 
 
 def test_dm_channel_missing_env_var(monkeypatch):
@@ -113,9 +111,7 @@ def test_send_reports_postmessage_failure():
     assert "channel_not_found" in error
 
 
-# ---------------------------------------------------------------------------
 # _poll_reply
-# ---------------------------------------------------------------------------
 
 
 def test_poll_reply_finds_a_valid_json_reply_from_huddlefm():
@@ -161,9 +157,7 @@ def test_poll_reply_swallows_api_errors_and_returns_none():
     assert reply is None
 
 
-# ---------------------------------------------------------------------------
 # request_control
-# ---------------------------------------------------------------------------
 
 
 def test_request_control_requires_channel():
@@ -206,9 +200,7 @@ def test_request_control_propagates_dm_error():
     assert "user_not_found" in result
 
 
-# ---------------------------------------------------------------------------
 # send_command
-# ---------------------------------------------------------------------------
 
 
 def test_send_command_requires_a_type():

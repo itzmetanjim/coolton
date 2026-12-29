@@ -62,9 +62,7 @@ def note_auto_accepted(deps, description: str) -> None:
     that would otherwise have waited for their review."""
     if not (_review_policy_applies(deps) and auto_accept_enabled()):
         return
-    who = (getattr(deps, "skill_review_source", "")
-           or ("kevinton" if getattr(deps, "skill_review_required", False) else "")
-           or f"<@{getattr(deps, 'user_id', '') or '?'}>")
+    who = getattr(deps, "skill_review_source", "") or f"<@{getattr(deps, 'user_id', '') or '?'}>"
     notify_admin(f":mag: Skill change auto-accepted (AUTO_ACCEPT_SKILLS) from {who}: {description}")
 
 
@@ -113,8 +111,7 @@ def submit(spec: dict, deps, description: str, preview: str = "") -> str:
     return the message for the model to relay."""
     proposal_id = uuid.uuid4().hex[:10]
     source = getattr(deps, "skill_review_source", "")
-    # skill_review_required with no named source is kevinton (its deps predate the field).
-    from_kevinton = source == "kevinton" or (not source and bool(getattr(deps, "skill_review_required", False)))
+    from_kevinton = source == "kevinton"
     requested_by = getattr(deps, "user_id", "") or ""
     with _lock:
         data = _load()

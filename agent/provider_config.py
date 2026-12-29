@@ -326,7 +326,7 @@ def build_provider_order(user_id: str | None = None, tag: str | None = None) -> 
         config: dict[str, Any] = {
             "model": model_entry["model"],
             "base_url": pconf.get("api_url"),
-            "api_key": api_key or "",
+            "api_key": api_key,
             "display": get_provider_display(model_entry, pmap),
             "context_window": model_entry.get("context_window"),
         }

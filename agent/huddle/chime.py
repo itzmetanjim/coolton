@@ -52,10 +52,6 @@ _VIDEO_MAX_KBPS = 1500
 # One try per kind of TURN relay Chime offers (UDP, TCP, TLS).
 _START_ATTEMPTS = 3
 
-class ChimeEnded(Exception):
-    """The meeting is over for coolton (ended, or it was removed); don't reconnect."""
-
-
 def encode_frame(type_name: str, **body) -> bytes:
     frame = Frame(timestamp_ms=int(time.time() * 1000), type=Frame.Type.Value(type_name))
     for field, message in body.items():
@@ -93,10 +89,6 @@ class Attendees:
         self._streams: dict[int, str] = {}
         self._users: dict[str, str] = {}
         self._levels: collections.deque[tuple[float, dict[str, float]]] = collections.deque()
-
-    def reset(self) -> None:
-        """A rebuilt connection: Chime lists the attendees afresh."""
-        self._streams.clear()
 
     def handle(self, frame: Frame, now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
@@ -325,10 +317,6 @@ class ChimeConnection:
         self._reconnecting: asyncio.Task | None = None
         self._ended = False
 
-    @property
-    def sending_video(self) -> bool:
-        return self._video is not None and self._link is not None
-
     async def start(self) -> None:
         """Connect, trying each kind of TURN relay Chime offers (UDP, TCP, TLS) in turn."""
         for attempt in range(_START_ATTEMPTS):
@@ -546,8 +534,6 @@ class ChimeConnection:
             try:
                 self._link = await self._connect()
                 return
-            except asyncio.CancelledError:
-                raise
             except Exception as e:
                 attempt += 1
                 if time.monotonic() - started > _RECONNECT_WINDOW:

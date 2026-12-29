@@ -120,8 +120,6 @@ def _when(value) -> float | None:
     """A POSIX time from a number, a Slack ts, or an ISO 8601 string."""
     if value in (None, ""):
         return None
-    if isinstance(value, (int, float)):
-        return float(value)
     try:
         return float(value)
     except (TypeError, ValueError):
@@ -171,8 +169,7 @@ def _args(value):
     """Tool call arguments as a dict when they're JSON, else as given."""
     if isinstance(value, str):
         try:
-            parsed = json.loads(value)
-            return parsed
+            return json.loads(value)
         except ValueError:
             return value
     return value
@@ -368,7 +365,6 @@ def _entries_from_messages(messages: list, users: dict) -> tuple[list, dict]:
 def _entries_from_web(events: list) -> tuple[list, dict]:
     entries: list[dict] = []
     steps: dict[str, dict] = {}
-    by_seq: dict = {}
     info = {"model": None, "where": "web", "self_id": None, "usage": None, "owner": None}
     turn = 0
     for event in events:
@@ -418,8 +414,6 @@ def _entries_from_web(events: list) -> tuple[list, dict]:
         elif kind == "turn_end" and event.get("state") not in (None, "complete", "completed", "done"):
             reason = f" ({event['reason']})" if event.get("reason") else ""
             entries.append({"kind": "note", "text": f"turn ended: {event.get('state')}{reason}", "ts": ts, "raw": event})
-        if "seq" in event:
-            by_seq[event["seq"]] = event
     return entries, info
 
 
@@ -706,10 +700,6 @@ class LocalSource:
     def search(self, query: str) -> dict:
         return search(self.root, query)
 
-    def where_for_export(self) -> str:
-        return os.getcwd()
-
-
 class SshSource:
     """Runs this same file on HOST with python3, so only the conversation you open travels."""
 
@@ -761,10 +751,6 @@ class SshSource:
     def search(self, query: str) -> dict:
         return self._call("--remote-search", self.root, query, timeout=600)
 
-    def where_for_export(self) -> str:
-        return os.getcwd()
-
-
 def _home_relative(path: str, remote: bool = False) -> str:
     home = os.path.expanduser("~")
     if not remote and (path == home or path.startswith(home + os.sep)):
@@ -794,7 +780,6 @@ def fmt_size(n: float) -> str:
         if n < 1024 or unit == "GB":
             return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
         n /= 1024
-    return str(n)
 
 
 def plural(n: int, word: str) -> str:
@@ -1046,10 +1031,7 @@ def build_app():
                 if q:
                     body = highlight(Text(text), q)
                 else:
-                    try:
-                        body = Markdown(text, code_theme="monokai", hyperlinks=True)
-                    except Exception:
-                        body = Text(text)
+                    body = Markdown(text, code_theme="monokai", hyperlinks=True)
                 parts = [head, body]
                 if more:
                     parts.append(Text(f"… {more:,} more characters (o shows everything)", style="dim italic"))
@@ -1460,7 +1442,7 @@ def build_app():
             if not self.conv:
                 return
             slug = re.sub(r"[^a-z0-9]+", "-", self.conv["title"].lower()).strip("-")[:50] or "conversation"
-            path = Path(self.source.where_for_export()) / f"coolton-{slug}.md"
+            path = Path(os.getcwd()) / f"coolton-{slug}.md"
             path.write_text(export_markdown(self.conv), encoding="utf-8")
             self.app.notify(f"Exported to {_home_relative(str(path))}")
 

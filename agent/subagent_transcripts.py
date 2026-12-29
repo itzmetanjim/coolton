@@ -31,6 +31,7 @@ from pydantic_ai.messages import (
 )
 
 from agent.json_file import load_json, save_json
+from agent.observational_memory import content_text
 
 logger = logging.getLogger(__name__)
 
@@ -51,14 +52,6 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + f" [... {len(text) - limit} more characters]"
 
 
-def _content(content) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return " ".join(i if isinstance(i, str) else "[image]" for i in content)
-    return str(content)
-
-
 def render(messages) -> str:
     """The messages as readable transcript lines."""
     lines = []
@@ -73,15 +66,10 @@ def render(messages) -> str:
         elif isinstance(message, ModelRequest):
             for part in message.parts:
                 if isinstance(part, UserPromptPart):
-                    lines.append(f"[task] {_clip(_content(part.content).strip(), _TEXT_CHARS)}")
+                    lines.append(f"[task] {_clip(content_text(part.content).strip(), _TEXT_CHARS)}")
                 elif isinstance(part, ToolReturnPart):
-                    lines.append(f"[result of {part.tool_name}] {_clip(_content(part.content), _RESULT_CHARS)}")
+                    lines.append(f"[result of {part.tool_name}] {_clip(content_text(part.content), _RESULT_CHARS)}")
     return "\n\n".join(lines)
-
-
-def requester_of(deps) -> str:
-    """The person a run acts for (an automated wake-up's user_id is synthetic)."""
-    return getattr(deps, "on_behalf_of", "") or getattr(deps, "user_id", "") or ""
 
 
 def save(channel_id: str, thread_ts: str, target: str, task: str, messages, outcome: str,

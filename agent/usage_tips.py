@@ -15,6 +15,7 @@ import random
 import threading
 
 from agent import feature_guide
+from agent.mentions import escape_mrkdwn
 
 logger = logging.getLogger(__name__)
 
@@ -49,16 +50,10 @@ def tip_text(user_id: str, rng: random.Random | None = None) -> str:
         from agent.feature_guide_canvas import section_url
 
         url = section_url(feature.id)
-        return f":bulb: _{_escape(feature.tip)}_" + (f" <{url}|learn more>" if url else "")
+        return f":bulb: _{escape_mrkdwn(feature.tip)}_" + (f" <{url}|learn more>" if url else "")
     except Exception:
         logger.exception("Couldn't pick a usage tip")
         return ""
-
-
-def _escape(text: str) -> str:
-    """Slack mrkdwn reads `<...>` as a link or mention: a tip like `!btw <question>` has to
-    show its brackets as text."""
-    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def forget() -> None:

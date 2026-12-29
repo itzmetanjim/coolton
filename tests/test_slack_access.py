@@ -33,9 +33,7 @@ def public_only(monkeypatch):
     monkeypatch.setattr(slack_access, "assert_readable_channel", fake_assert)
 
 
-# ---------------------------------------------------------------------------
 # check_api_call
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("method", [
@@ -300,9 +298,7 @@ def test_message_methods_strip_impersonation_overrides(monkeypatch):
     assert captured["text"].endswith(f"(sent from <@{ASKER}>)")
 
 
-# ---------------------------------------------------------------------------
 # Tool-level read checks
-# ---------------------------------------------------------------------------
 
 
 def _ctx(channel_id="C1"):
@@ -330,9 +326,7 @@ def test_list_channel_threads_tool_defaults_to_the_current_channel(public_only):
     assert list_threads.call_args.args[0] == "C_PRIVATE_BUT_CURRENT"
 
 
-# ---------------------------------------------------------------------------
 # file_info_read_error
-# ---------------------------------------------------------------------------
 
 
 def test_file_shared_in_a_public_channel_is_readable():
@@ -347,9 +341,7 @@ def test_file_with_no_share_info_fails_closed():
     assert file_info_read_error({}, "C1", ASKER)
 
 
-# ---------------------------------------------------------------------------
 # Slack MCP guard
-# ---------------------------------------------------------------------------
 
 
 def _deps(channel_id="C1", user_id=ASKER, on_behalf_of=""):
@@ -481,9 +473,7 @@ def test_guarded_toolset_hides_blocked_tools_and_returns_refusals():
     assert "isn't available" in asyncio.run(toolset.call_tool("slack_send_message", {}, ctx, None))
 
 
-# ---------------------------------------------------------------------------
 # Canvases and lists coolton created
-# ---------------------------------------------------------------------------
 
 
 def _coolton_made(monkeypatch, *file_ids, others=None):
@@ -633,9 +623,7 @@ def test_the_private_flag_is_offered_on_canvas_creation_only():
     assert "private" not in create.parameters_json_schema["properties"]
 
 
-# ---------------------------------------------------------------------------
 # Who a new canvas is shared with
-# ---------------------------------------------------------------------------
 
 
 def _sharing(monkeypatch, failed_users=(), public=("C1", "C_GEN1")):
@@ -705,7 +693,6 @@ def test_the_owner_failing_to_update_is_not_a_problem_but_others_are(monkeypatch
 def test_cant_invite_says_not_to_invent_a_cause():
     assert "don't name a cause" in api_error_note({"ok": False, "error": "cant_invite"})
     assert api_error_note({"ok": False, "error": "channel_not_found"}) == ""
-
 
 
 def test_an_upload_naming_a_second_channel_in_channel_id_checks_that_one_too(monkeypatch):

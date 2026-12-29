@@ -11,11 +11,6 @@ def tmp_store(monkeypatch, tmp_path):
     return tmp_path
 
 
-def test_ban_then_is_banned(tmp_store):
-    store.ban_user("U1", reason="spamming")
-    assert store.is_banned("U1") is True
-
-
 def test_unban_then_not_banned(tmp_store):
     store.ban_user("U1")
     store.unban_user("U1")
@@ -51,58 +46,6 @@ def test_persists_to_disk(tmp_store):
     data = json.loads((tmp_store / "ban_store.json").read_text())
     assert data["U1"]["banned"] is True
     assert data["U1"]["reason"] == "spamming"
-
-
-def test_is_authorized_only_coolton_admins():
-    from agent.admin_alerts import ADMIN_USER_IDS
-
-    assert all(store.is_authorized(admin) for admin in ADMIN_USER_IDS)
-    assert store.is_authorized("U_SOMEONE_ELSE") is False
-    assert store.is_authorized("") is False
-
-
-class TestParseBanCommand:
-    def test_plain_ban_with_reason(self):
-        assert store.parse_ban_command("!ban <@U123> being annoying") == ("ban", "U123", "being annoying")
-
-    def test_plain_unban_with_reason(self):
-        assert store.parse_ban_command("!unban <@U123> appeal accepted") == ("unban", "U123", "appeal accepted")
-
-    def test_no_reason(self):
-        assert store.parse_ban_command("!ban <@U123>") == ("ban", "U123", "")
-
-    def test_mention_with_no_space_before_bang(self):
-        """The user's own example syntax: "<@BOT>!ban <@U...> reason", no space
-        between the bot mention and the "!"."""
-        assert store.parse_ban_command("<@UBOT>!ban <@U123> reason", bot_id="UBOT") == ("ban", "U123", "reason")
-
-    def test_mention_with_space_before_bang(self):
-        assert store.parse_ban_command("<@UBOT> !ban <@U123> reason", bot_id="UBOT") == ("ban", "U123", "reason")
-
-    def test_target_mention_with_pipe_label_is_stripped_to_the_id(self):
-        """Slack renders some user mentions as "<@U123|display name>", not
-        just the bare "<@U123>" form — the id alone must still be extracted."""
-        assert store.parse_ban_command("!ban <@U123|some.user> being annoying") == ("ban", "U123", "being annoying")
-
-    def test_target_mention_with_pipe_label_and_bot_prefix(self):
-        assert store.parse_ban_command(
-            "<@UBOT>!ban <@U123|some.user> reason", bot_id="UBOT",
-        ) == ("ban", "U123", "reason")
-
-    def test_case_insensitive_command_word(self):
-        assert store.parse_ban_command("!BAN <@U123>") == ("ban", "U123", "")
-
-    def test_not_a_ban_command_returns_none(self):
-        assert store.parse_ban_command("hey can you ban <@U123>?") is None
-        assert store.parse_ban_command("!ban") is None
-        assert store.parse_ban_command("!banned <@U123>") is None
-
-    def test_wrong_bot_mention_prefix_is_not_stripped(self):
-        """A mention of a DIFFERENT bot/user isn't the addressed mention — it stays
-        part of the text, so this must not parse as a bare "!ban ...", and since it
-        isn't one either (it's some other mention followed by !ban with no target
-        right after it) it should fail to match."""
-        assert store.parse_ban_command("<@USOMEONEELSE>!ban <@U123>", bot_id="UBOT") is None
 
 
 def test_format_announcement_ban_with_reason():

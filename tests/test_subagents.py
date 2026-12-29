@@ -152,7 +152,7 @@ def test_a_subagents_keepalive_countdown_outlives_it(monkeypatch):
 
     def run_chain(agent_dynamic, run_kwargs, deps, run_label=None):
         deps.sandbox_keepalive_seconds = 300
-        return SimpleNamespace(output="ok"), "p"
+        return SimpleNamespace(output="ok", all_messages=lambda: []), "p"
 
     monkeypatch.setattr(agent_mod, "_run_with_provider_chain", run_chain)
     assert subagents.run_subagent("summarizer", "summarize", turn) == "ok"

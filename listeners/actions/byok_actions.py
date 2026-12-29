@@ -85,11 +85,3 @@ def handle_byok_select_image(ack: Ack, body: dict, client: WebClient, context: B
         client.chat_postEphemeral(channel=user_id, user=user_id, text=f"Default image model updated to: {label}")
     except Exception as e:
         logger.exception("Failed to set image endpoint: %s", e)
-
-
-def byok_edit_pattern(ack, body, client, context, logger):
-    handle_byok_edit(ack, body, client, context)
-
-
-def byok_delete_pattern(ack, body, client, context, logger):
-    handle_byok_delete(ack, body, client, context)

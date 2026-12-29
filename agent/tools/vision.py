@@ -1,7 +1,7 @@
 import base64
 import requests
 
-from agent.tools.slack_file_download import is_slack_host
+from agent.tools.slack_file_download import fetch_slack_file
 
 IMAGE_MIME_PREFIX = "image/"
 _UNSUPPORTED_IMAGE_MIMES = {"image/svg+xml", "image/x-icon", "image/vnd.microsoft.icon"}
@@ -30,26 +30,15 @@ def download_attached_images(client, files, max_images: int = 4, max_bytes: int 
         name = f.get("name") or f.get("filetype") or "image"
         if not mimetype.startswith(IMAGE_MIME_PREFIX) or mimetype in _UNSUPPORTED_IMAGE_MIMES:
             continue
-        url = f.get("url_private_download") or f.get("url_private")
-        if not url or not is_slack_host(url):  # the request carries the bot token
-            continue
         if (f.get("size") or 0) > max_bytes:
             continue
         try:
-            # Streamed and cut off at the cap: a huge file never sits in memory whole.
-            with requests.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=30, stream=True) as resp:
-                if resp.status_code != 200:
-                    continue
-                data = bytearray()
-                for chunk in resp.iter_content(chunk_size=65536):
-                    data += chunk
-                    if len(data) > max_bytes:
-                        break
-            if len(data) > max_bytes:
-                continue
-            images.append({"data": bytes(data), "media_type": mimetype, "name": name})
+            data = fetch_slack_file(f.get("url_private_download") or f.get("url_private"), token, max_bytes,
+                                    timeout=30)
         except requests.RequestException:
             continue
+        if data is not None:
+            images.append({"data": data, "media_type": mimetype, "name": name})
     return images
 
 
@@ -66,21 +55,14 @@ def analyze_image(image_data: bytes, filename: str, prompt: str = "Describe this
     data_uri = f"data:{mime};base64,{b64}"
 
     errors = []
-    for provider, base_url, api_key, model in _vision_provider_chain():
+    from agent.provider_config import build_vision_chain
+
+    for provider, base_url, api_key, model in build_vision_chain():
         result, error = _analyze_openai_compatible(data_uri, prompt, base_url, api_key, model)
         if result:  # may itself start with "Error" (a screenshot of an error dialog)
             return result
         errors.append(f"{provider}/{model}: {error}")
     return "Error: All vision providers failed:\n" + "\n".join(errors)
-
-
-def _vision_provider_chain() -> list[tuple[str, str, str, str]]:
-    """(provider_label, base_url, api_key, model) pairs in fallback order.
-
-    Delegates to provider_config which reads from providers.json.
-    """
-    from agent.provider_config import build_vision_chain
-    return build_vision_chain()
 
 
 def _analyze_openai_compatible(data_uri: str, prompt: str, base_url: str, api_key: str,

@@ -5,6 +5,7 @@ import ipaddress
 from urllib.parse import urlparse
 from cryptography.fernet import Fernet
 from agent.json_file import load_json, save_json
+from agent.secret_box import decrypt, encrypt
 
 logger = logging.getLogger(__name__)
 
@@ -74,18 +75,6 @@ def _save_store(data: dict):
     save_json(BYOK_STORE_FILE, data, private=True)
 
 
-def _enc(fernet: Fernet, value: str) -> str:
-    return fernet.encrypt(value.encode()).decode()
-
-
-def _dec(fernet: Fernet, encrypted: str) -> str:
-    from agent.redact import add_runtime_secret
-
-    value = fernet.decrypt(encrypted.encode()).decode()
-    add_runtime_secret("BYOK_SECRET", value)
-    return value
-
-
 def _new_id() -> str:
     return "ep_" + uuid.uuid4().hex[:10]
 
@@ -119,7 +108,7 @@ def get_endpoint_decrypted(user_id: str, ep_id: str) -> dict | None:
         return None
     fernet = _get_fernet()
     try:
-        api_key = _dec(fernet, ep["api_key_encrypted"])
+        api_key = decrypt(fernet, ep["api_key_encrypted"], "BYOK_SECRET")
     except Exception:
         return None
     return {
@@ -147,7 +136,7 @@ def add_endpoint(
         endpoints[ep_id] = {
             "name": name,
             "base_url": base_url,
-            "api_key_encrypted": _enc(fernet, api_key),
+            "api_key_encrypted": encrypt(fernet, api_key),
             "model": model,
         }
         if user_data.get("text_endpoint_id") is None:
@@ -169,7 +158,7 @@ def update_endpoint(
         ep["name"] = name
         ep["base_url"] = base_url
         if api_key and api_key != "••••••••":
-            ep["api_key_encrypted"] = _enc(fernet, api_key)
+            ep["api_key_encrypted"] = encrypt(fernet, api_key)
         ep["model"] = model
         _save_store(data)
 
@@ -178,43 +167,40 @@ def delete_endpoint(user_id: str, ep_id: str):
     with store_lock:
         data = _load_store()
         user_data = data.get(user_id, {})
-        user_data.get("endpoints", {}).pop(ep_id, None)
-        if user_data.get("text_endpoint_id") == ep_id:
-            remaining = list(user_data.get("endpoints", {}).keys())
-            user_data["text_endpoint_id"] = remaining[0] if remaining else None
-        if user_data.get("image_endpoint_id") == ep_id:
-            remaining = list(user_data.get("endpoints", {}).keys())
-            user_data["image_endpoint_id"] = remaining[0] if remaining else None
+        endpoints = user_data.get("endpoints", {})
+        endpoints.pop(ep_id, None)
+        for field in ("text_endpoint_id", "image_endpoint_id"):
+            if user_data.get(field) == ep_id:
+                user_data[field] = next(iter(endpoints), None)
         _save_store(data)
+
+
+def _set_default(user_id: str, field: str, ep_id: str | None):
+    with store_lock:
+        data = _load_store()
+        user_data = data.setdefault(user_id, {})
+        if ep_id is not None and ep_id not in user_data.get("endpoints", {}):
+            raise ValueError(f"Endpoint {ep_id} not found")
+        user_data[field] = ep_id
+        _save_store(data)
+
+
+def _get_default(user_id: str, field: str) -> str | None:
+    with store_lock:
+        return _load_store().get(user_id, {}).get(field)
 
 
 def set_text_endpoint(user_id: str, ep_id: str | None):
-    with store_lock:
-        data = _load_store()
-        user_data = data.setdefault(user_id, {})
-        if ep_id is not None and ep_id not in user_data.get("endpoints", {}):
-            raise ValueError(f"Endpoint {ep_id} not found")
-        user_data["text_endpoint_id"] = ep_id
-        _save_store(data)
+    _set_default(user_id, "text_endpoint_id", ep_id)
 
 
 def set_image_endpoint(user_id: str, ep_id: str | None):
-    with store_lock:
-        data = _load_store()
-        user_data = data.setdefault(user_id, {})
-        if ep_id is not None and ep_id not in user_data.get("endpoints", {}):
-            raise ValueError(f"Endpoint {ep_id} not found")
-        user_data["image_endpoint_id"] = ep_id
-        _save_store(data)
+    _set_default(user_id, "image_endpoint_id", ep_id)
 
 
 def get_text_endpoint_id(user_id: str) -> str | None:
-    with store_lock:
-        data = _load_store()
-        return data.get(user_id, {}).get("text_endpoint_id")
+    return _get_default(user_id, "text_endpoint_id")
 
 
 def get_image_endpoint_id(user_id: str) -> str | None:
-    with store_lock:
-        data = _load_store()
-        return data.get(user_id, {}).get("image_endpoint_id")
+    return _get_default(user_id, "image_endpoint_id")

@@ -1,12 +1,7 @@
 from unittest.mock import Mock
 
 from listeners.actions.byok_actions import handle_byok_add, handle_byok_edit
-
-
-def _ctx(user_id="U1"):
-    context = Mock()
-    context.user_id = user_id
-    return context
+from tests.helpers import action_context as _ctx
 
 
 def test_add_endpoint_notifies_user_when_views_open_fails():

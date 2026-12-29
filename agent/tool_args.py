@@ -7,14 +7,9 @@ def parse_json_object_param(param_name: str, value: str, example: str = '{"key":
     """Parse `value` (a JSON-encoded object) into a dict. Returns (parsed, None) on
     success, or (None, error_message) on failure.
 
-    Confirmed live: a schema-less nested `object` parameter (no defined properties,
-    just `{"type": "object"}`) gives the model nothing to anchor against, and at least
-    one model/provider combination reliably sent an empty `{}` for it even when it
-    could correctly state in plain English what the value should contain — renaming
-    the field alone didn't fix it, but switching to a plain string the model fills
-    with JSON text (an ordinary language-model-native task) did. Every tool that used
-    to take a schema-less `dict` parameter now takes a JSON-encoded string instead and
-    parses it here.
+    Tools take JSON text instead of a schema-less `object` parameter: given just
+    `{"type": "object"}`, some models reliably send `{}` even when they can say what
+    the value should hold, while filling a string with JSON works.
     """
     text = (value or "").strip()
     if not text:

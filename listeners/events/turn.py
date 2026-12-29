@@ -15,6 +15,7 @@ import agent.thread_status as thread_status
 from agent import AgentDeps, run_agent
 from agent.message_split import MARKDOWN_LIMIT, split_markdown
 from agent.redact import redact as _redact
+from agent.user_prefs import trace_style
 from agent.platforms.web import WebPlatform
 from agent.surface import get_surface as _surface
 from thread_context import conversation_store, conversation_trace_store
@@ -78,12 +79,10 @@ def _post_fallback_response(
 def _turn_footer(channel_id: str, thread_ts: str, turn_started: float) -> str:
     """The small line under a Slack reply: how long the turn took, or — if a
     background job is still running in this thread — that more is coming."""
-    try:
-        from agent.background_jobs_store import has_pending_jobs
-        if has_pending_jobs(channel_id, thread_ts):
-            return "_working in the background, I'll post here when it's done_"
-    except Exception:
-        pass
+    from agent.background_jobs_store import has_pending_jobs
+
+    if has_pending_jobs(channel_id, thread_ts):
+        return "_working in the background, I'll post here when it's done_"
     elapsed = time.perf_counter() - turn_started
     if elapsed >= 60:
         return f"_done in {int(elapsed // 60)}m {int(elapsed % 60)}s_"
@@ -120,14 +119,6 @@ def cut_off_note(result) -> str:
             "Say \"continue\" for the rest._")
 
 
-def _trace_style(user_id: str) -> str:
-    try:
-        from agent.user_prefs import trace_style
-        return trace_style(user_id)
-    except Exception:
-        return "detailed"
-
-
 def _drop_reply_if_stopped(result, deps):
     """A !stop that came in after the model's last step, while it wrote its reply, used to
     be ignored: the reply was posted anyway (seen 2026-11-29). The turn now ends stopped,
@@ -138,9 +129,7 @@ def _drop_reply_if_stopped(result, deps):
 
     if deps.should_skip or not stop_requested_for(deps.channel_id, deps.thread_ts, deps.run_started_at):
         return result
-    from pydantic_ai.messages import ModelResponse
-
-    from pydantic_ai.messages import ModelRequest, ToolReturnPart
+    from pydantic_ai.messages import ModelRequest, ModelResponse, ToolReturnPart
 
     messages = list(result.all_messages())
     # A reply given through an output tool (text_only_response) ends with the run's own
@@ -153,6 +142,27 @@ def _drop_reply_if_stopped(result, deps):
     deps.should_skip = True
     deps.halt_reason = "!stop requested"
     return _SkipResult(messages)
+
+
+def _tell_thread(say: Say | None, surface, thread_ts: str, text: str) -> None:
+    """A refusal or error for the person: in the Slack thread, else on the surface."""
+    if say:
+        say(text=text, thread_ts=thread_ts)
+    elif surface is not None:
+        surface.post_error(text)
+
+
+def answer_event(*, client: WebClient, say_stream, say, logger: Logger, event: dict, channel_id: str,
+                 thread_ts: str, user_id: str, user_token: str | None, text: str, history, reserved_at) -> None:
+    """The turn answering a person's message `event` (a mention or a thread message);
+    `text` is everything the model reads of it. Its attached images go to the model too."""
+    from agent.tools.vision import download_attached_images
+
+    run_agent_turn(
+        client=client, say_stream=say_stream, say=say, logger=logger, channel_id=channel_id,
+        thread_ts=thread_ts, message_ts=event["ts"], user_id=user_id, user_token=user_token, text=text,
+        history=history, images=download_attached_images(client, event.get("files")), reserved_at=reserved_at,
+    )
 
 
 def run_agent_turn(
@@ -222,10 +232,7 @@ def run_agent_turn(
         # surface. No plan block, no active_runs tracking — this never starts
         # a real turn at all.
         refusal = "you're banned from using coolton."
-        if say:
-            say(text=refusal, thread_ts=thread_ts)
-        elif surface is not None:
-            surface.post_error(refusal)
+        _tell_thread(say, surface, thread_ts, refusal)
         return "refused"
 
     # Slack callers either pass an explicit SlackSurface or nothing (the lazy
@@ -288,10 +295,7 @@ def run_agent_turn(
             text, tag_filter, tag_error = extract_tag_directive(text, user_id)
         debug_timer = TurnTimer() if debug else None
         if tag_error:
-            if say:
-                say(text=tag_error, thread_ts=thread_ts)
-            elif surface is not None:
-                surface.post_error(tag_error)
+            _tell_thread(say, surface, thread_ts, tag_error)
             return f"error:{tag_error}"
 
         if is_slack:
@@ -328,7 +332,7 @@ def run_agent_turn(
             # The turn's start, shared with run_agent: stop requests and the per-turn
             # HCAI notice (agent.hcai_status) both key on it.
             run_started_at=run_started_at,
-            trace_style=_trace_style(on_behalf_of or user_id),
+            trace_style=trace_style(on_behalf_of or user_id),
         )
         if maintenance:
             # It reads feedback and conversation logs anyone could have written, so it acts
@@ -387,10 +391,7 @@ def run_agent_turn(
                 # Stopped for going in circles: keep the plan, end it as an error, say why.
                 outcome = "loop"
                 set_plan_error(deps, "stopped: going in circles")
-                if say:
-                    say(text=loop_check.halt_text(deps.halt_reason), thread_ts=thread_ts)
-                elif surface is not None:
-                    surface.post_error(loop_check.halt_text(deps.halt_reason))
+                _tell_thread(say, surface, thread_ts, loop_check.halt_text(deps.halt_reason))
             elif "!stop" in deps.halt_reason:
                 # Keep the plan/thinking block and end it in an error state so
                 # the user can see the turn was stopped — don't delete it.
@@ -406,8 +407,7 @@ def run_agent_turn(
             elif plan_ts:
                 delete_plan_message(deps)
         else:
-            outcome = "ok"
-            finalize_plan_message(deps, result.output)
+            finalize_plan_message(deps)
 
             output = _redact(result.output, context="final response") + cut_off_note(result)
             if is_slack:
@@ -416,49 +416,27 @@ def run_agent_turn(
                     tip=_reply_tip(user_id, tips=tips, quiet=quiet, scheduled_task_id=scheduled_task_id,
                                    on_behalf_of=on_behalf_of),
                 )
-                if not thread_ts:
-                    # A code channel's channel-level conversation (thread_ts=""
-                    # — see agent.code_channel_store): stream at the top level,
-                    # which Slack allows in code channels (Bolt's say_stream
-                    # insists on a thread), else post it directly.
-                    if len(output) > MARKDOWN_LIMIT or not _stream_top_level(
-                        client, logger, channel_id, user_id, output, feedback_blocks,
-                    ):
-                        _post_fallback_response(
-                            client=client,
-                            logger=logger,
-                            channel_id=channel_id,
-                            thread_ts=thread_ts,
-                            output=output,
-                            feedback_blocks=feedback_blocks,
-                        )
-                elif len(output) > MARKDOWN_LIMIT:
-                    # Too long for one message: a stream of it fails with msg_too_long.
-                    _post_fallback_response(
-                        client=client,
-                        logger=logger,
-                        channel_id=channel_id,
-                        thread_ts=thread_ts,
-                        output=output,
-                        feedback_blocks=feedback_blocks,
-                    )
+                # A reply too long for one message is posted in parts (a stream of it fails
+                # with msg_too_long), and so is one whose stream fails.
+                streamed = False
+                if len(output) > MARKDOWN_LIMIT:
+                    pass
+                elif not thread_ts:
+                    # A code channel's channel-level conversation (thread_ts="", see
+                    # agent.code_channel_store) streams at the top level, which Slack allows
+                    # in code channels (Bolt's say_stream insists on a thread).
+                    streamed = _stream_top_level(client, logger, channel_id, user_id, output, feedback_blocks)
                 else:
-                    # Stream response in thread with feedback buttons. If streaming fails,
-                    # fall back to regular chat.postMessage.
                     try:
                         streamer = say_stream()
                         streamer.append(markdown_text=output)
                         streamer.stop(blocks=feedback_blocks)
+                        streamed = True
                     except Exception as e:
                         logger.warning(f"Streaming response failed ({e}); falling back to chat.postMessage")
-                        _post_fallback_response(
-                            client=client,
-                            logger=logger,
-                            channel_id=channel_id,
-                            thread_ts=thread_ts,
-                            output=output,
-                            feedback_blocks=feedback_blocks,
-                        )
+                if not streamed:
+                    _post_fallback_response(client=client, logger=logger, channel_id=channel_id,
+                                            thread_ts=thread_ts, output=output, feedback_blocks=feedback_blocks)
             else:
                 conv_surface.post_final(output)
             complete_plan_message(deps)
@@ -530,10 +508,7 @@ def run_agent_turn(
             pass
         if deps is not None and getattr(deps, "debug_timer", None) is not None:
             _post_debug_report(_surface(deps), deps.debug_timer, logger)
-        if say:
-            say(text=error_text, thread_ts=thread_ts)
-        elif surface is not None:
-            surface.post_error(error_text)
+        _tell_thread(say, surface, thread_ts, error_text)
     finally:
         # Whatever happened, this thread is no longer "actively running" —
         # any message.py/app_mentioned.py check from here on should start a

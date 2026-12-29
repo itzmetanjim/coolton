@@ -20,7 +20,6 @@ def _fake_desktop(monkeypatch):
 def test_the_control_link_goes_only_to_the_requester_and_finished_turns_it_off(monkeypatch):
     agent_mod = importlib.import_module("agent.agent")
     calls = _fake_desktop(monkeypatch)
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(agent_mod.sandbox_keepalive, "arm", lambda *a: None)
     client = Mock()
     deps = SimpleNamespace(client=client, channel_id="C1", thread_ts="1.1", user_id="U1", sandbox_keepalive_seconds=0.0,
@@ -56,7 +55,6 @@ def test_a_turn_woken_after_waiting_still_sends_the_link_to_the_person(monkeypat
     sent the link to "AUTOMATED", which Slack refuses, so the person never got it."""
     agent_mod = importlib.import_module("agent.agent")
     _fake_desktop(monkeypatch)
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(agent_mod.sandbox_keepalive, "arm", lambda *a: None)
     monkeypatch.setattr(agent_mod, "_surface", lambda deps: SimpleNamespace())
     monkeypatch.setattr(importlib.import_module("agent.tools.agent_browser_stream"), "headless_note", lambda c, t: "")
@@ -85,7 +83,6 @@ def test_control_survives_the_turn_ending_while_coolton_waits(monkeypatch):
 def test_no_link_while_the_browser_is_headless_and_invisible(monkeypatch):
     agent_mod = importlib.import_module("agent.agent")
     calls = _fake_desktop(monkeypatch)
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(importlib.import_module("agent.tools.agent_browser_stream"), "headless_note", lambda c, t: "headless")
     client = Mock()
     deps = SimpleNamespace(client=client, channel_id="C4", thread_ts="4.4", user_id="U1", sandbox_keepalive_seconds=0.0)

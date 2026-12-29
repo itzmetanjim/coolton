@@ -105,10 +105,9 @@ def upload_emoji(channel_id: str, thread_ts: str, name: str, path: str = "", ali
                 timeout=_REQUEST_TIMEOUT_SECONDS,
             )
         else:
-            from agent.sandbox_helpers import get_or_create_sandbox
+            from agent.sandbox_helpers import get_or_create_sandbox, read_capped
             sandbox, _ = get_or_create_sandbox(channel_id, thread_ts)
-            from agent.sandbox_helpers import read_capped
-            content = read_capped(sandbox, path, 10 * 1024 * 1024)
+            content = read_capped(sandbox, path, _MAX_EMOJI_BYTES)
             filename = path.rsplit("/", 1)[-1] or name
             response = requests.post(
                 f"{EMOJI_PROXY_URL}/upload",

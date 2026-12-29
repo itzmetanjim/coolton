@@ -12,15 +12,13 @@ class AgentDeps:
     channel_id: str
     thread_ts: str
     message_ts: str
-    # Platform adapter is optional for backwards-compatible Slack callers.
+    # The platform adapter; None means Slack.
     platform: object | None = None
     # Current-conversation transport (agent.surface.Surface) — how tools talk about
     # THIS thread (post text/images/files, react, show progress), as opposed to
     # deps.client, which every genuinely-Slack tool (posting to another channel,
-    # Slack search, the Slack MCP toolset) keeps using directly. None for every
-    # caller that predates this (kevinton, subagents, the scheduler, summarize_thread's
-    # direct call) — get_surface() lazily builds a SlackSurface from deps.client for
-    # them, so they need zero changes.
+    # Slack search, the Slack MCP toolset) keeps using directly. None means
+    # agent.surface.get_surface builds a SlackSurface from deps.client.
     surface: object | None = None
     user_token: str | None = None
     # The real person an automated turn (background job / `wait` wake-up, whose
@@ -145,8 +143,3 @@ class AgentDeps:
     # the compact trace's steps so far (agent.compact_trace).
     trace_style: str = "detailed"
     compact_trace: object | None = None
-
-    def get_surface(self):
-        """The current-conversation Surface for this turn — see agent.surface.get_surface."""
-        from agent.surface import get_surface as _get_surface
-        return _get_surface(self)

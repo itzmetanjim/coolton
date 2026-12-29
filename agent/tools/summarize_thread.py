@@ -33,6 +33,9 @@ def summarize_thread(channel_id: str, thread_ts: str, user_token: str | None = N
 
 
 def _fetch_thread_messages(channel_id: str, thread_ts: str, token: str) -> list[dict]:
+    # Asides, `!btw` questions and, in channels tagged for it, messages that don't mention
+    # coolton are never read.
+    from thread_context.thread_history import _in_context
     # thread_ts="" means a code channel's channel-level conversation (see
     # agent.code_channel_store) — there's no thread to fetch replies for, so
     # fall back to the channel's own top-level history instead.
@@ -64,14 +67,6 @@ def _fetch_thread_messages(channel_id: str, thread_ts: str, token: str) -> list[
     return all_messages
 
 
-def _in_context(channel_id: str, message: dict) -> bool:
-    """Asides (`##`, `;;`, `aside ##`), `!btw` questions and, in channels tagged for it,
-    messages that don't mention coolton are never read (thread_history._in_context)."""
-    from thread_context.thread_history import _in_context as allowed
-
-    return allowed(channel_id, message)
-
-
 def _format_messages(messages: list[dict]) -> str:
     lines = []
     for msg in messages:
@@ -89,6 +84,7 @@ def _call_summary_model(conversation_text: str, channel_id: str = "", thread_ts:
     providers.json fallback chain (agent.provider_config), never a hardcoded
     provider/model — if the subagent path is unavailable.
     """
+
     try:
         from agent.deps import AgentDeps
         from agent.subagents import run_subagent

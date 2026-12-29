@@ -30,9 +30,6 @@ agent.background_jobs_store tracks the backgrounded jobs so agent.background_job
 can say when one finishes, and so the sandbox stays warm instead of pausing (a paused
 sandbox freezes every process in it) while any job on a thread is still running: see
 _rearm_or_pause and run_linux_command's own finally block.
-
-Jobs from before this layout lived in ~/.coolton_bg/<id>.log/.pid; status, check and
-kill still understand those.
 """
 
 from __future__ import annotations
@@ -47,7 +44,6 @@ from agent.sandbox_helpers import (
 )
 
 JOBS_DIR = "/home/user/.coolton/jobs"
-_OLD_BG_DIR = "~/.coolton_bg"
 _JOB_ID_RE = re.compile(r"^[a-f0-9]{8}$")
 _DEFAULT_TAIL_LINES = 200
 
@@ -171,7 +167,6 @@ def _rearm_or_pause(sandbox, channel_id: str, thread_ts: str, still_running: boo
         pause_if_idle(channel_id, thread_ts, sandbox)
 
 
-# --- scripts ---------------------------------------------------------------------------------
 
 def _start_script(job_id: str, command: str, cwd: str, pty: bool) -> str:
     d = job_dir(job_id)
@@ -257,7 +252,6 @@ def _read_pid(sandbox, job_id: str) -> str:
         return ""
 
 
-# --- run_linux_command ------------------------------------------------------------------------
 
 def run_and_wait(sandbox, command: str, wait: int, envs: dict | None = None, pty: bool = False,
                  should_stop=None) -> tuple[str, str | None]:
@@ -324,9 +318,6 @@ def _kill(sandbox, job_id: str) -> str:
     cmd = (f'if [ -f {d}/pid ]; then pid=$(cat {d}/pid); '
            f'if kill -0 "$pid" 2>/dev/null; then {{ kill -- -"$pid" || kill "$pid"; }} 2>/dev/null; echo KILLED; '
            f'else echo NOT_RUNNING; fi; '
-           # the old layout (~/.coolton_bg/<id>.pid)
-           f'elif [ -f {_OLD_BG_DIR}/{job_id}.pid ]; then pid=$(cat {_OLD_BG_DIR}/{job_id}.pid); '
-           f'{{ kill -- -"$pid" || kill "$pid"; }} 2>/dev/null && echo KILLED || echo NOT_RUNNING; '
            f'else echo UNKNOWN; fi')
     try:
         return (run_command(sandbox, cmd, timeout=15).stdout or "").strip()
@@ -334,7 +325,6 @@ def _kill(sandbox, job_id: str) -> str:
         return f"Error: {e}"
 
 
-# --- run_background_command_tool and friends ----------------------------------------------------
 
 def run_background_command(channel_id: str, thread_ts: str, command: str, user_id: str, cwd: str = "",
                            pty: bool = False) -> str:
@@ -354,18 +344,13 @@ def run_background_command(channel_id: str, thread_ts: str, command: str, user_i
     if result.exit_code != 0:
         pause_if_idle(channel_id, thread_ts, sandbox)
         return f"Error starting background command (exit {result.exit_code}): {result.stderr}"
-    register(channel_id, thread_ts, job_id, user_id, command)
+    from agent import background_jobs_store
+
+    background_jobs_store.register_job(job_id, channel_id, thread_ts, user_id, command)
     pid = _read_pid(sandbox, job_id)
     _rearm_or_pause(sandbox, channel_id, thread_ts, still_running=True)
     return (f"Started in the background.\n\n{_paths_text(job_id, pid)}\n\nYou'll be told when it finishes; "
             "no need to poll check_background_command_tool just to wait.")
-
-
-def register(channel_id: str, thread_ts: str, job_id: str, user_id: str, command: str,
-             started_at: float | None = None) -> None:
-    from agent.background_jobs_store import register_job
-
-    register_job(job_id, channel_id, thread_ts, user_id, command, started_at=started_at)
 
 
 def _status_report(sandbox, job_id: str, tail_lines: int) -> dict:
@@ -376,16 +361,12 @@ def _status_report(sandbox, job_id: str, tail_lines: int) -> dict:
     # Each stream's tail is byte-capped as well: one with no newlines is a single "line".
     tail = f"tail -c {OUTPUT_LIMIT}"
     script = "\n".join([
-        f"m={marker}; d={d}; old={_OLD_BG_DIR}/{job_id}",
+        f"m={marker}; d={d}",
         'if [ -f "$d/pid" ]; then',
         '  pid=$(cat "$d/pid")',
         '  if [ -f "$d/exit_code" ]; then s=EXITED; elif kill -0 "$pid" 2>/dev/null; then s=RUNNING; else s=KILLED; fi',
         '  echo "$m STATUS $s $(cat "$d/exit_code" 2>/dev/null)"; echo "$m PID $pid"',
         f'  echo "$m STDOUT"; {tail} "$d/stdout" 2>/dev/null | tail -n {n}; echo; echo "$m STDERR"; {tail} "$d/stderr" 2>/dev/null | tail -n {n}',
-        'elif [ -f "$old.pid" ]; then',
-        '  pid=$(cat "$old.pid"); if kill -0 "$pid" 2>/dev/null; then s=RUNNING; else s=EXITED; fi',
-        '  echo "$m STATUS $s"; echo "$m PID $pid"',
-        f'  echo "$m STDOUT"; {tail} "$old.log" 2>/dev/null | tail -n {n}',
         'else echo "$m STATUS UNKNOWN"; fi',
         'echo; echo "$m END"',
     ])

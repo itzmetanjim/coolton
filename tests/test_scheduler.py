@@ -1,4 +1,5 @@
-from unittest.mock import Mock
+import time
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -14,9 +15,7 @@ def tmp_files(monkeypatch, tmp_path):
     return tmp_path
 
 
-# ---------------------------------------------------------------------------
 # Reminders
-# ---------------------------------------------------------------------------
 
 
 def test_schedule_reminder_returns_id_and_saves(tmp_files):
@@ -96,9 +95,7 @@ def test_prune_sent_reminders_tolerates_a_legacy_entry_missing_fields(tmp_files)
     assert data["reminders"] == [{"id": "legacy", "user_id": "U2", "channel_id": "C2", "text": "old"}]
 
 
-# ---------------------------------------------------------------------------
 # Cron validation
-# ---------------------------------------------------------------------------
 
 
 def test_validate_cron_valid():
@@ -223,9 +220,7 @@ def test_a_cron_macro_is_scheduled_and_a_bad_stored_cron_cant_stop_startup(tmp_f
     assert scheduler._scheduler.get_job("scheduled_task:broken") is None
 
 
-# ---------------------------------------------------------------------------
 # Scheduled task CRUD
-# ---------------------------------------------------------------------------
 
 OWNER = "UOWNER"
 OTHER = "UOTHER"
@@ -341,7 +336,7 @@ def test_start_scheduler_registers_fallback_cache_refresh_job(monkeypatch, tmp_f
     )
     monkeypatch.setattr(scheduler, "_sync_cron_jobs", lambda: None)
 
-    scheduler.start_scheduler(app=Mock())
+    scheduler.start_scheduler()
 
     from agent.fallback_cache import REFRESH_INTERVAL_SECONDS
 
@@ -368,7 +363,7 @@ def test_start_scheduler_registers_mcp_health_refresh_job(monkeypatch, tmp_files
     )
     monkeypatch.setattr(scheduler, "_sync_cron_jobs", lambda: None)
 
-    scheduler.start_scheduler(app=Mock())
+    scheduler.start_scheduler()
 
     from agent.mcp_health import REFRESH_INTERVAL_SECONDS
 
@@ -393,7 +388,7 @@ def test_start_scheduler_registers_background_job_polling(monkeypatch, tmp_files
     )
     monkeypatch.setattr(scheduler, "_sync_cron_jobs", lambda: None)
 
-    scheduler.start_scheduler(app=Mock())
+    scheduler.start_scheduler()
 
     poll_calls = [
         c for c in fake_scheduler.add_job.call_args_list
@@ -409,9 +404,7 @@ def test_cannot_pause_other_users_task(tmp_files):
     assert "only manage tasks you created" in scheduler.pause_scheduled_task(OTHER, task_id)
 
 
-# ---------------------------------------------------------------------------
 # _format_ts
-# ---------------------------------------------------------------------------
 
 
 def test_format_ts_utc():
@@ -578,11 +571,9 @@ def test_create_scheduled_task_enforces_the_per_user_cap(tmp_files):
     assert other_msg.startswith("Created scheduled task ")
 
 
-# ---------------------------------------------------------------------------
 # One-off waits — a short "pause this conversation and resume it later"
 # distinct from create_scheduled_task (recurring) and schedule_reminder
 # (a static DM with no further reasoning).
-# ---------------------------------------------------------------------------
 
 
 def test_create_wait_returns_id_and_saves(tmp_files):
@@ -653,12 +644,14 @@ def test_fire_wait_missing_or_already_fired_is_a_noop(tmp_files, monkeypatch):
 
 def test_fire_wait_marks_fired_before_dispatching(tmp_files, monkeypatch):
     monkeypatch.setattr("agent.active_runs.is_run_active", lambda c, t: False)
-    monkeypatch.setattr("agent.background_jobs_poller._wake_executor.submit", lambda *a: None)
+    fired_at_dispatch = []
+    monkeypatch.setattr("agent.background_jobs_poller._wake_executor.submit",
+                        lambda *a: fired_at_dispatch.append(scheduler._load_waits()["waits"][0]["fired"]))
     wait_id = scheduler.create_wait(OWNER, "C1", "1.1", "reason", 60)
 
     scheduler._fire_wait(wait_id)
 
-    assert scheduler._load_waits()["waits"][0]["fired"] is True
+    assert fired_at_dispatch == [True]
 
 
 def test_fire_wait_banned_owner_is_skipped_entirely(tmp_files, monkeypatch):
@@ -749,13 +742,13 @@ def test_start_scheduler_syncs_wait_jobs(monkeypatch, tmp_files):
     synced = []
     monkeypatch.setattr(scheduler, "_sync_wait_jobs", lambda: synced.append(True))
 
-    scheduler.start_scheduler(app=Mock())
+    scheduler.start_scheduler()
 
     assert synced == [True]
 
 
 def test_people_see_and_cancel_only_their_own_reminders(tmp_files):
-    mine = scheduler.schedule_reminder("U1", "C1", "stretch", 600)
+    scheduler.schedule_reminder("U1", "C1", "stretch", 600)
     scheduler.schedule_reminder("U2", "C1", "theirs", 60)
     mine_id = next(r["id"] for r in scheduler.user_reminders("U1"))
     assert [r["text"] for r in scheduler.user_reminders("U1")] == ["stretch"]
@@ -763,7 +756,6 @@ def test_people_see_and_cancel_only_their_own_reminders(tmp_files):
     assert scheduler.cancel_reminder("U1", mine_id).startswith("Cancelled")
     assert scheduler.user_reminders("U1") == []
     assert [r["text"] for r in scheduler.user_reminders("U2")] == ["theirs"]
-    assert mine  # schedule_reminder answered
 
 
 def test_user_tasks_lists_only_their_own(tmp_files):
@@ -774,9 +766,7 @@ def test_user_tasks_lists_only_their_own(tmp_files):
     assert tasks[0]["paused"] is False and tasks[0]["cron"] == "0 9 * * 1-5"
 
 
-# ---------------------------------------------------------------------------
 # Quiet tasks and stop conditions
-# ---------------------------------------------------------------------------
 
 
 def _fire_setup(monkeypatch, post_ts="555.1", code_channels=(), active=()):
@@ -1058,7 +1048,6 @@ def test_resuming_a_task_that_expired_while_paused_deletes_it(tmp_files, monkeyp
 
 
 # Run controls: outcomes, the failure streak that pauses a task, Run now
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -1325,9 +1314,7 @@ def test_run_now_says_why_a_task_wont_run(run_now, monkeypatch):
     assert submitted == []
 
 
-# ---------------------------------------------------------------------------
 # Quiet tasks and stop conditions together with run controls
-# ---------------------------------------------------------------------------
 
 
 def test_a_busy_or_stopped_run_neither_counts_nor_resets_the_failure_streak(one_task, monkeypatch):
@@ -1380,3 +1367,22 @@ def test_a_code_channel_tasks_run_is_linked_and_guarded_at_channel_level(tmp_fil
     scheduler._save_tasks(data)
     monkeypatch.setattr("agent.active_runs.is_run_active", lambda c, t: (c, t) == ("CCODE", ""))
     assert scheduler.run_scheduled_task_now(OWNER, task_id) == "Error: that task is running right now."
+
+
+def test_a_reminder_slack_refuses_for_good_is_given_up_and_a_delivered_one_is_marked_sent(tmp_files):
+    from slack_sdk.errors import SlackApiError
+
+    scheduler.schedule_reminder("UGONE", "C1", "gone", 1)
+    scheduler.schedule_reminder("UHERE", "C1", "here", 1)
+
+    class Client:
+        def chat_postMessage(self, channel, text):
+            if channel == "UGONE":
+                raise SlackApiError("refused", {"ok": False, "error": "user_not_found"})
+            return {"ok": True}
+
+    with patch.object(scheduler.time, "time", return_value=time.time() + 5):
+        scheduler._send_due_reminders(Client())
+    by_user = {r["user_id"]: r for r in scheduler._load_reminders()["reminders"]}
+    assert by_user["UGONE"].get("failed") and not by_user["UGONE"].get("sent")
+    assert by_user["UHERE"].get("sent")

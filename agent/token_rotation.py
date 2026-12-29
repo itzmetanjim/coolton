@@ -108,12 +108,9 @@ def rotate_token() -> bool:
 
         _persist({"access_token": access, "refresh_token": refresh, "expires_at": exp})
 
-        try:
-            from agent.redact import invalidate_secret_cache
+        from agent.redact import invalidate_secret_cache
 
-            invalidate_secret_cache()
-        except Exception:
-            pass
+        invalidate_secret_cache()
 
         logger.info("Token rotation: rotated xoxe token, valid until epoch %s", exp)
         return True

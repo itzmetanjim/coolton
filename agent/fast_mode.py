@@ -19,16 +19,7 @@ FAST_NOTE = (
 
 
 def extract_fast_directive(text: str) -> tuple[str, bool]:
-    """(text without any live `[!FAST]`, whether one was found). A leading backslash
-    escapes it: only the backslash is dropped."""
-    found = False
+    """(text without any live `[!FAST]`, whether one was found); `\\[!FAST]` escapes it."""
+    from agent.debug_timing import extract_directive
 
-    def _sub(match: re.Match) -> str:
-        nonlocal found
-        if match.group(1):
-            return match.group(0)[1:]
-        found = True
-        return ""
-
-    cleaned = _FAST_DIRECTIVE_RE.sub(_sub, text)
-    return (cleaned.strip() if found else cleaned), found
+    return extract_directive(text, _FAST_DIRECTIVE_RE)

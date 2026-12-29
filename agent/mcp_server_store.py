@@ -19,6 +19,7 @@ from cryptography.fernet import Fernet
 
 from agent.byok_store import validate_endpoint_url
 from agent.json_file import load_json, save_json
+from agent.secret_box import decrypt, encrypt
 
 logger = logging.getLogger(__name__)
 
@@ -42,18 +43,6 @@ def _load() -> dict:
 
 def _save(data: dict) -> None:
     save_json(MCP_SERVER_STORE_FILE, data, private=True)
-
-
-def _enc(fernet: Fernet, value: str) -> str:
-    return fernet.encrypt(value.encode()).decode()
-
-
-def _dec(fernet: Fernet, encrypted: str) -> str:
-    from agent.redact import add_runtime_secret
-
-    value = fernet.decrypt(encrypted.encode()).decode()
-    add_runtime_secret("MCP_SERVER_SECRET", value)
-    return value
 
 
 def _new_id() -> str:
@@ -143,9 +132,9 @@ def get_server_decrypted(user_id: str, server_id: str) -> dict | None:
     token, headers = None, {}
     try:
         if s.get("token_encrypted"):
-            token = _dec(_get_fernet(), s["token_encrypted"])
+            token = decrypt(_get_fernet(), s["token_encrypted"], "MCP_SERVER_SECRET")
         if s.get("headers_encrypted"):
-            headers = json.loads(_dec(_get_fernet(), s["headers_encrypted"]))
+            headers = json.loads(decrypt(_get_fernet(), s["headers_encrypted"], "MCP_SERVER_SECRET"))
             from agent.redact import add_runtime_secret
 
             for value in headers.values():
@@ -173,9 +162,9 @@ def add_server(user_id: str, name: str, url: str, token: str = "", transport: st
             raise ValueError(f"You already have {MAX_SERVERS_PER_USER} MCP servers registered (the max) — delete one first")
         entry = {"name": name.strip(), "url": url, "transport": transport}
         if token:
-            entry["token_encrypted"] = _enc(_get_fernet(), token)
+            entry["token_encrypted"] = encrypt(_get_fernet(), token)
         if headers:  # may hold API keys, so encrypted like the token
-            entry["headers_encrypted"] = _enc(_get_fernet(), json.dumps(headers))
+            entry["headers_encrypted"] = encrypt(_get_fernet(), json.dumps(headers))
         user_servers[server_id] = entry
         _save(data)
     return server_id

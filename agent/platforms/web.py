@@ -17,39 +17,27 @@ import os
 from pathlib import Path
 from typing import Any
 
-from agent.platform import PlatformAdapter
 from agent.platforms.slack import SYSTEM_PROMPT as _SLACK_SYSTEM_PROMPT
 from agent.platforms.slack import SlackPlatform
 
 _WEB_PROMPT_PATH = Path(__file__).resolve().parent / "web_prompt.md"
 
-
-def _load_web_prompt() -> str:
-    return _WEB_PROMPT_PATH.read_text()
-
-
 # Appended, not merged in — each platform's own prefix stays byte-stable across
 # turns (see agent.platforms.slack's own note on this), so provider prompt
 # caching still works per platform.
-WEB_SYSTEM_PROMPT = _SLACK_SYSTEM_PROMPT + _load_web_prompt()
+WEB_SYSTEM_PROMPT = _SLACK_SYSTEM_PROMPT + _WEB_PROMPT_PATH.read_text()
 
 
-class WebPlatform(PlatformAdapter):
+class WebPlatform(SlackPlatform):
+    """SlackPlatform with the web's system prompt and CURRENT CONTEXT. The sender tag,
+    turn context and toolsets are Slack's: deps.user_id is a real Slack user id (Hack
+    Club Auth's slack_id scope), and deps.client a real Slack WebClient."""
+
     name = "web"
-
-    def __init__(self, client: Any = None):
-        self.client = client
-        self._slack = SlackPlatform(client)
 
     @property
     def system_prompt(self) -> str:
         return WEB_SYSTEM_PROMPT
-
-    def format_user_message(self, text: str, deps: Any) -> str:
-        # Same sender-tag format Slack uses (see system_prompt.md's MESSAGE FORMAT
-        # section) — deps.user_id is a real Slack user id (from Hack Club Auth's
-        # slack_id scope), so the same users.info lookup resolves a real name.
-        return self._slack.format_user_message(text, deps)
 
     def build_context_prompt(self, deps: Any) -> str:
         return f"""\n## CURRENT CONTEXT
@@ -58,9 +46,3 @@ class WebPlatform(PlatformAdapter):
 - Your own bot user id (this is YOU, not a third party): `{os.environ.get("COOLTON_BOT_ID", "")}`
 - Your cooltonUser helper account id (acts on your behalf): `{os.environ.get("COOLTON_USER_ID", "")}`
 """
-
-    def build_turn_context(self, deps: Any, model: str, is_vision: bool) -> str:
-        return self._slack.build_turn_context(deps, model, is_vision)
-
-    def toolsets(self, deps: Any) -> list[Any]:
-        return self._slack.toolsets(deps)

@@ -134,7 +134,9 @@ def warn_hcai_outage(deps, reason: str) -> None:
     if not text or not channel_id or not _should_warn(channel_id, thread_ts, turn_started_at):
         return
     try:
-        deps.get_surface().post_text(text)
+        from agent.surface import get_surface
+
+        get_surface(deps).post_text(text)
     except Exception:
         logger.exception("Failed to post the HCAI outage warning to %s/%s", channel_id, thread_ts)
 

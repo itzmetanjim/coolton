@@ -124,8 +124,7 @@ def test_plan_hooks_give_a_compact_turn_steps_not_a_row_per_call(monkeypatch):
     assert "output" not in task
 
 
-def test_the_setting_is_per_person_and_checked(tmp_path, monkeypatch):
-    monkeypatch.setattr("agent.json_file.DATA_DIR", str(tmp_path), raising=False)
+def test_the_setting_is_per_person_and_checked(monkeypatch):
     store = {}
     monkeypatch.setattr(user_prefs, "load_json", lambda name: store.get(name, {}))
     monkeypatch.setattr(user_prefs, "save_json", lambda name, data: store.__setitem__(name, data))

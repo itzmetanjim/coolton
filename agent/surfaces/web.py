@@ -52,7 +52,7 @@ class WebSurface:
     def post_embed(self, url: str, title: str, text: str, thumbnail_url: str | None = None) -> str:
         self._append({
             "type": "agent_message", "variant": "embed",
-            "url": url, "title": title, "text": text, "thumbnail_url": thumbnail_url,
+            "url": url, "title": title, "text": text,
         })
         return f"Success: embed posted to conversation {self.conversation_id}"
 

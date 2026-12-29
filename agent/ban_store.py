@@ -15,15 +15,14 @@ import re
 import threading
 import time
 
-from agent.admin_alerts import is_admin
 from agent.json_file import load_json, save_json
+from agent.policy_consent import POLICY_CHANNEL_ID
 
 BAN_STORE_FILE = "ban_store.json"
 _lock = threading.Lock()
 
-# Every ban/unban is announced here regardless of which channel or DM the
-# command was issued from.
-ANNOUNCE_CHANNEL_ID = "C0BCNM6SQA0"
+# Every ban/unban is announced in the policy channel, wherever the command was issued.
+ANNOUNCE_CHANNEL_ID = POLICY_CHANNEL_ID
 
 # Optionally preceded by an @-mention of the bot (with or without a space
 # before "!ban" — Slack renders a mention as its own token, and users type
@@ -58,10 +57,6 @@ def _load() -> dict:
 
 def _save(data: dict) -> None:
     save_json(BAN_STORE_FILE, data)
-
-
-def is_authorized(user_id: str) -> bool:
-    return is_admin(user_id)
 
 
 def ban_user(target_user_id: str, reason: str = "", until: float | None = None) -> None:
@@ -129,7 +124,7 @@ def format_announcement(action: str, target_user_id: str, reason: str,
 def apply_ban_command(client, action: str, target_user_id: str, reason: str) -> None:
     """Apply an already-parsed, already-authorized !ban/!unban and announce it
     in ANNOUNCE_CHANNEL_ID — the one place both listeners.events.message and
-    listeners.events.app_mentioned land after checking is_authorized."""
+    listeners.events.app_mentioned land after checking is_admin."""
     reason, seconds, length = split_duration(reason)
     until = time.time() + seconds if action == "ban" and seconds is not None else None
     if action == "ban":

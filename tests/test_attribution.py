@@ -50,14 +50,14 @@ def test_attachments_only_message_gets_the_footer_as_text():
     assert params["text"] == FOOTER
 
 
-def test_chat_post_message_tool_foots_the_message(monkeypatch):
+def test_chat_post_message_tool_foots_the_message():
     client = Mock()
     client.chat_postMessage.return_value = {"ok": True}
     agent_mod.chat_postMessage(_ctx(client), channel="C0OTHER", text="all good!")
     assert client.chat_postMessage.call_args.kwargs["markdown_text"] == f"all good!\n\n{FOOTER}"
 
 
-def test_post_message_tool_foots_the_message(monkeypatch):
+def test_post_message_tool_foots_the_message():
     with patch("agent.tools.slack_info.post_message_to_target", return_value="ok") as post:
         agent_mod.post_message_tool(_ctx(), channel_id="C1", text="hello")
     assert post.call_args.kwargs["text"] == f"hello\n\n{FOOTER}"

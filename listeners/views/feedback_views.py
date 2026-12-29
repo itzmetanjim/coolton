@@ -2,12 +2,9 @@ import json
 import logging
 
 from agent.admin_alerts import notify_admin
+from listeners.views.byok_views import _pt
 
 logger = logging.getLogger(__name__)
-
-
-def _pt(text: str) -> dict:
-    return {"type": "plain_text", "text": text}
 
 
 def build_feedback_modal(feedback_value: str, channel_id: str, message_ts: str) -> dict:

@@ -88,8 +88,6 @@ class Listener:
                                 logger.warning("Deepgram Flux %s: %s", kind, getattr(message, "description", message))
                     finally:
                         sender.cancel()
-            except asyncio.CancelledError:
-                raise
             except Exception as e:
                 logger.warning("Deepgram Flux connection failed, reconnecting: %s", e)
             await asyncio.sleep(delay)

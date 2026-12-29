@@ -32,7 +32,7 @@ def _wait_for(calls):
         time.sleep(0.01)
 
 
-# --- one turn at a time ---------------------------------------------------------------
+# one turn at a time
 
 def test_two_messages_arriving_together_start_one_turn_and_the_second_steers_it(monkeypatch):
     """Both handlers used to pass the is_run_active check before either reached
@@ -93,7 +93,7 @@ def test_a_message_steered_into_a_turn_that_never_started_still_gets_answered(mo
     assert not active_runs.is_run_active("C1", "1.1")
 
 
-# --- what's left in the queue when a turn ends ----------------------------------------
+# what's left in the queue when a turn ends
 
 def test_a_stranded_system_note_runs_for_its_owner(mocks):
     """A job note queued as the run wrote its last reply used to start a turn as user ''
@@ -187,7 +187,7 @@ def test_stop_while_the_reply_was_being_saved_drops_what_was_queued_before_it(mo
     assert [c.args[0] for c in turn.run_agent.call_args_list] == ["do X"]
 
 
-# --- directives ------------------------------------------------------------------------
+# directives
 
 def _watch_prompt(text: str) -> str:
     from agent import triggers
@@ -223,7 +223,7 @@ def test_tags_in_a_watched_strangers_message_are_not_directives_for_the_owners_t
     assert kw["provider_tag_filter"] is None and kw["fast"] is False and kw["debug_timer"] is None
 
 
-# --- restarts ----------------------------------------------------------------------------
+# restarts
 
 def test_a_turn_is_not_resumed_in_a_channel_tagged_no_agents_as_members(monkeypatch):
     from agent import rfc_tags
@@ -280,7 +280,7 @@ def test_the_in_flight_record_is_cleared_once_the_reply_is_posted(mocks, monkeyp
     assert seen == {"reply_posted": True, "record": None}
 
 
-# --- a stop while the reply was being written ----------------------------------------
+# a stop while the reply was being written
 
 def test_a_stopped_reply_given_through_the_output_tool_is_left_out_of_history(monkeypatch):
     from pydantic_ai import Agent, RunContext

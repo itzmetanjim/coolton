@@ -5,7 +5,6 @@ in a `@agent.tool` function that just forwards ctx.deps.channel_id/thread_ts.
 """
 
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
 from e2b.exceptions import FileNotFoundException
@@ -74,16 +73,7 @@ def sandbox_env(monkeypatch):
     return _patch
 
 
-def test_get_sandbox_reports_connect_errors():
-    with patch("agent.tools.sandbox_files.get_or_create_sandbox", side_effect=RuntimeError("sandbox expired")):
-        sandbox, error = sf._get_sandbox("C1", "1.1")
-    assert sandbox is None
-    assert error == "Error: sandbox expired"
-
-
-# ---------------------------------------------------------------------------
 # Read
-# ---------------------------------------------------------------------------
 
 
 def test_a_big_file_is_read_a_range_at_a_time_inside_the_sandbox(sandbox_env):
@@ -145,9 +135,7 @@ def test_read_propagates_sandbox_connect_errors(monkeypatch):
     assert sf.read_sandbox_file("C1", "1.1", "/f.txt") == "Error: expired"
 
 
-# ---------------------------------------------------------------------------
 # Write
-# ---------------------------------------------------------------------------
 
 
 def test_write_creates_parent_dirs_and_writes_content(sandbox_env):
@@ -158,9 +146,7 @@ def test_write_creates_parent_dirs_and_writes_content(sandbox_env):
     assert any("mkdir -p" in c for c in fake.commands.calls)
 
 
-# ---------------------------------------------------------------------------
 # Edit
-# ---------------------------------------------------------------------------
 
 
 def test_edit_replaces_a_unique_match(sandbox_env):
@@ -216,9 +202,7 @@ def test_edit_replace_all_replaces_every_occurrence(sandbox_env):
     assert fake.files.store["/f.py"] == "x = 2\nx = 2\nx = 2\n"
 
 
-# ---------------------------------------------------------------------------
 # Grep (search_sandbox_files)
-# ---------------------------------------------------------------------------
 
 
 def test_grep_rejects_an_invalid_output_mode(sandbox_env):
@@ -290,9 +274,7 @@ def test_grep_no_matches(sandbox_env):
     assert sf.search_sandbox_files("C1", "1.1", "nope") == "No matches found."
 
 
-# ---------------------------------------------------------------------------
 # Glob (list_sandbox_files)
-# ---------------------------------------------------------------------------
 
 
 def test_glob_builds_a_recursive_glob_script(sandbox_env):

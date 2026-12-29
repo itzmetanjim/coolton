@@ -93,9 +93,7 @@ def test_nothing_but_uploaded_files_is_served(client):
     assert client.get(f"/{encoded}").status_code == 404
 
 
-# ---------------------------------------------------------------------------
 # /antibot/check
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -286,7 +284,6 @@ def test_antibot_batch_accepts_permalinks_and_messages(antibot, helper, monkeypa
         {"verdict": "watch", "categories": ["ios"]},
     ]}
     assert [event["user"] for event in seen] == ["UPERM", "U1"]
-
 
 
 def test_upload_over_the_limit_is_refused_and_leaves_nothing(helper, client, tmp_path, monkeypatch):

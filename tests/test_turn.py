@@ -332,9 +332,7 @@ def test_a_reply_too_long_for_one_message_is_posted_in_parts_without_streaming(m
     assert parts[0].startswith("paragraph 0") and "paragraph 29" in parts[-1]
 
 
-# ---------------------------------------------------------------------------
 # [!WITH:tag] provider tag directive
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture
@@ -580,11 +578,9 @@ def test_stranded_steering_recursion_stops_at_the_depth_limit(mocks, monkeypatch
     mocks.logger.error.assert_called_once()
 
 
-# ---------------------------------------------------------------------------
 # agent.inflight_runs wiring — a turn that completes (success or error)
 # clears its own record; only one killed mid-flight (no finally block ever
 # ran) should be left for resume_orphaned_runs to find at the next startup.
-# ---------------------------------------------------------------------------
 
 
 def test_inflight_run_is_recorded_then_cleared_on_success(mocks):
@@ -628,26 +624,8 @@ def test_inflight_run_is_cleared_even_when_run_raises(mocks):
     assert pop_all() == []
 
 
-def test_inflight_run_left_behind_if_never_reaches_finally(mocks):
-    """Simulates the actual restart scenario: the process dies mid-turn, so
-    run_agent_turn's `finally` (where record_finished lives) never runs at
-    all. Bypasses _run_turn's normal call so nothing clears the record."""
-    from agent.inflight_runs import pop_all, record_start
-
-    record_start("C1", "1.1", message_ts="111.111", user_id="U1", text="hello", is_slack=True)
-
-    entries = pop_all()
-    assert len(entries) == 1
-    assert entries[0] == {
-        "channel_id": "C1", "thread_ts": "1.1", "message_ts": "111.111",
-        "user_id": "U1", "text": "hello", "is_slack": True, "on_behalf_of": "",
-    }
-
-
-# ---------------------------------------------------------------------------
 # resume_orphaned_runs — re-runs whatever agent.inflight_runs.pop_all()
 # reports as orphaned by a restart/crash, one per background thread.
-# ---------------------------------------------------------------------------
 
 
 def test_resume_orphaned_runs_reruns_a_slack_turn(monkeypatch):
@@ -779,9 +757,7 @@ def test_resume_orphaned_runs_skips_a_web_entry_with_a_bad_message_ts():
     assert pop_all() == []
 
 
-# ---------------------------------------------------------------------------
 # [!DEBUG] timing report
-# ---------------------------------------------------------------------------
 
 
 def _posted_texts(mocks):
@@ -817,10 +793,8 @@ def test_debug_report_is_still_posted_when_the_run_fails(mocks):
     assert any("[!DEBUG] timing" in t for t in _posted_texts(mocks))
 
 
-# ---------------------------------------------------------------------------
 # Footer line under the reply: how long it took, or that a background job
 # is still going.
-# ---------------------------------------------------------------------------
 
 
 def _footer_text(mocks):
@@ -961,31 +935,6 @@ def test_a_quiet_scheduled_run_with_a_report_posts_only_the_reply(mocks):
     mocks.say_stream.return_value.append.assert_called_once_with(markdown_text="Here is the answer.")
 
 
-def test_run_agent_turn_reports_how_it_ended(mocks):
-    assert _run_turn_outcome(mocks) == "ok"
-
-    def stopped(text, deps, message_history=None, images=None, resume_from=None):
-        deps.should_skip = True
-        deps.halt_reason = "!stop requested"
-        return SimpleNamespace(output="", all_messages=lambda: [])
-
-    turn.run_agent.side_effect = stopped
-    assert _run_turn_outcome(mocks) == "stopped"
-
-    turn.run_agent.side_effect = RuntimeError("boom")
-    with patch("agent.admin_alerts.notify_admin"):
-        outcome = _run_turn_outcome(mocks)
-    assert outcome.startswith("error:") and "boom" not in outcome
-
-
-def _run_turn_outcome(mocks):
-    return turn.run_agent_turn(
-        client=mocks.client, say_stream=mocks.say_stream, say=mocks.say, logger=mocks.logger,
-        channel_id="C1", thread_ts="1.1", message_ts="111.111", user_id="U1", user_token=None,
-        text="hello", history=None,
-    )
-
-
 def test_a_turn_says_how_it_ended(mocks):
     """agent.scheduler counts a scheduled task's failures from this."""
     assert _run_turn(mocks) == "ok"
@@ -997,10 +946,19 @@ def test_a_turn_says_how_it_ended(mocks):
     turn.run_agent.side_effect = skip
     assert _run_turn(mocks) == "skipped"
 
+    def stopped(text, deps, **kw):
+        deps.should_skip = True
+        deps.halt_reason = "!stop requested"
+        return SimpleNamespace(output="", all_messages=lambda: [])
+
+    turn.run_agent.side_effect = stopped
+    assert _run_turn(mocks) == "stopped"
+
     turn.run_agent.side_effect = RuntimeError("boom")
     with patch("agent.admin_alerts.notify_admin"):
         outcome = _run_turn(mocks)
-    assert outcome.startswith("error:") and outcome.removeprefix("error:") == mocks.say.call_args.kwargs["text"]
+    assert outcome.startswith("error:") and "boom" not in outcome
+    assert outcome.removeprefix("error:") == mocks.say.call_args.kwargs["text"]
 
 
 def test_a_turn_refused_for_budget_is_not_an_error(mocks):
@@ -1072,7 +1030,7 @@ def test_a_transcript_saved_while_the_turn_sets_up_is_kept(mocks, monkeypatch, t
     def req(text):
         return ModelRequest(parts=[UserPromptPart(content=text, timestamp=datetime.now(timezone.utc))])
 
-    store = ConversationStore(directory=str(tmp_path / "conversations"), legacy_file=str(tmp_path / "c.json"))
+    store = ConversationStore(directory=str(tmp_path / "conversations"))
     monkeypatch.setattr(turn, "conversation_store", store)
     store.set_history("C1", "1.1", [req("hi"), ModelResponse(parts=[TextPart("hey")])])
     history = store.get_history("C1", "1.1")

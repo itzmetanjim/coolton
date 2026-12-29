@@ -13,22 +13,21 @@ from __future__ import annotations
 import logging
 
 from agent.deferred_tools import is_preload_call, shown_call
+from pydantic_ai.capabilities import Hooks
+
 from agent.plan_block import (
     _display_for_tool,
     _looks_like_tool_call_leakage,
     _messages_safe_for_resume,
     _safe_str,
     fold_into_result,
+    status_text_of,
+    thinking_text_of,
 )
 from agent.redact import redact as _redact
 from agent.stop_store import HaltRun, ended_turn_on_purpose, stop_requested_for
 
 logger = logging.getLogger(__name__)
-
-try:
-    from pydantic_ai.capabilities import Hooks
-except Exception:  # pragma: no cover
-    Hooks = None  # type: ignore
 
 
 def _redact_json(value):
@@ -67,33 +66,21 @@ def build_web_hooks(conversation_id: str):
                 deps.halted_messages = deps.last_attempt_messages
             raise HaltRun("!stop requested")
 
-        tool_names = [part.tool_name for part in response.parts if getattr(part, "part_kind", None) == "tool-call"]
-        # text_only_response is the final reply itself (agent.agent.OUTPUT_TYPE): text beside it
-        # isn't a status update, and posting it would show the reply twice (as on Slack, plan_block).
-        if tool_names and "text_only_response" not in tool_names:
-            status_text = "\n\n".join(
-                part.content
-                for part in response.parts
-                if getattr(part, "part_kind", None) == "text" and getattr(part, "content", None)
-            ).strip()
-            if status_text:
-                redacted = _redact(status_text, context="status update")
-                if _looks_like_tool_call_leakage(redacted):
-                    logger.warning(
-                        "WEB STATUS  | dropped (looks like leaked tool-call syntax): %s",
-                        redacted[:500],
-                    )
-                else:
-                    log.append_event(conversation_id, {
-                        "type": "agent_message", "variant": "status", "text": redacted,
-                    })
+        status_text = status_text_of(response)
+        if status_text:
+            redacted = _redact(status_text, context="status update")
+            if _looks_like_tool_call_leakage(redacted):
+                logger.warning(
+                    "WEB STATUS  | dropped (looks like leaked tool-call syntax): %s",
+                    redacted[:500],
+                )
+            else:
+                log.append_event(conversation_id, {
+                    "type": "agent_message", "variant": "status", "text": redacted,
+                })
 
-        thinking_text = "\n\n".join(
-            part.content
-            for part in response.parts
-            if getattr(part, "part_kind", None) == "thinking" and getattr(part, "content", None)
-        )
-        if thinking_text.strip():
+        thinking_text = thinking_text_of(response)
+        if thinking_text:
             log.append_event(conversation_id, {
                 "type": "step", "kind": "reasoning", "status": "complete",
                 "text": _redact(thinking_text, context="model reasoning"),

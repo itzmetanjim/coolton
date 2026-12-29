@@ -12,6 +12,18 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def _endpoint_select(label: str, action_id: str, none_label: str, endpoints: list, selected_id) -> dict:
+    """A section with a dropdown of the person's BYOK endpoints, `none_label` first."""
+    options = [{"text": {"type": "plain_text", "text": none_label}, "value": "none"}]
+    options += [_endpoint_option(ep) for ep in endpoints[: _MAX_OPTIONS - 1]]
+    initial = next((o for o in options if o["value"] == selected_id), options[0])
+    return {
+        "type": "section",
+        "text": {"type": "mrkdwn", "text": label},
+        "accessory": {"type": "static_select", "action_id": action_id, "options": options, "initial_option": initial},
+    }
+
+
 def _endpoint_option(ep: dict) -> dict:
     return {"text": {"type": "plain_text", "text": _clip(f"{ep['name']} — {ep['model']}", _MAX_OPTION_TEXT)},
             "value": ep["id"]}
@@ -159,43 +171,10 @@ def build_app_home_view(
         },
     })
 
-    # TEXT default dropdown
-    text_options = [{"text": {"type": "plain_text", "text": "Use global key (no BYOK)"}, "value": "none"}]
-    text_initial = "none"
-    for ep in endpoints[: _MAX_OPTIONS - 1]:
-        text_options.append(_endpoint_option(ep))
-        if ep["id"] == text_endpoint_id:
-            text_initial = ep["id"]
-
-    blocks.append({
-        "type": "section",
-        "text": {"type": "mrkdwn", "text": "*Default text model:*"},
-        "accessory": {
-            "type": "static_select",
-            "action_id": "byok_select_text",
-            "options": text_options,
-            "initial_option": next((o for o in text_options if o["value"] == text_initial), text_options[0]),
-        },
-    })
-
-    # IMAGE default dropdown
-    image_options = [{"text": {"type": "plain_text", "text": "Disable image generation"}, "value": "none"}]
-    image_initial = "none"
-    for ep in endpoints[: _MAX_OPTIONS - 1]:
-        image_options.append(_endpoint_option(ep))
-        if ep["id"] == image_endpoint_id:
-            image_initial = ep["id"]
-
-    blocks.append({
-        "type": "section",
-        "text": {"type": "mrkdwn", "text": "*Default image model:*"},
-        "accessory": {
-            "type": "static_select",
-            "action_id": "byok_select_image",
-            "options": image_options,
-            "initial_option": next((o for o in image_options if o["value"] == image_initial), image_options[0]),
-        },
-    })
+    blocks.append(_endpoint_select("*Default text model:*", "byok_select_text", "Use global key (no BYOK)",
+                                   endpoints, text_endpoint_id))
+    blocks.append(_endpoint_select("*Default image model:*", "byok_select_image", "Disable image generation",
+                                   endpoints, image_endpoint_id))
 
     blocks.append({"type": "divider"})
 

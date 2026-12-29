@@ -1,5 +1,4 @@
-def _pt(text: str) -> dict:
-    return {"type": "plain_text", "text": text}
+from listeners.views.byok_views import _pt
 
 
 def build_instructions_modal(current_instructions: str = "") -> dict:

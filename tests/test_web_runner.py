@@ -12,20 +12,12 @@ from web import conversation_log as log
 
 @pytest.fixture(autouse=True)
 def tmp_store(monkeypatch, tmp_path):
-    monkeypatch.setattr(log, "STORE_DIR", str(tmp_path / "web_conversations"))
-    log._locks.clear()
-    log._last_seq.clear()
-    with log._subscribers_guard:
-        log._subscribers.clear()
     # Every test in this file exercises steering/ban/turn-start behavior, not
     # the policy opt-in gate itself (see the two tests that override this
     # below) — default to "already consented" so they aren't all incidentally
     # coupled to it.
     monkeypatch.setattr("agent.policy_consent.has_consent", lambda uid: True)
     monkeypatch.setattr("agent.active_runs._active_since", {})
-    yield
-    from agent.steering_store import clear_steering_messages
-    clear_steering_messages("web", "convo-1")
 
 
 @pytest.fixture
@@ -235,11 +227,9 @@ def test_submit_message_never_renames_a_conversation_that_already_has_a_title(mo
     assert log.get_conversation_meta(cid)["title"] == "Named by hand"
 
 
-# ---------------------------------------------------------------------------
 # wake_conversation — a background job finishing with no active run starts a
 # fresh turn the same way a real user message would, minus the HTTP POST
 # (see agent.background_jobs_poller).
-# ---------------------------------------------------------------------------
 
 
 def test_wake_conversation_posts_a_banner_and_starts_a_turn(conversation_id, monkeypatch):

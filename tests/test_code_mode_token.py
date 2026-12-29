@@ -7,9 +7,9 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-import requests
-
 import sys
+
+import requests
 
 import agent.agent  # noqa: F401
 import agent.tool_proxy as tool_proxy
@@ -19,8 +19,8 @@ GH_TOKEN = "shared-gh-proxy-token"
 
 
 def _setup(monkeypatch, *, write_error=None):
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(agent_mod, "start_tool_proxy", lambda: None)
+    monkeypatch.setattr(tool_proxy, "_registrations", {})  # none left over from other tests
 
     @contextmanager
     def fake_use(*a):

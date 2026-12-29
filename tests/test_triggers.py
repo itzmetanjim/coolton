@@ -140,8 +140,7 @@ def test_cooltons_own_reactions_dont_count(store, monkeypatch):
     assert len(store) == 1
 
 
-
-# --- channel watches ------------------------------------------------------------------
+# channel watches
 
 WATCHED = "C0WATCH01"
 OWNER = "U0OWNER01"

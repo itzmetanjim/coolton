@@ -1,8 +1,7 @@
 """A Slack user's own timezone, for times that mean something to them.
 
-get_datetime answered in UTC only and scheduled tasks defaulted to UTC, so "remind me
-every morning at 9" fired at 9 UTC wherever the person was. The requester's timezone
-comes from their Slack profile (users.info `tz`, an IANA name), cached for a few hours.
+The requester's timezone comes from their Slack profile (users.info `tz`, an IANA name),
+cached for a few hours.
 """
 
 from __future__ import annotations

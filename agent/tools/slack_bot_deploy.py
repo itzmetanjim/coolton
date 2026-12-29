@@ -64,11 +64,8 @@ def _api(method: str, data: dict[str, Any]) -> dict[str, Any]:
     import requests
     token = os.environ.get("SLACK_CONFIG_TOKEN")
     if not token:
-        try:
-            from agent.token_rotation import get_access_token
-            token = get_access_token()
-        except Exception:
-            pass
+        from agent.token_rotation import get_access_token
+        token = get_access_token()
     if not token:
         return {"ok": False, "error": "SLACK_CONFIG_TOKEN not configured and no xoxe token available."}
     try:

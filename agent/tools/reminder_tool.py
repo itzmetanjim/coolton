@@ -20,7 +20,7 @@ def schedule_reminder_tool(user_id: str, channel_id: str, text: str, delay_secon
 
     reminder_id = schedule_reminder(user_id, channel_id, text, delay_seconds)
     return f"Reminder set (`#{reminder_id}`). I'll DM you in {_format_duration(delay_seconds)}."
-     
+
 
 def _format_duration(seconds: int) -> str:
     parts = []

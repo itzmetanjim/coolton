@@ -30,6 +30,7 @@ from slack_bolt import Say, SayStream
 
 from agent import rfc_tags
 from agent.mentions import defuse_mass_mentions
+from thread_context.message_text import clip
 
 logger = logging.getLogger(__name__)
 
@@ -72,14 +73,9 @@ def target_from(body: dict) -> Target:
     )
 
 
-def _clip(text: str, limit: int) -> str:
-    text = (text or "").strip()
-    return text if len(text) <= limit else text[:limit].rstrip() + "…"
-
-
 def _quote(text: str, limit: int) -> str:
     """`text` as a Slack quote that pings nobody."""
-    clipped = defuse_mass_mentions(_clip(text, limit)) or "(no text)"
+    clipped = defuse_mass_mentions(clip(text, limit)) or "(no text)"
     return "\n".join(f"> {line}" for line in clipped.splitlines())
 
 
@@ -195,8 +191,6 @@ def _consented(client, user_id: str, dm: str, target: Target) -> bool:
                           thread_ts=None, message_ts=target.ts)
 
 
-# --- the shortcuts ---------------------------------------------------------------------
-
 def handle_message_shortcut(ack, body: dict, client, context, logger=logger):
     ack()
     user_id = (body.get("user") or {}).get("id") or ""
@@ -271,7 +265,7 @@ def encode_target(target: Target) -> str:
     data = asdict(target)
     limit = PROMPT_QUOTE_LIMIT
     while True:
-        data["text"] = _clip(target.text, limit)
+        data["text"] = clip(target.text, limit)
         encoded = json.dumps(data, ensure_ascii=False)
         if len(encoded) <= _METADATA_LIMIT or limit == 0:
             return encoded
@@ -408,7 +402,7 @@ def _start_in_dm(client, context, user_id: str, team_id: str, dm: str, target: T
 def _ask_in_dm(client, context, user_id: str, team_id: str, target: Target, prompt: str) -> None:
     dm = _dm_channel(client, user_id)
     permalink = _permalink(client, target)
-    headline = f"You asked about {_this_message(permalink)} {_source(target)}: {_clip(prompt, 300)}"
+    headline = f"You asked about {_this_message(permalink)} {_source(target)}: {clip(prompt, 300)}"
     _start_in_dm(client, context, user_id, team_id, dm, target, defuse_mass_mentions(headline),
                  _ask_text(user_id, target, permalink, prompt))
 

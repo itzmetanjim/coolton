@@ -331,10 +331,8 @@ def _validate_skill_md(content: str) -> tuple[bool, str]:
     Parses the leading YAML block so a malformed skill is caught before it can
     enter the catalog and break every model's skill scan.
     """
-    try:
-        import yaml
-    except ImportError:
-        return True, ""  # yaml unavailable — skip validation rather than block
+    import yaml
+
     if not content.startswith("---"):
         return False, "missing frontmatter delimiters"
     end = content.find("\n---", 3)

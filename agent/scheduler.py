@@ -5,7 +5,6 @@ import uuid
 import time
 import threading
 from concurrent.futures import ThreadPoolExecutor
-# datetime used for typing if needed
 
 from slack_sdk import WebClient
 from agent.admin_alerts import is_admin
@@ -42,17 +41,8 @@ _REMINDER_MAX_RETRY_GAP_SECONDS = 3600
 
 
 def _prune_sent_reminders(data: dict) -> None:
-    """Drop reminders sent more than a week ago so reminders.json doesn't grow
-    forever — every reminder ever created otherwise stays in the file (and gets
-    re-scanned every 30s by check_reminders) indefinitely.
-
-    Uses .get() rather than direct indexing: this (and _get_due_reminders,
-    same reasoning) runs inside the recurring check_reminders job with no
-    surrounding try/except at this level — one legacy or hand-edited entry
-    missing "sent"/"due_at" would otherwise raise KeyError and silently
-    disable reminders on every single run from then on, forever, not just
-    skip that one bad entry.
-    """
+    """Drop reminders sent or given up on more than a week ago. .get(): one hand-edited
+    entry must not break the check_reminders job for every reminder."""
     now = time.time()
     data["reminders"] = [
         r for r in data["reminders"]
@@ -128,10 +118,7 @@ def _record_reminder_failure(reminder_id: str, error: str) -> None:
 SCHEDULED_TASKS_FILE = "scheduled_tasks.json"
 scheduled_tasks_lock = threading.Lock()
 MIN_SCHEDULE_INTERVAL_SECONDS = 30 * 60
-# Firing had no effect at all until now (see _fire_task) — nothing bounded how
-# many a single user could pile up. Now that firing actually runs a real
-# agent turn, an unbounded pile of tasks is an unbounded pile of autonomous
-# turns; cap it per user.
+# Each task is an autonomous agent turn every time it fires.
 MAX_TASKS_PER_USER = 20
 
 
@@ -142,6 +129,16 @@ def _load_tasks() -> dict:
 
 def _save_tasks(data: dict):
     save_json(SCHEDULED_TASKS_FILE, data)
+
+
+def _remove_job(job_id: str) -> None:
+    """Unschedule a job if the scheduler runs and has it."""
+    if _scheduler is None:
+        return
+    try:
+        _scheduler.remove_job(job_id)
+    except Exception:  # apscheduler's JobLookupError: it wasn't scheduled
+        pass
 
 
 def _resolve_tz(timezone: str):
@@ -172,7 +169,7 @@ def _validate_cron(cron: str, timezone: str) -> tuple[bool, str, float | None]:
         t1 = iterator.get_next(float)
         t2 = iterator.get_next(float)
         shortest = _shortest_gap_seconds(cron)
-    except (ValueError, KeyError, Exception) as e:
+    except Exception as e:
         return False, f"Invalid cron expression '{cron}': {e}", None
 
     # The next two fire times alone miss a burst that's just ended ('* 9 * * *' made at
@@ -243,10 +240,7 @@ def _add_cron_job(task: dict):
     except Exception:
         tz = zoneinfo.ZoneInfo("UTC")
     job_id = f"scheduled_task:{task['id']}"
-    try:
-        _scheduler.remove_job(job_id)
-    except Exception:
-        pass
+    _remove_job(job_id)
     if task.get("paused"):
         return
     trigger = _cron_trigger(task["cron"], tz)
@@ -266,10 +260,7 @@ def _sync_cron_jobs():
         if job.id.startswith("scheduled_task:"):
             task_id = job.id.split(":", 1)[1]
             if task_id not in stored_ids:
-                try:
-                    _scheduler.remove_job(job.id)
-                except Exception:
-                    pass
+                _remove_job(job.id)
     with scheduled_tasks_lock:
         for task in _load_tasks()["tasks"]:
             try:
@@ -318,12 +309,19 @@ def _remove_task(task_id: str) -> dict | None:
             return None
         data["tasks"] = [t for t in data["tasks"] if t["id"] != task_id]
         _save_tasks(data)
-    if _scheduler:
-        try:
-            _scheduler.remove_job(f"scheduled_task:{task_id}")
-        except Exception:
-            pass
+    _remove_job(f"scheduled_task:{task_id}")
     return task
+
+
+def _expired(task: dict) -> bool:
+    return bool(task.get("expires_at")) and time.time() >= task["expires_at"]
+
+
+def _expiry_text(task: dict) -> str:
+    from agent.mentions import defuse_mass_mentions
+
+    why = f' before "{defuse_mass_mentions(task["until"])}" came true' if task.get("until") else ""
+    return f":hourglass: Scheduled task `{task['id']}` reached its expiry date{why}, so it's been deleted."
 
 
 def _update_task(task_id: str, **fields) -> None:
@@ -382,7 +380,7 @@ def _fire_task(task_id: str, force: bool = False):
     from agent.ban_store import is_banned
     from agent.rfc_tags import member_error
 
-    expired = bool(task.get("expires_at")) and time.time() >= task["expires_at"]
+    expired = _expired(task)
     if expired:
         # A stop condition that never came true mustn't keep a task running for months.
         _remove_task(task_id)
@@ -411,11 +409,7 @@ def _fire_task(task_id: str, force: bool = False):
     from agent.mentions import defuse_mass_mentions
 
     if expired:
-        why = f' before "{defuse_mass_mentions(task["until"])}" came true' if task.get("until") else ""
-        note = attribute_text(
-            f":hourglass: Scheduled task `{task_id}` reached its expiry date{why}, so it's been deleted.",
-            task["user_id"],
-        )
+        note = attribute_text(_expiry_text(task), task["user_id"])
         try:
             client.chat_postMessage(channel=task["channel_id"], text=note, thread_ts=task["thread_ts"] or None)
         except Exception as e:
@@ -497,9 +491,7 @@ def _fire_web_task(task: dict, expired: bool) -> None:
                     _add_cron_job(stored)  # paused: this only removes the job
         return
     if expired:
-        why = f' before "{defuse_mass_mentions(task["until"])}" came true' if task.get("until") else ""
-        log.append_event(conversation_id, {"type": "agent_message", "variant": "final", "text":
-                         f":hourglass: Scheduled task `{task_id}` reached its expiry date{why}, so it's been deleted."})
+        log.append_event(conversation_id, {"type": "agent_message", "variant": "final", "text": _expiry_text(task)})
         return
     if is_run_active(WEB_CHANNEL_ID, conversation_id):
         logger.info("Scheduled task %s: a run is still active in its conversation; skipping this run", task_id)
@@ -886,18 +878,8 @@ def pause_scheduled_task(user_id: str, task_id: str, admin=None) -> str:
     task, err = _get_owned_task(user_id, task_id, admin)
     if err:
         return err
-    with scheduled_tasks_lock:
-        data = _load_tasks()
-        for t in data["tasks"]:
-            if t["id"] == task_id:
-                t["paused"] = True
-                break
-        _save_tasks(data)
-    if _scheduler:
-        try:
-            _scheduler.remove_job(f"scheduled_task:{task_id}")
-        except Exception:
-            pass
+    _update_task(task_id, paused=True)
+    _remove_job(f"scheduled_task:{task_id}")
     return f"Paused scheduled task {task_id}."
 
 
@@ -905,7 +887,7 @@ def resume_scheduled_task(user_id: str, task_id: str, admin=None) -> str:
     task, err = _get_owned_task(user_id, task_id, admin)
     if err:
         return err
-    if task.get("expires_at") and time.time() >= task["expires_at"]:
+    if _expired(task):
         # A paused task never fires, so its expiry is only noticed here.
         _remove_task(task_id)
         return f"Scheduled task {task_id} passed its expiry date while paused, so it's been deleted instead."
@@ -919,11 +901,8 @@ def resume_scheduled_task(user_id: str, task_id: str, admin=None) -> str:
                 updated_task = t
                 break
         _save_tasks(data)
-    # Use the just-updated (paused=False) task, not the stale copy from
-    # _get_owned_task's earlier _load_tasks() snapshot — passing the stale one
-    # (still paused=True) makes _add_cron_job silently no-op, so the task
-    # reports "resumed" but never actually gets re-registered with APScheduler
-    # until the next full restart-time _sync_cron_jobs().
+    # The saved task, not _get_owned_task's copy: that one is still paused, and
+    # _add_cron_job skips a paused task.
     if updated_task:
         _add_cron_job(updated_task)
     return f"Resumed scheduled task {task_id}."
@@ -941,7 +920,7 @@ def delete_scheduled_task(user_id: str, task_id: str, admin=None) -> str:
 # One-off waits: "pause this conversation for N seconds, then let the agent
 # keep reasoning in it" — distinct from create_scheduled_task (recurring,
 # 30-minute floor) and schedule_reminder (a static DM with no further
-# reasoning). Modeled on gorkie's `wait` tool. Built on the same
+# reasoning). Built on the same
 # BackgroundScheduler, but a "date" trigger (fires once) instead of cron.
 # ---------------------------------------------------------------------------
 
@@ -978,10 +957,7 @@ def _add_wait_job(wait: dict) -> None:
     if _scheduler is None:
         return
     job_id = f"wait:{wait['id']}"
-    try:
-        _scheduler.remove_job(job_id)
-    except Exception:
-        pass
+    _remove_job(job_id)
     if wait.get("fired"):
         return
     from datetime import datetime, timezone
@@ -1057,11 +1033,7 @@ def end_waits_early(channel_id: str, thread_ts: str, because: str) -> bool:
             if not w.get("fired") and w["channel_id"] == channel_id and w["thread_ts"] == (thread_ts or "")
         ]
     for wait_id in ids:
-        if _scheduler is not None:
-            try:
-                _scheduler.remove_job(f"wait:{wait_id}")
-            except Exception:
-                pass
+        _remove_job(f"wait:{wait_id}")
         _fire_wait(wait_id, early_because=because)
     return bool(ids)
 
@@ -1107,13 +1079,47 @@ def create_wait(user_id: str, channel_id: str, thread_ts: str, reason: str, seco
     return wait_id
 
 
-def start_scheduler(app):
+def _guarded_job(module: str, func: str, failure: str):
+    """A scheduler job that runs agent.<module>.<func> (imported when it runs, so a
+    module's import cost and cycles stay out of startup) and logs instead of raising."""
+    def job():
+        try:
+            getattr(__import__(f"agent.{module}", fromlist=[func]), func)()
+        except Exception:
+            logger.exception(failure)
+    return job
+
+
+def _send_due_reminders(client: WebClient) -> None:
+    from slack_sdk.errors import SlackApiError
+
+    for reminder in _get_due_reminders():
+        try:
+            client.chat_postMessage(channel=reminder["user_id"],
+                                    text=f":alarm_clock: *Reminder:* {reminder['text']}")
+        except SlackApiError as e:
+            error = e.response.get("error", "unknown")
+            logger.error("Failed to send reminder %s: %s", reminder["id"], error)
+            _record_reminder_failure(reminder["id"], error)
+            continue
+        except Exception as e:
+            logger.error("Failed to send reminder %s: %s", reminder["id"], e)
+            _record_reminder_failure(reminder["id"], type(e).__name__)
+            continue
+        _mark_sent(reminder["id"])
+        logger.info("Sent reminder %s to user %s", reminder["id"], reminder["user_id"])
+
+
+def start_scheduler():
     global _scheduler
-    try:
-        from apscheduler.schedulers.background import BackgroundScheduler
-    except ImportError:
-        logger.warning("APScheduler not installed — reminders disabled")
-        return
+    from datetime import datetime
+
+    from apscheduler.schedulers.background import BackgroundScheduler
+
+    from agent.fallback_cache import REFRESH_INTERVAL_SECONDS
+    from agent.maintenance import CHECK_EVERY_SECONDS as MAINTENANCE_CHECK_SECONDS
+    from agent.mcp_health import REFRESH_INTERVAL_SECONDS as MCP_HEALTH_INTERVAL_SECONDS
+    from agent.pr_watch import POLL_INTERVAL_SECONDS as PR_POLL_SECONDS
 
     slack_bot_token = os.environ.get("SLACK_BOT_TOKEN")
     if not slack_bot_token:
@@ -1121,122 +1127,40 @@ def start_scheduler(app):
         return
 
     _scheduler = BackgroundScheduler()
-
-    def check_reminders():
-        import requests
-        due = _get_due_reminders()
-        for reminder in due:
-            try:
-                resp = requests.post(
-                    f"{SLACK_API}/chat.postMessage",
-                    json={
-                        "channel": reminder["user_id"],
-                        "text": f":alarm_clock: *Reminder:* {reminder['text']}",
-                    },
-                    headers={
-                        "Authorization": f"Bearer {slack_bot_token}",
-                        "Content-Type": "application/json",
-                    },
-                    timeout=20,
-                )
-                res_json = resp.json()
-                if not res_json.get("ok"):
-                    logger.error("Failed to send reminder %s: %s", reminder["id"], res_json.get("error", "unknown"))
-                    _record_reminder_failure(reminder["id"], res_json.get("error", "unknown"))
-                    continue
-                _mark_sent(reminder["id"])
-                logger.info("Sent reminder %s to user %s", reminder["id"], reminder["user_id"])
-            except Exception as e:
-                logger.error("Failed to send reminder %s: %s", reminder["id"], e)
-                _record_reminder_failure(reminder["id"], type(e).__name__)
-
-    def check_token_rotation():
-        try:
-            from agent.token_rotation import check_and_rotate
-
-            check_and_rotate()
-        except Exception:
-            logger.exception("Token rotation check failed")
-
-    def refresh_fallback_cache_job():
-        try:
-            from agent.provider_probe import refresh_fallback_cache
-
-            refresh_fallback_cache()
-        except Exception:
-            logger.exception("Fallback cache background refresh failed")
-
-    def refresh_mcp_health_job():
-        try:
-            from agent.mcp_health import refresh_mcp_health
-
-            refresh_mcp_health()
-        except Exception:
-            logger.exception("MCP health background check failed")
-
-    def poll_background_jobs_job():
-        try:
-            from agent.background_jobs_poller import poll_background_jobs
-
-            poll_background_jobs()
-        except Exception:
-            logger.exception("Background job polling failed")
-
-    def poll_pr_watch_job():
-        try:
-            from agent.pr_watch import poll_prs
-
-            poll_prs()
-        except Exception:
-            logger.exception("Pull request polling failed")
-
-    def poll_rfc_tags_job():
-        # RFC 2i: refresh the agent rule tags of every channel coolton is in (Slack sends no
-        # topic events for channels the bot itself isn't in) and leave any tagged
-        # no-agents-as-members.
-        try:
-            from agent.rfc_tags import poll_memberships
-
-            left = poll_memberships()
-            if left:
-                logger.info("RFC 2i poll: left %d channel(s) tagged no-agents-as-members", left)
-        except Exception:
-            logger.exception("RFC 2i tag poll failed")
-
-    _scheduler.add_job(check_reminders, "interval", seconds=30, id="check_reminders")
-    _scheduler.add_job(poll_background_jobs_job, "interval", seconds=5, id="poll_background_jobs")
-    _scheduler.add_job(check_token_rotation, "interval", seconds=15 * 60, id="check_token_rotation")
-    from agent.pr_watch import POLL_INTERVAL_SECONDS as PR_POLL_SECONDS
-    _scheduler.add_job(poll_pr_watch_job, "interval", seconds=PR_POLL_SECONDS, id="poll_pr_watch")
-    # Runs once immediately (next_run_time=now) so the cache is warm from
-    # process start, then every REFRESH_INTERVAL_SECONDS after that — see
-    # agent/fallback_cache.py and agent/provider_probe.py for why.
-    from datetime import datetime as _datetime
-    from agent.fallback_cache import REFRESH_INTERVAL_SECONDS
+    client = WebClient(token=slack_bot_token, base_url=f"{SLACK_API}/", timeout=20)
+    _scheduler.add_job(lambda: _send_due_reminders(client), "interval", seconds=30, id="check_reminders")
     _scheduler.add_job(
-        refresh_fallback_cache_job, "interval", seconds=REFRESH_INTERVAL_SECONDS,
-        id="refresh_fallback_cache", next_run_time=_datetime.now(),
-    )
-    from agent.mcp_health import REFRESH_INTERVAL_SECONDS as MCP_HEALTH_INTERVAL_SECONDS
-    _scheduler.add_job(
-        refresh_mcp_health_job, "interval", seconds=MCP_HEALTH_INTERVAL_SECONDS,
-        id="refresh_mcp_health", next_run_time=_datetime.now(),
+        _guarded_job("background_jobs_poller", "poll_background_jobs", "Background job polling failed"),
+        "interval", seconds=5, id="poll_background_jobs",
     )
     _scheduler.add_job(
-        poll_rfc_tags_job, "interval", seconds=10 * 60, id="poll_rfc_tags", next_run_time=_datetime.now(),
+        _guarded_job("token_rotation", "check_and_rotate", "Token rotation check failed"),
+        "interval", seconds=15 * 60, id="check_token_rotation",
     )
-
-    def maintenance_tick_job():
-        # The weekly maintenance run (agent.maintenance): starts once due and HCAI is up.
-        try:
-            from agent.maintenance import tick
-
-            tick()
-        except Exception:
-            logger.exception("Maintenance check failed")
-
-    from agent.maintenance import CHECK_EVERY_SECONDS as MAINTENANCE_CHECK_SECONDS
-    _scheduler.add_job(maintenance_tick_job, "interval", seconds=MAINTENANCE_CHECK_SECONDS, id="maintenance_tick")
+    _scheduler.add_job(
+        _guarded_job("pr_watch", "poll_prs", "Pull request polling failed"),
+        "interval", seconds=PR_POLL_SECONDS, id="poll_pr_watch",
+    )
+    # These three also run once at start (next_run_time=now), so their caches are warm.
+    _scheduler.add_job(
+        _guarded_job("provider_probe", "refresh_fallback_cache", "Fallback cache background refresh failed"),
+        "interval", seconds=REFRESH_INTERVAL_SECONDS, id="refresh_fallback_cache", next_run_time=datetime.now(),
+    )
+    _scheduler.add_job(
+        _guarded_job("mcp_health", "refresh_mcp_health", "MCP health background check failed"),
+        "interval", seconds=MCP_HEALTH_INTERVAL_SECONDS, id="refresh_mcp_health", next_run_time=datetime.now(),
+    )
+    # RFC 2i: Slack sends no topic events for channels the bot isn't in, so every channel
+    # coolton is in has its tags re-read here (and it leaves any tagged no-agents-as-members).
+    _scheduler.add_job(
+        _guarded_job("rfc_tags", "poll_memberships", "RFC 2i tag poll failed"),
+        "interval", seconds=10 * 60, id="poll_rfc_tags", next_run_time=datetime.now(),
+    )
+    # The weekly maintenance run (agent.maintenance) starts once it's due and HCAI is up.
+    _scheduler.add_job(
+        _guarded_job("maintenance", "tick", "Maintenance check failed"),
+        "interval", seconds=MAINTENANCE_CHECK_SECONDS, id="maintenance_tick",
+    )
     _scheduler.start()
     _sync_cron_jobs()
     _sync_wait_jobs()

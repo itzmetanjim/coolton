@@ -182,7 +182,7 @@
     const status = h('p', { class: 'set-msg', role: 'status' });
     const save = h('button', { type: 'submit', class: 'btn btn-primary', text: ep ? 'Save endpoint' : 'Add endpoint' });
     const form = h('form', { class: 'set-form' },
-      field('Name', name), field('API base URL', baseUrl), field(ep ? 'API key' : 'API key', apiKey),
+      field('Name', name), field('API base URL', baseUrl), field('API key', apiKey),
       field('Model ID', model),
       h('div', { class: 'set-row' }, save,
         h('button', { type: 'button', class: 'btn', text: 'Cancel', onclick: () => onDone(false) })),
