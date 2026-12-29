@@ -2,8 +2,6 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-See the root `../.claude/CLAUDE.md` for monorepo-wide architecture, commands, and a comparison of all implementations.
-
 ## Pydantic AI Specifics
 
 **Agent (`agent/agent.py`)** is a Pydantic AI `Agent` with `deps_type=AgentDeps`. The model is **not** set on the agent (to avoid import-time client creation); instead the provider chain in `providers.json` picks it at runtime (the first model whose provider has a key, falling through on failure) and it is passed at each `run_sync()` call site. On providers marked `"openrouter_routing": true` (HCAI, OpenRouter) every call goes through `with_ignored_upstreams`, which keeps the model off OpenRouter upstreams that charge more for a cached prompt than an uncached one (`agent/upstream_prices.py`, prices from OpenRouter's public endpoints list, refreshed every 6 h). Most tools are `@agent.tool` wrappers in `agent/agent.py` around implementations in `agent/tools/`; whole groups of wrappers live in `agent/tool_groups/` and `agent/agent.py` registers them with `_register(...)` where they belong in the tool list. A test patching something one of those tools uses must patch it on the `agent/tool_groups/` module, not `agent.agent`.

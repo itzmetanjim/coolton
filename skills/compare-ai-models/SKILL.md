@@ -3,8 +3,6 @@ name: compare-ai-models
 description: 'Compares two or more AI models (e.g. Kimi K2.6 vs MiniMax M2.7) and gives a use-case-based verdict. USE FOR: "is X or Y better?", "compare model A and B", questions about new/recent LLMs, coding models, or agentic models. DO NOT USE FOR: non-model product comparisons, or questions about a single model with no comparison requested.'
 ---
 
-# Compare Ai Models
-
 # Compare AI Models
 
 ## When to use

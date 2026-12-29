@@ -63,7 +63,7 @@ two things only: bare social replies & one-line factual lookups ("hi", "what is 
 ### reliability
 
 - **multi-provider fallback**: one ordered chain (`providers.json` + `agent/agent.py`) tries
-  HCAI, Inception's Mercury, OpenRouter and Groq in sequence, so the bot keeps answering when one provider
+  the providers in `providers.json` (HCAI, CoArena, Inception's Mercury, OpenRouter, Groq and others) in sequence, so the bot keeps answering when one provider
   is down, rate-limited, or out of credits. Providers that train on what's sent to them aren't
   used.
 - **fallback cache**: remembers which provider last worked and which ones are currently dead, so
@@ -76,8 +76,8 @@ two things only: bare social replies & one-line factual lookups ("hi", "what is 
 - **prompt caching**: Anthropic prompt caching and an OpenAI-compatible `prompt_cache_key`
   (keyed per thread) are both wired in, so a busy thread's repeat system-prompt/tool-definition
   tokens are cheap.
-- **history compaction**: long-running threads get their older history folded into a summary
-  once it would eat too much of the model's context window, instead of growing forever.
+- **history compaction**: long-running threads get their older history turned into short
+  observations once it would eat too much of the model's context window, instead of growing forever.
 - **tool-call leakage detection**: some free-tier models leak a broken multi-tool-call attempt
   as raw text instead of a real tool call; that text is detected and dropped instead of being
   posted to the user as if coolton said it.
@@ -361,9 +361,6 @@ sudo systemctl restart github-proxy   # after changing github_proxy.py
 sudo systemctl restart oauth-server   # after changing oauth_server.py
 ```
 
-`deploy.sh` is the Slack CLI deploy hook: it updates `.env` with freshly-issued tokens and
-restarts `coolton.service`.
-
 ## development
 
 ```sh
@@ -416,8 +413,8 @@ coolton to delete it).
 ### "the sandbox is stuck / a command hangs"
 
 sandboxes are per-thread and reused across turns; a stale one is detected and recreated
-automatically (`agent/sandbox_helpers.py`). if a specific command hangs, raise or disable its
-`timeout`. `run_linux_command` clamps to 10 to 1800s by default, `0` disables it entirely.
+automatically (`agent/sandbox_helpers.py`). `run_linux_command` waits up to its
+`timeout` (1 to 300 s); a command still running then keeps going as a background job, and coolton is told when it ends.
 
 ### invariants (don't break these)
 

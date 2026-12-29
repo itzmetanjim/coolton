@@ -1006,40 +1006,41 @@ For managing Slack community channels (public communities, customer channels):
 ### Build Payloads with Shell Variables
 
 ```bash
-TITLE="Product X v2.0 Released"
-DESCRIPTION="Version 2.0 includes dark mode, API improvements, and 3x faster performance."
-LINK="https://example.com/changelog/v2"
-IMAGE_URL="https://example.com/images/v2-banner.png"
-CHANNEL="#announcements"
+export TITLE="Product X v2.0 Released"
+export DESCRIPTION="Version 2.0 includes dark mode, API improvements, and 3x faster performance."
+export LINK="https://example.com/changelog/v2"
+export IMAGE_URL="https://example.com/images/v2-banner.png"
+export CHANNEL="#announcements"
 
 curl -s -X POST "https://slack.com/api/chat.postMessage" \
   -H "Authorization: Bearer ${SLACK_BOT_TOKEN}" \
   -H "Content-Type: application/json" \
   -d "$(python3 -c "
-import json
+import json, os
+env = os.environ
 payload = {
-    'channel': '${CHANNEL}',
-    'text': '${TITLE}',
+    'channel': env['CHANNEL'],
+    'text': env['TITLE'],
     'blocks': [
         {
             'type': 'header',
-            'text': {'type': 'plain_text', 'text': '${TITLE}', 'emoji': True}
+            'text': {'type': 'plain_text', 'text': env['TITLE'], 'emoji': True}
         },
         {
             'type': 'section',
-            'text': {'type': 'mrkdwn', 'text': '${DESCRIPTION}'}
+            'text': {'type': 'mrkdwn', 'text': env['DESCRIPTION']}
         },
         {
             'type': 'image',
-            'image_url': '${IMAGE_URL}',
-            'alt_text': '${TITLE}'
+            'image_url': env['IMAGE_URL'],
+            'alt_text': env['TITLE']
         },
         {
             'type': 'actions',
             'elements': [{
                 'type': 'button',
                 'text': {'type': 'plain_text', 'text': 'Learn More'},
-                'url': '${LINK}',
+                'url': env['LINK'],
                 'style': 'primary',
                 'action_id': 'learn_more'
             }]
@@ -1189,9 +1190,9 @@ RESPONSE=$(curl -s -X POST "https://slack.com/api/chat.postMessage" \
   -H "Content-Type: application/json" \
   -d '{"channel":"#marketing","text":"Test message"}')
 
-python3 -c "
+echo "$RESPONSE" | python3 -c "
 import json, sys
-r = json.loads('${RESPONSE}'.replace(\"'\", \"\"))
+r = json.load(sys.stdin)
 if r.get('ok'):
     print(f'Message sent successfully. ts={r[\"ts\"]} channel={r[\"channel\"]}')
 else:

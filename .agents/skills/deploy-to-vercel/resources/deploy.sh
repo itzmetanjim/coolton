@@ -17,7 +17,10 @@ detect_framework() {
         return
     fi
 
-    local content=$(cat "$pkg_json")
+    # Only the dependency names, so a project named "express" isn't taken for Express.
+    local content=$(python3 -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+print("\n".join(chr(34)+k+chr(34) for s in ("dependencies","devDependencies") for k in (d.get(s) or {})))' "$pkg_json" 2>/dev/null)
 
     # Helper to check if a package exists in dependencies or devDependencies.
     # Use exact matching by default, with a separate prefix matcher for scoped
@@ -269,8 +272,8 @@ while [ $ATTEMPT -lt $MAX_ATTEMPTS ]; do
         echo "" >&2
         echo "Deployment ready!" >&2
         break
-    elif [ "$HTTP_STATUS" -ge 500 ]; then
-        # 5xx means still building/deploying
+    elif [ "$HTTP_STATUS" -ge 500 ] || [ "$HTTP_STATUS" -eq 0 ]; then
+        # 5xx means still building/deploying; 000 means curl could not connect yet
         echo "Building... (attempt $((ATTEMPT + 1))/$MAX_ATTEMPTS)" >&2
         sleep 5
         ATTEMPT=$((ATTEMPT + 1))

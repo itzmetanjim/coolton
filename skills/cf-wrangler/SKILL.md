@@ -25,13 +25,8 @@ keep the site after ~60 minutes.
 
 2. **Scaffold a Worker project** in a fresh directory:
    ```bash
-   mkdir -p /home/user/sites/<site-name> && cd /home/user/sites/<site-name>
-   npx wrangler@latest init --yes
-   ```
-   For a plain static site (HTML/CSS/JS), set up the project like this:
-   ```bash
+   mkdir -p /home/user/sites/<site-name>/public /home/user/sites/<site-name>/src
    cd /home/user/sites/<site-name>
-   mkdir -p public src
    ```
    Write `wrangler.toml`:
    ```toml
@@ -90,11 +85,5 @@ keep the site after ~60 minutes.
   temp account) rather than forcing new accounts.
 
 ## Rules
-- Never run `wrangler login` or try to use a personal Cloudflare token — `--temporary` is the whole
-  point and requires no auth.
-- Always pass `--temporary`. A plain `wrangler deploy` without it will hang at an interactive login.
-- Always surface the claim URL. A deployment without the claim URL cannot be kept.
-- Always send the latest source tarball after a deploy. It's the only copy that outlasts the sandbox.
-- Use `wrangler deploy` (Workers) with a `public/` assets dir for static sites; the flow is the same.
 - If a deploy fails, report the error verbatim and fix the config — do not fall back to the HTML
   embed tool unless the user explicitly wants a quick inline preview only.

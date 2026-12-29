@@ -22,18 +22,15 @@ URL will fail. Two manifest passes are required:
    registered AUTOMATICALLY the moment they finish — `create_slack_bot_tool` bakes coolton's own
    OAuth callback into the app's redirect URLs, so there's no token to copy/paste. Poll
    `check_bot_install_status_tool(uuid)` until it reports `installed`.
-3. ~~Register the bot token~~ — not needed anymore, step 2 does it automatically.
-   `register_bot_tokens_tool` still exists as a manual fallback (e.g. the user hands you a token
-   unprompted, or the automatic capture fails for some reason).
-4. **Clone `coolton-agent/slack-bot-template`** and customize it (TypeScript, using
+3. **Clone `coolton-agent/slack-bot-template`** and customize it (TypeScript, using
    `slack-cloudflare-workers` — NOT `@slack/bolt`, which has no Cloudflare Workers support; see
    the workflow below for why, and why a verified-working template beats writing this from
    scratch each time).
-5. **Deploy with `wrangler_bot_deploy_tool`** — it retrieves the bot's tokens from the UUID,
+4. **Deploy with `wrangler_bot_deploy_tool`** — it retrieves the bot's tokens from the UUID,
    writes them to a temporary `.env_slack`, runs `npx wrangler@latest deploy --temporary --secrets-file .env_slack`,
    then deletes the file immediately. Tokens are never exposed. This gives you the real,
    already-live Worker URL.
-6. **Update the manifest with the real URL** (`update_slack_bot_manifest_tool`) — NOW that the
+5. **Update the manifest with the real URL** (`update_slack_bot_manifest_tool`) — NOW that the
    Worker is live and correctly signing-secret-configured, Slack's verification challenge for
    `event_subscriptions.request_url` succeeds.
 
@@ -144,6 +141,39 @@ ctx)`, the 3-second-ack pattern), replace the handler bodies with the actual bot
 ```typescript
 import { SlackApp, SlackEdgeAppEnv } from "slack-cloudflare-workers";
 
+// Workers block eval() and Function(), so the expression is parsed by hand:
+// numbers, + - * /, unary minus and parentheses. Throws on anything else.
+function calculate(input: string): number {
+  const tokens = input.match(/\d+(?:\.\d+)?|[-+*/()]|\S/g) ?? [];
+  let i = 0;
+  const peek = () => tokens[i];
+  const next = () => tokens[i++];
+  const factor = (): number => {
+    const t = next();
+    if (t === "-") return -factor();
+    if (t === "(") {
+      const v = sum();
+      if (next() !== ")") throw new Error("missing )");
+      return v;
+    }
+    if (t === undefined || !/^\d/.test(t)) throw new Error(`unexpected ${t}`);
+    return Number(t);
+  };
+  const product = (): number => {
+    let v = factor();
+    while (peek() === "*" || peek() === "/") v = next() === "*" ? v * factor() : v / factor();
+    return v;
+  };
+  const sum = (): number => {
+    let v = product();
+    while (peek() === "+" || peek() === "-") v = next() === "+" ? v + product() : v - product();
+    return v;
+  };
+  const result = sum();
+  if (i !== tokens.length) throw new Error("trailing input");
+  return result;
+}
+
 export default {
   async fetch(request: Request, env: SlackEdgeAppEnv, ctx: ExecutionContext): Promise<Response> {
     const app = new SlackApp({ env })
@@ -152,17 +182,11 @@ export default {
         async () => "Calculating...", // quick ack — must return within 3 seconds
         async ({ context, payload }) => {
           const expr = (payload.text ?? "").trim();
-          const sanitized = expr.replace(/[^0-9+\-*/().\s]/g, "");
           let text: string;
-          if (!sanitized || sanitized !== expr) {
+          try {
+            text = `${expr} = ${calculate(expr)}`;
+          } catch {
             text = "Invalid expression. Use numbers and + - * / ( ) only.";
-          } else {
-            try {
-              const result = Function('"use strict"; return (' + sanitized + ")")();
-              text = `${expr} = ${result}`;
-            } catch {
-              text = "Invalid expression. Use numbers and + - * / ( ) only.";
-            }
           }
           await context.respond({ response_type: "ephemeral", text });
         },
@@ -275,16 +299,6 @@ Cloudflare account, repeat this step with the new URL.
 
 ## Common Pitfalls
 
-- **Don't put `slash_commands`/`event_subscriptions` in the manifest before the Worker is
-  deployed.** Slack verifies `event_subscriptions.request_url` live (challenge/response) before
-  accepting it — a placeholder URL will cause `apps.manifest.create`/`update` to fail. Follow the
-  two-phase order in the workflow above: create with a URL-less manifest, deploy, then
-  `update_slack_bot_manifest_tool` with the real URL.
-- **Don't require an `app_token`.** It's Socket Mode-only, generated manually (not via OAuth
-  install). `register_bot_tokens_tool`'s `app_token` is optional — omit it for HTTP-mode bots
-  (which is everything this skill deploys, since Workers are HTTP, not Socket Mode).
-- **Don't use `@slack/bolt` in the Worker code.** It has no Cloudflare Workers support — use
-  `slack-cloudflare-workers` (see step 3).
 - If `wrangler_bot_deploy_tool` errors that no bot token is registered, the human hasn't finished
   the OAuth install yet — check `check_bot_install_status_tool(uuid)` and wait/nudge them rather
   than assuming something is broken.
@@ -297,7 +311,7 @@ Cloudflare account, repeat this step with the new URL.
   Bolt helpers do.
 - `create_slack_bot_tool` injects coolton's own callback into `oauth_config.redirect_urls` before
   creating the app — that's what makes automatic install capture work. `update_slack_bot_manifest_tool`
-  REPLACES the entire config, so if you hand-build the step-6 manifest from scratch instead of
+  REPLACES the entire config, so if you hand-build the step-5 manifest from scratch instead of
   reusing the step-1 manifest + additions, don't drop `oauth_config.redirect_urls` — it's harmless
   to leave in and only matters again if the app is ever reinstalled.
 
@@ -309,9 +323,3 @@ part of that flow, since it's already a working `wrangler.toml` + project struct
 `cf-wrangler` for:
 - Understanding the `--temporary` deployment flow
 - Getting the claim URL to the user
-
-This skill (`slack-bot-deploy`) handles the Slack-specific pieces:
-- Creating the app via manifest API (two-phase: minimal manifest first, URLs added after deploy)
-- Securely managing bot tokens via UUID
-- Injecting tokens at deploy time without exposure
-- Updating Slack app config after deployment via `update_slack_bot_manifest_tool`
