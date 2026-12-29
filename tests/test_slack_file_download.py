@@ -4,9 +4,12 @@ from unittest.mock import Mock
 from agent.tools.slack_file_download import download_file_by_id, is_slack_host
 
 
-# ---------------------------------------------------------------------------
+def _download(content: bytes):
+    """A streamed requests response with `content` as its body."""
+    return Mock(status_code=200, headers={}, content=content, iter_content=lambda chunk_size: [content])
+
+
 # is_slack_host
-# ---------------------------------------------------------------------------
 
 
 def test_slack_hosts_recognized():
@@ -39,7 +42,7 @@ def test_file_downloads_never_send_the_token_off_slack(monkeypatch):
         sent_to.append(url)
         if "conversations.replies" in url:
             return Mock(json=lambda: {"ok": True, "messages": [{"files": [evil]}]})
-        return Mock(status_code=200, content=b"x")
+        return _download(b"x")
 
     monkeypatch.setattr(requests, "get", fake_get)
     assert download_attached_images(Mock(token="xoxb-secret"), [evil]) == []
@@ -48,9 +51,7 @@ def test_file_downloads_never_send_the_token_off_slack(monkeypatch):
     assert not any("evil.example" in url for url in sent_to)
 
 
-# ---------------------------------------------------------------------------
 # download_file_by_id
-# ---------------------------------------------------------------------------
 
 
 def test_requires_token(monkeypatch):
@@ -97,7 +98,7 @@ def test_refuses_non_slack_download_url(monkeypatch):
                 "ok": True,
                 "file": {"url_private_download": "https://evil.com/file", "name": "x.txt", "is_public": True},
             })
-        return Mock(content=b"data", status_code=200)
+        return _download(b"data")
 
     monkeypatch.setattr("agent.tools.slack_file_download.requests.get", fake_get)
     result = download_file_by_id("F12345678")
@@ -119,7 +120,7 @@ def test_success_to_sandbox_sanitizes_filename(monkeypatch):
                     "mimetype": "text/plain",
                 },
             })
-        return Mock(content=b"#!/bin/sh\n", status_code=200)
+        return _download(b"#!/bin/sh\n")
 
     monkeypatch.setattr("agent.tools.slack_file_download.requests.get", fake_get)
 
@@ -143,7 +144,7 @@ def test_success_returns_base64_summary(monkeypatch):
                     "mimetype": "text/plain",
                 },
             })
-        return Mock(content=b"hello", status_code=200)
+        return _download(b"hello")
 
     monkeypatch.setattr("agent.tools.slack_file_download.requests.get", fake_get)
     result = download_file_by_id("F12345678", user_token="xoxp-token")
@@ -182,9 +183,7 @@ def test_no_download_url(monkeypatch):
     assert "No download URL available" in download_file_by_id("F12345678", user_token="xoxp-token")
 
 
-# ---------------------------------------------------------------------------
 # download_file_by_id — only files the person asking could see themselves
-# ---------------------------------------------------------------------------
 
 
 def _file_info_then_bytes(monkeypatch, file_info):
@@ -197,7 +196,7 @@ def _file_info_then_bytes(monkeypatch, file_info):
                 "name": "secret.txt", **file_info,
             }})
         downloads.append(url)
-        return Mock(content=b"data", status_code=200)
+        return _download(b"data")
 
     monkeypatch.setattr("agent.tools.slack_file_download.requests.get", fake_get)
     return downloads
@@ -230,9 +229,7 @@ def test_allows_the_requesters_own_upload(monkeypatch):
     assert result.startswith("Downloaded secret.txt")
 
 
-# ---------------------------------------------------------------------------
 # get_slack_file_tool wrapper
-# ---------------------------------------------------------------------------
 
 
 def test_get_slack_file_tool_starts_a_sandbox_when_the_thread_has_none(monkeypatch):
@@ -289,7 +286,7 @@ def test_attachments_in_a_dm_with_the_bot_are_read_with_the_bot_token(monkeypatc
             if token != "xoxb-bot":
                 return Mock(json=lambda: {"ok": False, "error": "channel_not_found"})
             return Mock(json=lambda: {"ok": True, "messages": [{"files": [doc]}]})
-        return Mock(status_code=200, content=b"hello")
+        return _download(b"hello")
 
     monkeypatch.setattr(requests, "get", fake_get)
     result = download_slack_attachments("D1", "1.1", Mock(), user_token="xoxp-user")

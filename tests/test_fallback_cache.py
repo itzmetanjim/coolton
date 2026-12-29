@@ -86,9 +86,7 @@ def test_persisted_across_loads(clock, tmp_path):
     assert "cerebras" in data["dead"]
 
 
-# ---------------------------------------------------------------------------
 # refresh_from_results — the background-refresh bulk write
-# ---------------------------------------------------------------------------
 
 
 def test_refresh_sets_working_to_first_ok_in_priority_order(clock):
@@ -143,11 +141,9 @@ def test_refresh_does_not_touch_untested_providers(clock):
     assert fc.get_dead_providers() == {"mistral": "previously down, not part of this refresh"}
 
 
-# ---------------------------------------------------------------------------
 # mark_family_dead / get_dead_families — a family-wide outage (e.g. HCAI's
 # whole account hitting its daily spending cap), distinct from the per-model
 # dead cache above.
-# ---------------------------------------------------------------------------
 
 
 def test_mark_family_dead_and_reason(clock):
@@ -203,10 +199,8 @@ def test_refresh_extends_working_ttl_so_it_does_not_go_stale_between_cycles(cloc
     assert fc.get_working_provider() == "openai"
 
 
-# ---------------------------------------------------------------------------
 # mark_alive / family clearing — a model that just worked (forced [!WITH:tag]
 # run, provider test, background refresh) must stop being skipped as dead.
-# ---------------------------------------------------------------------------
 
 
 def test_mark_alive_clears_the_provider_and_its_family_but_keeps_working():

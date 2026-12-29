@@ -51,7 +51,7 @@ def test_only_coolton_messages_are_deleted_parent_last(monkeypatch):
 
 def test_anyone_but_the_admin_is_ignored_silently(monkeypatch):
     ran = []
-    monkeypatch.setattr(shared, "is_authorized", lambda user: user == "UADMIN")
+    monkeypatch.setattr(shared, "is_admin", lambda user: user == "UADMIN")
     monkeypatch.setattr(thread_rip, "handle_threadrip", lambda *a: ran.append(a))
     started = []
     monkeypatch.setattr("threading.Thread", lambda target, args, **kw: SimpleNamespace(

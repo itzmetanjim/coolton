@@ -9,10 +9,8 @@ about the current thread. Mirrors agent.platform.PlatformAdapter's own
 loose-Protocol style — duck typing, not a strict abc.ABC, since tests build
 minimal fakes against this shape.
 
-AgentDeps.surface is None for every caller that hasn't been touched (kevinton,
-subagents, the scheduler's one-off deps, summarize_thread's direct call) —
-AgentDeps.get_surface() lazily builds a SlackSurface from deps.client in that
-case, so those callers need zero changes.
+When AgentDeps.surface is None (kevinton, subagents, the scheduler's one-off deps),
+get_surface() builds a SlackSurface from deps.client.
 """
 
 from __future__ import annotations
@@ -117,8 +115,5 @@ def get_surface(deps: Any) -> Surface:
         deps.client, deps.channel_id, deps.thread_ts,
         getattr(deps, "message_ts", ""), getattr(deps, "user_token", None),
     )
-    try:
-        deps.surface = surface
-    except Exception:
-        pass
+    deps.surface = surface
     return surface

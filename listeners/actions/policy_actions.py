@@ -3,13 +3,7 @@ from types import SimpleNamespace
 
 from slack_sdk import WebClient
 
-from agent.policy_consent import (
-    POLICY_CHANNEL_ID,
-    clear_pending_for_user,
-    pop_pending,
-    record_consent,
-    revoke_consent,
-)
+from agent.policy_consent import opt_in, pop_pending, revoke_consent
 from agent.leave_thread_store import join_thread
 
 
@@ -21,16 +15,7 @@ def handle_policy_opt_in(ack, body: dict, client: WebClient, logger: Logger):
         return
 
     try:
-        join = action.get("action_id") == "policy_opt_in_join"
-        if join:
-            try:
-                client.conversations_invite(channel=POLICY_CHANNEL_ID, users=pending["user_id"])
-            except Exception as exc:
-                logger.warning("could not invite user to policy channel: %s", exc)
-        record_consent(pending["user_id"], joined_policy_channel=join)
-        # Stale prompts for the same user (one per pre-consent message) can no
-        # longer replay anything useful, so drop them to keep future clicks no-ops.
-        clear_pending_for_user(pending["user_id"])
+        opt_in(client, pending["user_id"], join=action.get("action_id") == "policy_opt_in_join")
 
         # A mention on the thread's starter message auto-joins the thread so we
         # respond to every subsequent message (mirroring handle_app_mentioned).

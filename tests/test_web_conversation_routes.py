@@ -14,15 +14,6 @@ from web import conversation_log as log
 from web import conversations as routes
 
 
-@pytest.fixture(autouse=True)
-def tmp_store(monkeypatch, tmp_path):
-    monkeypatch.setattr(log, "STORE_DIR", str(tmp_path / "web_conversations"))
-    log._locks.clear()
-    log._last_seq.clear()
-    with log._subscribers_guard:
-        log._subscribers.clear()
-
-
 def _request_for(slack_id):
     request = Mock()
     request.cookies = {}

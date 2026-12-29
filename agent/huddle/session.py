@@ -540,8 +540,6 @@ class HuddleSession:
                 for action in parser.finish():
                     await self._act(reply, action)
                 return result.new_messages() if result is not None else None
-            except asyncio.CancelledError:
-                raise
             except Exception as e:
                 if reply.acted:
                     raise

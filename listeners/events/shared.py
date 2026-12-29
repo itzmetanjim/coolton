@@ -6,7 +6,8 @@ import threading
 import time
 
 from agent.active_runs import atomically, is_run_active, mark_run_started
-from agent.ban_store import apply_ban_command, is_authorized, parse_ban_command
+from agent.admin_alerts import is_admin
+from agent.ban_store import apply_ban_command, parse_ban_command
 from agent.code_channel_store import is_expected_origin_context
 from agent.steering_store import queue_steering_message
 from agent.stop_store import request_stop
@@ -160,7 +161,7 @@ def handled_ban_command(client, logger, text: str, bot_id: str, user_id: str, ch
     ban_command = parse_ban_command(text, bot_id)
     if not ban_command:
         return False
-    if is_authorized(user_id):
+    if is_admin(user_id):
         action, target_user_id, reason = ban_command
         apply_ban_command(client, action, target_user_id, reason)
         _react_done(client, logger, channel_id, message_ts)
@@ -172,14 +173,12 @@ def handled_threadrip_command(client, text: str, bot_id: str, user_id: str, chan
     """Run a `!threadrip [link]` (agent.thread_rip), and say whether `text` was one. Like
     !ban, only the admin's runs; anyone else's is dropped without a reply. Without a link
     it rips the thread the command was sent in."""
-    import threading
-
     from agent.thread_rip import handle_threadrip, parse_threadrip
 
     is_command, link = parse_threadrip(text, bot_id)
     if not is_command:
         return False
-    if is_authorized(user_id):
+    if is_admin(user_id):
         threading.Thread(
             target=handle_threadrip, daemon=True, name="threadrip",
             args=(client, link, user_id, channel_id, event.get("thread_ts") or "", event.get("thread_ts")),

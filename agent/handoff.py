@@ -44,6 +44,7 @@ from pydantic_ai.messages import (
 )
 
 from agent import rfc_tags
+from agent.observational_memory import content_text, when_of
 from thread_context import conversation_store
 
 logger = logging.getLogger(__name__)
@@ -82,19 +83,6 @@ _SENDER = re.compile(r"the HUMAN who messaged you\): `([A-Z0-9]+)`")
 
 # --- the brief ------------------------------------------------------------------------
 
-def _when(obj) -> str:
-    ts = getattr(obj, "timestamp", None)
-    return ts.strftime("%Y-%m-%d %H:%M") if ts else "?"
-
-
-def _text(content) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return " ".join(i if isinstance(i, str) else "[image]" for i in content)
-    return str(content)
-
-
 def _without_turn_context(text: str) -> tuple[str, str]:
     """(who sent it, if the current context says, and the message) for a stored user
     message, without what run_agent put before it each turn (the current context, the
@@ -115,19 +103,19 @@ def render_transcript(messages: list[ModelMessage], keep_tool_output: bool) -> s
         if isinstance(message, ModelResponse):
             for part in message.parts:
                 if isinstance(part, TextPart) and part.content.strip():
-                    lines.append(f"[{_when(message)}] coolton: {part.content.strip()[:_PART_CHARS]}")
+                    lines.append(f"[{when_of(message)}] coolton: {part.content.strip()[:_PART_CHARS]}")
                 elif isinstance(part, ToolCallPart):
-                    lines.append(f"[{_when(message)}] coolton called {part.tool_name}({str(part.args)[:_ARGS_CHARS]})")
+                    lines.append(f"[{when_of(message)}] coolton called {part.tool_name}({str(part.args)[:_ARGS_CHARS]})")
         elif isinstance(message, ModelRequest):
             for part in message.parts:
                 if isinstance(part, UserPromptPart):
-                    sender, text = _without_turn_context(_text(part.content))
+                    sender, text = _without_turn_context(content_text(part.content))
                     if text:
                         who = f"message from <@{sender}>" if sender else "message"
-                        lines.append(f"[{_when(part)}] {who}: {text[:_PART_CHARS * 2]}")
+                        lines.append(f"[{when_of(part)}] {who}: {text[:_PART_CHARS * 2]}")
                 elif isinstance(part, ToolReturnPart):
-                    result = _text(part.content)[:_PART_CHARS] if keep_tool_output else "(output left out)"
-                    lines.append(f"[{_when(part)}] result of {part.tool_name}: {result}")
+                    result = content_text(part.content)[:_PART_CHARS] if keep_tool_output else "(output left out)"
+                    lines.append(f"[{when_of(part)}] result of {part.tool_name}: {result}")
     return "\n".join(lines)
 
 

@@ -1,4 +1,3 @@
-# agent/sandbox_keepalive.py
 """Delayed sandbox pause for live VNC streams.
 
 Without this, a sandbox action (e.g. `run_linux_command`) pauses the sandbox the

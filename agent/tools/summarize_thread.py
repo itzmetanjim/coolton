@@ -1,5 +1,6 @@
 import os
 import requests
+from agent.slack_api_url import SLACK_API
 
 _MAX_PAGES = 30
 
@@ -32,12 +33,15 @@ def summarize_thread(channel_id: str, thread_ts: str, user_token: str | None = N
 
 
 def _fetch_thread_messages(channel_id: str, thread_ts: str, token: str) -> list[dict]:
+    # Asides, `!btw` questions and, in channels tagged for it, messages that don't mention
+    # coolton are never read.
+    from thread_context.thread_history import _in_context
     # thread_ts="" means a code channel's channel-level conversation (see
     # agent.code_channel_store) — there's no thread to fetch replies for, so
     # fall back to the channel's own top-level history instead.
     url = (
-        "https://slack.com/api/conversations.history" if not thread_ts
-        else "https://slack.com/api/conversations.replies"
+        f"{SLACK_API}/conversations.history" if not thread_ts
+        else f"{SLACK_API}/conversations.replies"
     )
     headers = {"Authorization": f"Bearer {token}"}
     all_messages = []
@@ -63,14 +67,6 @@ def _fetch_thread_messages(channel_id: str, thread_ts: str, token: str) -> list[
     return all_messages
 
 
-def _in_context(channel_id: str, message: dict) -> bool:
-    """Asides (`##`, `;;`, `aside ##`), `!btw` questions and, in channels tagged for it,
-    messages that don't mention coolton are never read (thread_history._in_context)."""
-    from thread_context.thread_history import _in_context as allowed
-
-    return allowed(channel_id, message)
-
-
 def _format_messages(messages: list[dict]) -> str:
     lines = []
     for msg in messages:
@@ -88,6 +84,7 @@ def _call_summary_model(conversation_text: str, channel_id: str = "", thread_ts:
     providers.json fallback chain (agent.provider_config), never a hardcoded
     provider/model — if the subagent path is unavailable.
     """
+
     try:
         from agent.deps import AgentDeps
         from agent.subagents import run_subagent
@@ -105,7 +102,7 @@ def _call_summary_model(conversation_text: str, channel_id: str = "", thread_ts:
         )
         task = (
             "Summarize this Slack conversation clearly and concisely. Preserve decisions, "
-            f"open questions, and action items when present.\n\n{conversation_text[:20000]}"
+            f"open questions, and action items when present.\n\n{conversation_text[-20000:]}"
         )
         summary = run_subagent("summarizer", task, deps)
         if summary:
@@ -113,7 +110,7 @@ def _call_summary_model(conversation_text: str, channel_id: str = "", thread_ts:
     except Exception:
         pass
 
-    prompt = f"Summarize the following Slack conversation concisely, highlighting key decisions, questions, and action items:\n\n{conversation_text[:15000]}"
+    prompt = f"Summarize the following Slack conversation concisely, highlighting key decisions, questions, and action items:\n\n{conversation_text[-15000:]}"
     try:
         from pydantic_ai.direct import model_request_sync
         from pydantic_ai.messages import ModelRequest, UserPromptPart

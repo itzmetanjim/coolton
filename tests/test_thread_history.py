@@ -1,8 +1,8 @@
 from unittest.mock import Mock
 
-from pydantic_ai.messages import ModelResponse, UserPromptPart
+from pydantic_ai.messages import ModelRequest, ModelResponse, UserPromptPart
 
-from thread_context.thread_history import build_thread_context
+from thread_context.thread_history import build_thread_context, build_unseen_messages
 
 
 def _client_with_messages(messages):
@@ -100,14 +100,8 @@ def test_build_thread_context_attributes_coolton_own_messages_as_response(monkey
     assert history[0].parts[0].content == "sure, on it"
 
 
-# ---------------------------------------------------------------------------
 # build_unseen_messages — a mention in a thread coolton already has context
 # for picks up what was said since its last turn there.
-# ---------------------------------------------------------------------------
-
-from pydantic_ai.messages import ModelRequest  # noqa: E402
-
-from thread_context.thread_history import build_unseen_messages  # noqa: E402
 
 
 def _texts(model_messages):
@@ -180,7 +174,6 @@ def test_another_bot_is_named_not_just_its_id(monkeypatch):
 
     assert _texts([_to_model_message(client, profile, {}, "UBOT")]) == ["[other bot] gorkie-dev (UB1):\ndone"]
     assert _texts([_to_model_message(client, by_user, {}, "UBOT")]) == ["[other bot] kyto (UB2):\nworking"]
-
 
 
 def test_btw_side_questions_stay_out_of_thread_context(monkeypatch):

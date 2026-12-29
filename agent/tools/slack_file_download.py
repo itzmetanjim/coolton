@@ -2,6 +2,7 @@ import os
 import re
 import requests
 from typing import TYPE_CHECKING
+from agent.slack_api_url import SLACK_API
 
 if TYPE_CHECKING:
     from e2b import Sandbox
@@ -38,6 +39,23 @@ def is_slack_host(raw_url: str) -> bool:
     )
 
 
+def fetch_slack_file(url: str, token: str, max_bytes: int, timeout=(10, 60)) -> bytes | None:
+    """A Slack file's bytes, streamed and cut off at `max_bytes` so a huge one never sits in
+    memory whole. None when the URL isn't Slack's (the request carries the token), the
+    download fails, or the file is over the cap. Raises requests.RequestException."""
+    if not token or not url or not is_slack_host(url):
+        return None
+    with requests.get(url, headers={"Authorization": f"Bearer {token}"}, timeout=timeout, stream=True) as resp:
+        if resp.status_code != 200:
+            return None
+        data = bytearray()
+        for chunk in resp.iter_content(chunk_size=64 * 1024):
+            data.extend(chunk)
+            if len(data) > max_bytes:
+                return None
+    return bytes(data)
+
+
 def download_file_by_id(
     file_id: str,
     user_token: str | None = None,
@@ -72,7 +90,7 @@ def download_file_by_id(
     file_id = match.group(1) if match else file_id
     if not re.match(r"^F[A-Z0-9]+$", file_id):
         return f"Error: Not a Slack file id: {file_id}. get_slack_file only downloads Slack files; use fetch_url for arbitrary web URLs."    # Get file info
-    info_url = "https://slack.com/api/files.info"
+    info_url = f"{SLACK_API}/files.info"
     headers = {"Authorization": f"Bearer {token}"}
 
     try:
@@ -117,40 +135,28 @@ def download_file_by_id(
         if sanitized in ("", ".", "..") or os.path.isabs(sanitized):
             sanitized = "slack-file"
 
-        # Download the file
         file_resp = requests.get(file_url, headers={"Authorization": f"Bearer {token}"}, timeout=(10, 60), stream=True)
         if file_resp.status_code != 200:
             return f"Error: Failed to download file (HTTP {file_resp.status_code})"
 
-        # Enforce size limit (100 MB)
         MAX_SIZE = 100 * 1024 * 1024
-        content_length = file_resp.headers.get("Content-Length") if hasattr(file_resp, "headers") else None
-        try:
-            if content_length and int(content_length) > MAX_SIZE:
-                return f"Error: File exceeds maximum size of {MAX_SIZE // (1024*1024)} MB"
-        except (TypeError, ValueError):
-            pass
+        too_big = f"Error: File exceeds maximum size of {MAX_SIZE // (1024*1024)} MB"
+        content_length = file_resp.headers.get("Content-Length")
+        if content_length and content_length.isdigit() and int(content_length) > MAX_SIZE:
+            return too_big
         chunks = bytearray()
-        try:
-            for chunk in file_resp.iter_content(chunk_size=8192):
-                chunks.extend(chunk)
-                if len(chunks) > MAX_SIZE:
-                    return f"Error: File exceeds maximum size of {MAX_SIZE // (1024*1024)} MB"
-            content = bytes(chunks)
-        except TypeError:
-            # Keep compatibility with simple response doubles and older adapters.
-            content = file_resp.content
-            if len(content) > MAX_SIZE:
-                return f"Error: File exceeds maximum size of {MAX_SIZE // (1024*1024)} MB"
+        for chunk in file_resp.iter_content(chunk_size=8192):
+            chunks.extend(chunk)
+            if len(chunks) > MAX_SIZE:
+                return too_big
+        content = bytes(chunks)
 
         if sandbox:
-            # Save to sandbox downloads/ (mirrors gorkie)
             sandbox.commands.run("mkdir -p ~/downloads")
             sandbox.files.write(f"/home/user/downloads/{sanitized}", content)
             size_str = f"{len(content) / 1024:.0f} KB" if len(content) < 1024 * 1024 else f"{len(content) / 1024 / 1024:.1f} MB"
             return f"Downloaded {sanitized} ({size_str}, {mimetype}) to ~/downloads/{sanitized} in the sandbox."
         else:
-            # Return base64 encoded content for other uses
             import base64
             b64 = base64.b64encode(content).decode()
             return f"Downloaded {default_name} ({len(content)} bytes). Base64: {b64[:100]}..."

@@ -86,9 +86,6 @@ a:hover { text-decoration-color: var(--green-live); }
 button { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--green-live); outline-offset: 2px; }
 
-/* Timestamps and other aligned figures get even columns without a mono face —
-   mono is reserved for code. */
-.tnum { font-variant-numeric: tabular-nums; }
 
 .icon {
   width: 1em; height: 1em; display: block;
@@ -348,7 +345,6 @@ body.resizing-sidebar { cursor: col-resize; user-select: none; }
   max-width: var(--shell);
   margin: 0 auto;
   padding: 7px 20px;
-  gap: 0;
 }
 
 .row-gutter { width: var(--gutter-w); flex-shrink: 0; padding: 3px 12px 0 0; text-align: right; }

@@ -3,8 +3,6 @@ name: django-cotton-ui
 description: 'Builds Django interfaces with Django Cotton UI components, using accessible, themeable Cotton components with Alpine.js and Tailwind CSS. USE FOR: implementing or reviewing Django Cotton UI components. DO NOT USE FOR: generic Django templates without Cotton.'
 ---
 
-# Django Cotton Ui
-
 # django-cotton ui
 
 ## when to use

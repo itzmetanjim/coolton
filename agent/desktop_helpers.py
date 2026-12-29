@@ -1,4 +1,3 @@
-# agent/desktop_helpers.py
 """Computer-use command layer: an XFCE desktop inside coolton's existing per-thread
 E2B sandbox (see agent/sandbox_helpers.py).
 

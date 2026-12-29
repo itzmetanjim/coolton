@@ -45,7 +45,8 @@ def verify(purpose: str, token: str) -> dict | None:
         body, sig = token.rsplit(".", 1)
     except ValueError:
         return None
-    if not hmac.compare_digest(sig, _signature(purpose, body)):
+    # As bytes: compare_digest raises on a str with non-ASCII characters (a mangled token)
+    if not hmac.compare_digest(sig.encode(), _signature(purpose, body).encode()):
         return None
     try:
         payload = json.loads(_b64decode(body))

@@ -85,7 +85,7 @@ def test_join_response_and_finding_the_live_huddle(monkeypatch):
     assert slack_api.find_live_huddle("C1", "4.4") is None
 
 
-# -- the voice session -----------------------------------------------------------------
+# the voice session
 
 class _FakeVoice:
     """Deepgram TTS stand-in: each sentence becomes `frames` 20 ms frames of audio."""
@@ -252,7 +252,7 @@ async def _the_call_is_saved_in_the_thread_history_for_later_turns(monkeypatch, 
     thread's stored history next to what was there before, saved once however often it's saved."""
     from thread_context.store import ConversationStore
 
-    store = ConversationStore(directory=str(tmp_path), legacy_file=None)
+    store = ConversationStore(directory=str(tmp_path))
     monkeypatch.setattr("thread_context.conversation_store", store)
     before = [ModelRequest(parts=[UserPromptPart(content="join the huddle")]), ModelResponse(parts=[TextPart(content="joining!")])]
     store.set_history("C1", "9.9", before)
@@ -280,7 +280,7 @@ async def _the_call_is_saved_in_the_thread_history_for_later_turns(monkeypatch, 
     assert store.get_last_seen_ts("C1", "9.9") == "9.9"  # the next turn still reads the thread
 
 
-# -- the media connection --------------------------------------------------------------
+# the media connection
 
 def _tone(seconds=0.5, rate=48000) -> bytes:
     return b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / rate)))
@@ -383,7 +383,7 @@ async def _chime_connection_talks_listens_and_turns_video_on():
     assert "LEAVE" in received["frames"]
 
 
-# -- how a huddle plugs into the rest of coolton ----------------------------------------
+# how a huddle plugs into the rest of coolton
 
 class _FakeSession:
     def __init__(self):
@@ -414,8 +414,8 @@ def test_the_huddle_thread_goes_to_the_huddle_not_a_normal_turn(monkeypatch, in_
     monkeypatch.setenv("COOLTON_BOT_ID", "BOT1")
     monkeypatch.setattr("agent.policy_consent.has_consent", lambda user_id: True)
     turns = []
-    monkeypatch.setattr("listeners.events.message.run_agent_turn", lambda **kw: turns.append(kw))
-    monkeypatch.setattr("listeners.events.app_mentioned.run_agent_turn", lambda **kw: turns.append(kw))
+    monkeypatch.setattr("listeners.events.turn.run_agent_turn", lambda **kw: turns.append(kw))
+    monkeypatch.setattr("listeners.events.turn.run_agent_turn", lambda **kw: turns.append(kw))
     context = SimpleNamespace(channel_id="C123", user_id="U1", user_token=None)
     common = dict(client=Mock(), context=context, logger=Mock(), say=Mock(), say_stream=Mock(), set_status=None)
 
@@ -430,7 +430,6 @@ def test_stream_tools_share_the_desktop_as_huddle_video_instead_of_a_link(monkey
 
     agent_mod = importlib.import_module("agent.agent")
 
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(agent_mod, "_computer_stream_start", Mock(side_effect=AssertionError("no VNC link")))
     deps = SimpleNamespace(client=Mock(), channel_id="C123", thread_ts="50.5", user_id="U1",
                            last_screenshot_post_ts=0.0, sandbox_keepalive_seconds=0.0)

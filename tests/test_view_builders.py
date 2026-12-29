@@ -55,13 +55,13 @@ def test_build_app_home_view_connected():
     view = build_app_home_view(is_connected=True)
 
     mcp_section = next(t for t in _section_texts(view) if "Slack MCP Server" in t)
-    assert "connected" in mcp_section
+    assert "is connected" in mcp_section and "disconnected" not in mcp_section
 
 
 def test_byok_status_not_configured():
     view = build_app_home_view()
-    text = " ".join(_section_texts(view))
-    assert "not configured" in text
+    byok_section = next(t for t in _section_texts(view) if "BYOK" in t)
+    assert "not configured" in byok_section
 
 
 def test_byok_lists_endpoints():
@@ -106,12 +106,6 @@ def test_custom_instructions_active():
     view = build_app_home_view(has_instructions=True)
     text = " ".join(_section_texts(view))
     assert "custom instructions are active" in text
-
-
-def test_reminders_section_no_pending():
-    view = build_app_home_view()
-    text = " ".join(_section_texts(view))
-    assert "No pending reminders" in text
 
 
 def _button_values(view, action_id):

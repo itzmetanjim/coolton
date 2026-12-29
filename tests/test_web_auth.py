@@ -152,11 +152,9 @@ def test_secure_cookies_true_for_https_redirect_uri():
     assert auth._secure_cookies("https://coolton.tanjim.org/oauth/callback") is True
 
 
-# ---------------------------------------------------------------------------
 # Multi-host redirect_uri selection — coolton.tanjim.org and
 # coolton.lily.hackclub.app are both independently registered with Hack Club
 # Auth, and the app is reachable at both (see _redirect_uri/_request_host).
-# ---------------------------------------------------------------------------
 
 _MULTI_HOST_URI = "https://coolton.tanjim.org/oauth/callback,https://coolton.lily.hackclub.app/oauth/callback"
 
@@ -199,32 +197,20 @@ def test_redirect_uri_falls_back_to_x_forwarded_host_without_x_lily_forwarded_ho
     assert auth._redirect_uri(request) == "https://coolton.lily.hackclub.app/oauth/callback"
 
 
-def test_redirect_uri_falls_back_to_host_without_x_forwarded_host(monkeypatch):
+@pytest.mark.parametrize("host,expected", [
+    # No x-forwarded-host: the Host header decides (the second configured URI, so a
+    # match can't pass for the fallback).
+    ("coolton.lily.hackclub.app", "https://coolton.lily.hackclub.app/oauth/callback"),
+    ("coolton.lily.hackclub.app:443", "https://coolton.lily.hackclub.app/oauth/callback"),
+    ("Coolton.Lily.HackClub.App", "https://coolton.lily.hackclub.app/oauth/callback"),
+    # Matches none: the first configured one.
+    ("some-other-domain.example", "https://coolton.tanjim.org/oauth/callback"),
+])
+def test_redirect_uri_follows_the_host_header(monkeypatch, host, expected):
     monkeypatch.setenv("HCA_REDIRECT_URI", _MULTI_HOST_URI)
     request = Mock()
-    request.headers = {"host": "coolton.tanjim.org"}
-    assert auth._redirect_uri(request) == "https://coolton.tanjim.org/oauth/callback"
-
-
-def test_redirect_uri_ignores_a_port_on_the_host_header(monkeypatch):
-    monkeypatch.setenv("HCA_REDIRECT_URI", _MULTI_HOST_URI)
-    request = Mock()
-    request.headers = {"host": "coolton.tanjim.org:443"}
-    assert auth._redirect_uri(request) == "https://coolton.tanjim.org/oauth/callback"
-
-
-def test_redirect_uri_is_case_insensitive(monkeypatch):
-    monkeypatch.setenv("HCA_REDIRECT_URI", _MULTI_HOST_URI)
-    request = Mock()
-    request.headers = {"host": "Coolton.Tanjim.Org"}
-    assert auth._redirect_uri(request) == "https://coolton.tanjim.org/oauth/callback"
-
-
-def test_redirect_uri_falls_back_to_the_first_configured_when_host_matches_none(monkeypatch):
-    monkeypatch.setenv("HCA_REDIRECT_URI", _MULTI_HOST_URI)
-    request = Mock()
-    request.headers = {"host": "some-other-domain.example"}
-    assert auth._redirect_uri(request) == "https://coolton.tanjim.org/oauth/callback"
+    request.headers = {"host": host}
+    assert auth._redirect_uri(request) == expected
 
 
 def test_redirect_uri_falls_back_to_the_first_configured_with_no_request(monkeypatch):

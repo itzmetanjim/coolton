@@ -159,12 +159,10 @@ def test_no_byok_no_hcai_no_global_key_reports_a_clear_error(monkeypatch):
     assert "BYOK" in result
 
 
-# ---------------------------------------------------------------------------
 # HCAI's daily spending cap (a family-wide outage, not a per-model one — see
 # agent.fallback_cache.mark_family_dead and the matching chat-side check in
 # agent.agent._run_with_provider_chain) — skip the REST of HCAI immediately
 # rather than trying every remaining HCAI model one by one.
-# ---------------------------------------------------------------------------
 
 
 def test_daily_spending_limit_marks_hcai_dead_and_falls_through_to_openai(monkeypatch):
@@ -258,10 +256,8 @@ def test_an_unrelated_error_does_not_mark_the_family_dead(monkeypatch):
     assert fallback_cache.get_dead_families() == {}
 
 
-# ---------------------------------------------------------------------------
 # save_images_to_sandbox — an image URL can come from a user's own BYOK
 # endpoint, so it is fetched inside the sandbox, never by the host.
-# ---------------------------------------------------------------------------
 
 
 class _RecordingSandbox:
@@ -282,8 +278,6 @@ class _RecordingSandbox:
 
 
 def test_http_image_urls_are_fetched_inside_the_sandbox(monkeypatch):
-    from agent.tools import image_gen
-
     host_fetches = []
     monkeypatch.setattr(image_gen.requests, "get", lambda *a, **k: host_fetches.append(a))
     sandbox = _RecordingSandbox(content_type="image/jpeg")
@@ -297,16 +291,12 @@ def test_http_image_urls_are_fetched_inside_the_sandbox(monkeypatch):
 
 
 def test_non_http_image_urls_are_skipped(monkeypatch):
-    from agent.tools import image_gen
-
     sandbox = _RecordingSandbox()
     assert image_gen.save_images_to_sandbox(sandbox, ["file:///etc/passwd", "ftp://x/y.png"], batch="b") == []
     assert not any(c.startswith("curl") for c in sandbox.cmds)
 
 
 def test_data_uri_images_are_written_directly():
-    from agent.tools import image_gen
-
     sandbox = _RecordingSandbox()
     saved = image_gen.save_images_to_sandbox(sandbox, ["data:image/webp;base64,aGk="], batch="b")
     assert saved == ["~/downloads/coolton-image-b-1.webp"]
@@ -314,8 +304,6 @@ def test_data_uri_images_are_written_directly():
 
 
 def test_a_failed_download_is_skipped():
-    from agent.tools import image_gen
-
     sandbox = _RecordingSandbox()
 
     def failing_run(cmd, timeout=None):
@@ -329,11 +317,9 @@ def test_a_failed_download_is_skipped():
     assert image_gen.save_images_to_sandbox(sandbox, ["https://example.com/a.png"], batch="b") == []
 
 
-# ---------------------------------------------------------------------------
 # edit_images — reference images go to HCAI's image model as a multimodal
 # chat completion; the edited image comes back in message.images (response
 # shape verified live against HCAI).
-# ---------------------------------------------------------------------------
 
 _PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 _JPEG = b"\xff\xd8\xff" + b"\x00" * 16
@@ -410,10 +396,8 @@ def test_edit_rejects_an_oversized_reference_without_calling_hcai(monkeypatch):
     post.assert_not_called()
 
 
-# ---------------------------------------------------------------------------
 # Someone's own endpoint can reply with anything: the reply and the images in it
 # are size-capped before they're held in coolton's memory
-# ---------------------------------------------------------------------------
 
 
 class _EndlessReply:

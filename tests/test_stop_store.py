@@ -1,5 +1,7 @@
 import time
 
+import pytest
+
 from agent.stop_store import (
     is_stop_command,
     request_stop,
@@ -35,20 +37,11 @@ def test_later_stop_overrides():
     assert stop_requested_for("C1", "1.1", run_started_at=0.0) is True
 
 
-def test_is_stop_command_bare():
-    assert is_stop_command("!stop") is True
-
-
-def test_is_stop_command_with_surrounding_whitespace():
-    assert is_stop_command("  !stop  \n") is True
-
-
-def test_is_stop_command_with_matching_mention_prefix():
-    assert is_stop_command("<@BOT1> !stop", "BOT1") is True
-
-
-def test_is_stop_command_with_mention_and_extra_whitespace():
-    assert is_stop_command("<@BOT1>   !stop", "BOT1") is True
+@pytest.mark.parametrize("text,bot_id", [
+    ("!stop", ""), ("  !stop  \n", ""), ("<@BOT1> !stop", "BOT1"), ("<@BOT1>   !stop", "BOT1"),
+])
+def test_is_stop_command(text, bot_id):
+    assert is_stop_command(text, bot_id) is True
 
 
 def test_is_stop_command_rejects_embedded_word():

@@ -48,13 +48,6 @@ def test_refresh_fallback_cache_noop_when_nothing_configured(monkeypatch):
     refresh_mock.assert_not_called()
 
 
-def test_group_key_strips_the_per_model_index_suffix():
-    # Matches provider_config._make_provider_name's "<provider_id>_<index>" shape.
-    assert provider_probe._group_key("hcai_2") == "hcai"
-    assert provider_probe._group_key("kilocode_16") == "kilocode"
-    assert provider_probe._group_key("mistral") == "mistral"  # single-model provider, no suffix
-
-
 def test_refresh_fallback_cache_preserves_priority_order_despite_parallel_groups(monkeypatch):
     """refresh_from_results picks the first ok=True entry as the new working
     provider — that's only correct if the final results list comes back in

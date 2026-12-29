@@ -22,7 +22,7 @@ from listeners.events.shared import (
     steer_or_reserve,
     stop_thread,
 )
-from listeners.events.turn import release_reservation, run_agent_turn
+from listeners.events.turn import answer_event, release_reservation
 from thread_context import conversation_store
 
 
@@ -130,8 +130,9 @@ def handle_app_mentioned(
         # What a voice or video clip on it says (agent.voice_clips), only now that they've opted in.
         from agent.voice_clips import notes_for as _clip_notes
         clip_text = _clip_notes(client, event)
-        reserved_at = steer_or_reserve(client, logger, channel_id, thread_ts,
-                                       text + _extra_text(event) + clip_text, user_id, event["ts"])
+        # Forwards, bot cards and link previews come after what they typed (thread_context.message_text).
+        full_text = text + _extra_text(event) + clip_text
+        reserved_at = steer_or_reserve(client, logger, channel_id, thread_ts, full_text, user_id, event["ts"])
         if reserved_at is None:
             return
         try:
@@ -159,7 +160,6 @@ def handle_app_mentioned(
             # going on instead of a generic greeting, and without any history it still
             # generates a natural one itself from the system prompt/personality.
 
-            # Get conversation history
             history = conversation_store.get_history(channel_id, thread_ts)
 
             # Mentioned in a thread we've never been part of: pull in the earlier
@@ -185,26 +185,9 @@ def handle_app_mentioned(
                         logger.info(f"Adding {len(unseen) - 1} unseen thread message(s) to {channel_id}/{thread_ts}")
                         history = [*history, *unseen]
 
-            from agent.tools.vision import download_attached_images
-            from thread_context.message_text import extra_text
-            images = download_attached_images(client, event.get("files"))
-
-            run_agent_turn(
-                client=client,
-                say_stream=say_stream,
-                say=say,
-                logger=logger,
-                channel_id=channel_id,
-                thread_ts=thread_ts,
-                message_ts=event["ts"],
-                user_id=user_id,
-                user_token=context.user_token,
-                # Forwards, bot cards and link previews, after what they typed (thread_context.message_text).
-                text=text + extra_text(event) + clip_text,
-                history=history,
-                images=images,
-                reserved_at=reserved_at,
-            )
+            answer_event(client=client, say_stream=say_stream, say=say, logger=logger, event=event,
+                         channel_id=channel_id, thread_ts=thread_ts, user_id=user_id, user_token=context.user_token,
+                         text=full_text, history=history, reserved_at=reserved_at)
         finally:
             release_reservation(client=client, logger=logger, channel_id=channel_id, thread_ts=thread_ts,
                                 reserved_at=reserved_at, say=say, say_stream=say_stream,

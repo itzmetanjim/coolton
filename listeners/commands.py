@@ -106,13 +106,9 @@ def help_text() -> str:
 
 def _guide_line() -> list[str]:
     """A link to the feature guide canvas (agent.feature_guide_canvas), once it exists."""
-    try:
-        from agent.feature_guide_canvas import canvas_url
+    from agent.feature_guide_canvas import canvas_url
 
-        url = canvas_url()
-    except Exception:
-        logger.exception("!help: couldn't read the feature guide canvas link")
-        url = ""
+    url = canvas_url()
     return [f"everything i can do, with examples: <{url}|the coolton guide>"] if url else []
 
 

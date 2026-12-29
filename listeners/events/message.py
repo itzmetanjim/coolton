@@ -23,7 +23,8 @@ from listeners.events.shared import (
     steer_or_reserve,
     stop_thread,
 )
-from listeners.events.turn import release_reservation, run_agent_turn
+from listeners.events.edits import WRITTEN_SUBTYPES
+from listeners.events.turn import answer_event, release_reservation
 from thread_context import conversation_store
 
 _module_logger = logging.getLogger(__name__)
@@ -32,10 +33,6 @@ _module_logger = logging.getLogger(__name__)
 # user groups (e.g. <!subteam^S123|name>).
 PING_GROUP_MENTION_RE = re.compile(r"<!(channel|here|everyone)>|<!subteam\^")
 
-# Message subtypes that are still someone writing to the thread: a message with a file
-# attached, and a thread reply also sent to the channel. Edits go to listeners.events.edits;
-# every other subtype (deletes, joins, ...) is skipped.
-_ANSWERED_SUBTYPES = {None, "file_share", "thread_broadcast"}
 # Slack's notice that a channel's topic or description (purpose) changed.
 _TOPIC_SUBTYPES = {"channel_topic", "channel_purpose", "group_topic", "group_purpose"}
 
@@ -75,11 +72,11 @@ def handle_message(
         handle_edit(client, context, event, logger)
         return
 
-    if event.get("subtype") not in _ANSWERED_SUBTYPES or is_ignored(context, event):
+    if event.get("subtype") not in WRITTEN_SUBTYPES or is_ignored(context, event):
         # Slack's agent Tasks tab (features.agent_view) doesn't document how a task's run
         # reaches the agent: a DM event coolton skips is logged, so a new kind shows up.
-        if (event.get("channel_type") == "im" and event.get("subtype") not in _ANSWERED_SUBTYPES
-                and event.get("subtype") not in ("message_changed", "message_deleted", "bot_message")):
+        if (event.get("channel_type") == "im" and event.get("subtype") not in WRITTEN_SUBTYPES
+                and event.get("subtype") not in ("message_deleted", "bot_message")):
             logger.info("Skipped DM event subtype=%r keys=%s", event.get("subtype"), sorted(event))
         return
 
@@ -270,37 +267,20 @@ def handle_message(
     # What a voice or video clip on it says (agent.voice_clips), only now that they've opted in.
     from agent.voice_clips import notes_for as _clip_notes
     clip_text = _clip_notes(client, event)
-    reserved_at = steer_or_reserve(client, logger, channel_id, thread_ts, text + _extra_text(event) + clip_text,
-                                   user_id, event["ts"])
+    # Forwards, bot cards and link previews come after what they typed (thread_context.message_text).
+    full_text = text + _extra_text(event) + clip_text
+    reserved_at = steer_or_reserve(client, logger, channel_id, thread_ts, full_text, user_id, event["ts"])
     if reserved_at is None:
         return
 
     try:
         if held_by_private_hooks(client, event, channel_id, thread_ts):
             return
-        # Get conversation history
         history = conversation_store.get_history(channel_id, thread_ts)
 
-        from agent.tools.vision import download_attached_images
-        from thread_context.message_text import extra_text
-        images = download_attached_images(client, event.get("files"))
-
-        run_agent_turn(
-            client=client,
-            say_stream=say_stream,
-            say=say,
-            logger=logger,
-            channel_id=channel_id,
-            thread_ts=thread_ts,
-            message_ts=event["ts"],
-            user_id=user_id,
-            user_token=context.user_token,
-            # Forwards, bot cards and link previews, after what they typed (thread_context.message_text).
-            text=text + extra_text(event) + clip_text,
-            history=history,
-            images=images,
-            reserved_at=reserved_at,
-        )
+        answer_event(client=client, say_stream=say_stream, say=say, logger=logger, event=event,
+                     channel_id=channel_id, thread_ts=thread_ts, user_id=user_id, user_token=context.user_token,
+                     text=full_text, history=history, reserved_at=reserved_at)
 
     except Exception as e:
         report_failure(say, logger, event, e)

@@ -13,7 +13,7 @@ import time
 import av
 from aiortc.mediastreams import MediaStreamTrack
 
-from agent.huddle.chime import VIDEO_SIZE
+from agent.huddle.chime import _VIDEO_FPS, VIDEO_SIZE
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +94,6 @@ class MicResampler:
 
 
 _VIDEO_CLOCK = 90_000
-_VIDEO_FPS = 10
 
 
 class DesktopTrack(MediaStreamTrack):

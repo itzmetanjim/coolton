@@ -248,7 +248,7 @@ def test_an_empty_dm_with_a_clip_becomes_a_turn_about_what_it_says(client, deepg
     event = {"type": "message", "subtype": "file_share", "channel_type": "im", "text": "", "ts": "5.0",
              "channel": "D1", "user": "U1", "files": [_clip()]}
 
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.is_run_active", return_value=False):
         handle_message(client=client, context=context, event=event, logger=Mock(), say=Mock(),
                        say_stream=Mock(), set_status=None)
@@ -267,7 +267,7 @@ def test_no_clip_is_transcribed_before_the_person_opts_in(client, deepgram, monk
     event = {"type": "message", "subtype": "file_share", "channel_type": "im", "text": "", "ts": "5.0",
              "channel": "D1", "user": "U1", "files": [_clip()]}
 
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         handle_message(client=client, context=context, event=event, logger=Mock(), say=Mock(),
                        say_stream=Mock(), set_status=None)
 

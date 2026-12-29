@@ -17,6 +17,7 @@ import threading
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from agent.feature_guide_canvas import canvas_url
 from web.auth import require_slack_id
 
 logger = logging.getLogger(__name__)
@@ -85,7 +86,7 @@ def get_settings(request: Request):
         "is_admin": admin,
         "trace_style": trace_style(user_id),
         "tips": tips_enabled(user_id),
-        "guide_url": _guide_url(),
+        "guide_url": canvas_url(),
         "usage": usage_summary(user_id),
         "providers": providers,
         "commit": {"hash": COMMIT_SHORT_HASH, "url": COMMIT_URL},
@@ -104,26 +105,14 @@ def set_policy(body: PolicyBody, request: Request):
     """Opt in (optionally joining #coolton, like Slack's "opt in and join channel"
     button) or opt out (like the App Home's button)."""
     user_id = _user(request)
-    from agent.policy_consent import POLICY_CHANNEL_ID, clear_pending_for_user, record_consent, revoke_consent
+    from slack_sdk import WebClient
+
+    from agent.policy_consent import opt_in, revoke_consent
 
     if not body.opt_in:
         revoke_consent(user_id, opted_out=True)
         return {"consented": False}
-    joined = False
-    if body.join_channel:
-        try:
-            from slack_sdk import WebClient
-
-            WebClient(token=os.environ.get("SLACK_BOT_TOKEN", "")).conversations_invite(
-                channel=POLICY_CHANNEL_ID, users=user_id)
-            joined = True
-        except Exception as e:
-            data = getattr(getattr(e, "response", None), "data", None) or {}
-            joined = data.get("error") == "already_in_channel"
-            if not joined:
-                logger.warning("web opt-in: couldn't invite %s to the policy channel: %s", user_id, e)
-    record_consent(user_id, joined_policy_channel=joined)
-    clear_pending_for_user(user_id)
+    joined = opt_in(WebClient(token=os.environ.get("SLACK_BOT_TOKEN", "")), user_id, join=body.join_channel)
     return {"consented": True, "joined_channel": joined}
 
 
@@ -244,16 +233,6 @@ def set_prefs(body: PrefsBody, request: Request):
     except ValueError as e:
         raise _bad(e)
     return {"ok": True}
-
-
-def _guide_url() -> str:
-    try:
-        from agent.feature_guide_canvas import canvas_url
-
-        return canvas_url()
-    except Exception:
-        logger.exception("Couldn't read the feature guide canvas link")
-        return ""
 
 
 # --- MCP servers -----------------------------------------------------------------------------

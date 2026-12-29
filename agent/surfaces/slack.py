@@ -1,10 +1,4 @@
-"""Slack implementation of agent.surface.Surface.
-
-Every method here is a direct lift of what agent.agent / agent.plan_block /
-agent.thread_status / agent.tools.emoji_reaction already did when talking
-about "the current thread" — this file doesn't change Slack's behavior, it
-just gives it a name other than "whatever agent.py happened to inline".
-"""
+"""Slack implementation of agent.surface.Surface."""
 
 from __future__ import annotations
 

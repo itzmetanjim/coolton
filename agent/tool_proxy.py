@@ -182,10 +182,8 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
-# ---------------------------------------------------------------------------
 # Sandbox-side helper module (written into /home/user/agent_tools.py in the E2B
 # sandbox). __ALLOWED__ and __SIGNATURES__ are injected before writing.
-# ---------------------------------------------------------------------------
 SANDBOX_MODULE_TEMPLATE = '''"""agent_tools -- call coolton's own tools programmatically.
 
 Every allowlisted tool is exposed as `agent_tools.<name>(*args, **kwargs)`.
@@ -212,14 +210,8 @@ __SIGNATURES__ = __SIGNATURES__
 
 
 def _encode_compound(v):
-    # Every real tool parameter is now a plain scalar (str/int/bool/float) — the
-    # tools that used to take a schema-less dict param (e.g. slack_api_call's
-    # api_parameters) take a JSON-encoded string instead, since models constructing
-    # a JSON-schema tool call struggled with an untyped nested object. That
-    # weakness doesn't apply here: this is ordinary Python code the model wrote
-    # itself, where a dict/list literal is completely natural — encode it to the
-    # JSON string the tool actually expects, transparently, instead of making
-    # every call site spell out json.dumps(...) by hand.
+    # Tools take JSON text where a dict or list goes (agent.tool_args); in Python a
+    # literal is natural, so it's encoded here rather than at every call site.
     if isinstance(v, (dict, list)):
         return json.dumps(v)
     return v
@@ -300,10 +292,7 @@ def format_signatures(registry) -> dict[str, str]:
     """Build {tool_name: "name(arg: type, ...)"} from the agent tool registry."""
     out = {}
     for name, td in registry.items():
-        try:
-            schema = td.tool_def.parameters_json_schema
-        except Exception:
-            continue
+        schema = td.tool_def.parameters_json_schema
         props = schema.get("properties", {}) or {}
         required = set(schema.get("required", []) or [])
         parts = []

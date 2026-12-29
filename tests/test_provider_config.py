@@ -1,3 +1,5 @@
+import pytest
+
 from agent import provider_config
 
 # extract_tag_directive's notion of a "known tag" comes from
@@ -35,16 +37,10 @@ def test_extract_tag_directive_strips_valid_directive(isolated_config):
     assert error is None
 
 
-def test_extract_tag_directive_is_case_insensitive(isolated_config):
+@pytest.mark.parametrize("text", ["[!WITH:MYTAG] hi", "[!WITH: mytag ] hi"])
+def test_extract_tag_directive_ignores_case_and_spaces(isolated_config, text):
     _with_tags(isolated_config, "mytag")
-    text, tag, error = provider_config.extract_tag_directive("[!WITH:MYTAG] hi")
-    assert tag == "mytag"
-    assert error is None
-
-
-def test_extract_tag_directive_strips_surrounding_whitespace_in_tag(isolated_config):
-    _with_tags(isolated_config, "mytag")
-    text, tag, error = provider_config.extract_tag_directive("[!WITH: mytag ] hi")
+    text, tag, error = provider_config.extract_tag_directive(text)
     assert tag == "mytag"
     assert error is None
 
@@ -98,12 +94,10 @@ def test_every_configured_model_declares_a_context_window():
     assert missing == []
 
 
-# ---------------------------------------------------------------------------
 # get_min_context_window — isolated against a throwaway providers.json (the
 # `isolated_config` fixture, tests/conftest.py) so these don't depend on (or
 # accidentally mutate expectations about) the real one, or on which real
 # provider env vars happen to be set.
-# ---------------------------------------------------------------------------
 
 
 def test_get_min_context_window_returns_the_smallest_reachable(isolated_config, monkeypatch):
@@ -173,11 +167,9 @@ def test_get_min_context_window_ignores_models_missing_the_field(isolated_config
     assert provider_config.get_min_context_window() == 77_000
 
 
-# ---------------------------------------------------------------------------
 # is_vision_model — the computer_use tool's gate (agent/agent.py) checks this
 # against ctx.model.model_name, which is NOT an env-var-reachability question
 # (unlike get_min_context_window above), just a tag lookup.
-# ---------------------------------------------------------------------------
 
 
 def test_is_vision_model_matches_a_vision_tagged_model(isolated_config):
@@ -231,11 +223,9 @@ def test_is_vision_model_false_for_a_model_not_in_config(isolated_config):
     assert provider_config.is_vision_model("") is False
 
 
-# ---------------------------------------------------------------------------
 # build_vision_chain — derived directly from the "vision" tag on `models`
 # (no separate hand-maintained vision_models list) so the tag is the single
 # source of truth for both is_vision_model and this chain.
-# ---------------------------------------------------------------------------
 
 
 def test_build_vision_chain_uses_the_vision_tag_not_a_separate_list(isolated_config, monkeypatch):
@@ -273,11 +263,9 @@ def test_build_vision_chain_skips_unreachable_providers(isolated_config, monkeyp
     assert provider_config.build_vision_chain() == []
 
 
-# ---------------------------------------------------------------------------
 # kind=="image" models (agent.tools.image_gen) — must never leak into the
 # ordinary chat pipeline, and build_image_provider_order must never surface
 # an ordinary chat model.
-# ---------------------------------------------------------------------------
 
 _IMAGE_CONFIG = {
     "providers": [{"id": "hcai", "api_url": "https://hcai.example/v1", "api_key_env_var_name": "HCAI_KEY"}],
@@ -334,8 +322,10 @@ def test_build_image_provider_order_defaults_unknown_quality_to_low(isolated_con
     assert [c["model"] for c in order] == ["low-model", "high-model"]
 
 
-def test_build_image_provider_order_is_case_insensitive():
-    assert provider_config._IMAGE_QUALITY_TAGS.get("HIGH".strip().lower()) == "image-high"
+def test_build_image_provider_order_is_case_insensitive(isolated_config, monkeypatch):
+    isolated_config(_IMAGE_CONFIG)
+    monkeypatch.setenv("HCAI_KEY", "k")
+    assert [c["model"] for c in provider_config.build_image_provider_order(" HIGH ")][0] == "high-model"
 
 
 def test_build_image_provider_order_skips_unreachable_provider(isolated_config, monkeypatch):

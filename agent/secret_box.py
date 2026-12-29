@@ -48,3 +48,16 @@ def fernet(env_var: str, key_file: str, salt: bytes) -> Fernet:
         write_private_bytes(key_file, key)
         logger.info("Generated a new encryption key at %s", key_file)
         return Fernet(key)
+
+
+def encrypt(box: Fernet, value: str) -> str:
+    return box.encrypt(value.encode()).decode()
+
+
+def decrypt(box: Fernet, encrypted: str, label: str) -> str:
+    """The plaintext, also registered with agent.redact under `label` so it never shows up in output."""
+    from agent.redact import add_runtime_secret
+
+    value = box.decrypt(encrypted.encode()).decode()
+    add_runtime_secret(label, value)
+    return value

@@ -24,7 +24,7 @@ def _synced(sections: dict[str, str] | None = None):
 
 
 def _feature_of(tip_line: str) -> feature_guide.Feature:
-    return next(f for f in feature_guide.tip_features() if usage_tips._escape(f.tip) in tip_line)
+    return next(f for f in feature_guide.tip_features() if usage_tips.escape_mrkdwn(f.tip) in tip_line)
 
 
 def test_nobody_gets_the_same_tip_twice_in_a_row():
@@ -81,7 +81,7 @@ def test_a_broken_canvas_state_never_breaks_a_reply(monkeypatch):
     assert usage_tips.tip_text("U1") == ""
 
 
-# --- in a reply (listeners.events.turn) -------------------------------------------------
+# in a reply (listeners.events.turn)
 
 def _turn(monkeypatch, run_agent=None, **kwargs):
     import listeners.events.turn as turn
@@ -143,7 +143,7 @@ def test_an_error_reply_has_no_tip(monkeypatch):
     assert ":bulb:" not in say.call_args.kwargs["text"]
 
 
-# --- the setting --------------------------------------------------------------------------
+# the setting
 
 def _select(view, action_id):
     return next(b["accessory"] for b in view["blocks"]

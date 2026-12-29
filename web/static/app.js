@@ -191,7 +191,6 @@
 
   let me = null;
   let currentConversationId = null;
-  let eventSource = null;
   let stopStream = null; // ends the current connectStream: its socket, reconnects and listeners
   let selectionCount = 0; // selectConversation calls so far, to drop a load something newer replaced
   let activeTurnEl = null;
@@ -465,12 +464,9 @@
   // The state "/" and New session both land on: nothing is created (and
   // nothing hits the network) until the first message actually sends — see
   // the composer submit handler, the only place that calls createConversation.
-  function showDraftState(opts) {
-    closeStream();
-    selectionCount++;
-    flushDraft();
-    dropPendingSends();
-    currentConversationId = null;
+  // What opening a conversation (or the draft state, id null) starts from.
+  function resetConversationView(id) {
+    currentConversationId = id;
     activeTurnEl = null;
     spineNodeByStepId = new Map();
     stepStartTs = new Map();
@@ -479,6 +475,14 @@
     isStopping = false;
     updateComposerState();
     updateStatusBar();
+  }
+
+  function showDraftState(opts) {
+    closeStream();
+    selectionCount++;
+    saveDraft();
+    dropPendingSends();
+    resetConversationView(null);
     markSidebarActive(null);
     statusTitleEl.textContent = 'New session';
     showEmptyState();
@@ -504,17 +508,9 @@
   async function selectConversation(id, opts) {
     closeStream();
     const keepPending = !!(opts && opts.keepPending);
-    if (opts && opts.fromDraft) adoptDraftFor(id); else { flushDraft(); loadDraft(id); }
+    if (opts && opts.fromDraft) adoptDraftFor(id); else { saveDraft(); loadDraft(id); }
     if (!keepPending) dropPendingSends();
-    currentConversationId = id;
-    activeTurnEl = null;
-    spineNodeByStepId = new Map();
-    stepStartTs = new Map();
-    messageElBySeq = new Map();
-    isWorking = false;
-    isStopping = false;
-    updateComposerState();
-    updateStatusBar();
+    resetConversationView(id);
     markSidebarActive(id);
     // Bookmarkable, reloadable, and back/forward-able — reloading this exact
     // URL later re-opens this same session (see loadConversations reading it
@@ -564,7 +560,6 @@
 
   function closeStream() {
     if (stopStream) { stopStream(); stopStream = null; }
-    if (eventSource) { eventSource.close(); eventSource = null; }
   }
 
   function connectStream(id, after) {
@@ -587,7 +582,6 @@
       if (stream.signal.aborted || id !== currentConversationId || document.hidden) return;
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
       socket = new WebSocket(`${protocol}//${location.host}/ws/conversations/${encodeURIComponent(id)}?after=${lastSeq}`);
-      eventSource = socket;
 
       socket.onmessage = (msg) => {
         let ev;
@@ -605,7 +599,6 @@
 
       socket.onclose = () => {
         if (stream.signal.aborted || id !== currentConversationId) return;
-        if (eventSource === socket) eventSource = null;
         clearTimeout(reconnectTimer);
         if (!document.hidden) reconnectTimer = setTimeout(open, 2000);
       };
@@ -1707,7 +1700,6 @@
     } catch (e) { /* storage full or blocked: drafts just don't persist */ }
   }
 
-  function flushDraft() { saveDraft(); }
 
   function loadDraft(id) {
     let html = '';

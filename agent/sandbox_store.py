@@ -1,4 +1,3 @@
-# agent/sandbox_store.py
 import threading
 
 from agent.json_file import load_json, save_json

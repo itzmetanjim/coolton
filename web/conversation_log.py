@@ -26,12 +26,14 @@ import time
 import uuid
 from typing import Any, Callable
 
+from agent.json_file import load_json, save_json
+from agent.keyed_locks import KeyedLocks
+
 logger = logging.getLogger(__name__)
 
 STORE_DIR = os.environ.get("WEB_CONVERSATIONS_DIR", "web_conversations")
 
-_locks: dict[str, threading.Lock] = {}
-_locks_guard = threading.Lock()
+_locks = KeyedLocks()
 _last_seq: dict[str, int] = {}
 _subscribers: dict[str, list[Callable[[dict], None]]] = {}
 _subscribers_guard = threading.Lock()
@@ -54,15 +56,6 @@ def get_resuming_conversation_ids() -> set[str]:
     return set(_resuming_conversation_ids)
 
 
-def _lock_for(conversation_id: str) -> threading.Lock:
-    with _locks_guard:
-        lock = _locks.get(conversation_id)
-        if lock is None:
-            lock = threading.Lock()
-            _locks[conversation_id] = lock
-        return lock
-
-
 def _path(conversation_id: str) -> str:
     return os.path.join(STORE_DIR, f"{conversation_id}.jsonl")
 
@@ -71,46 +64,24 @@ def _index_path() -> str:
     return os.path.join(STORE_DIR, "index.json")
 
 
-def _load_index() -> dict:
-    try:
-        with open(_index_path()) as f:
-            return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
-        return {}
-
-
-def _save_index(data: dict) -> None:
-    os.makedirs(STORE_DIR, exist_ok=True)
-    path = _index_path()
-    temp = f"{path}.tmp"
-    with open(temp, "w") as f:
-        json.dump(data, f, indent=2)
-    os.replace(temp, path)
-
-
-# ---------------------------------------------------------------------------
-# Conversation metadata (index.json)
-# ---------------------------------------------------------------------------
-
-
 def create_conversation(owner_id: str, title: str = "") -> str:
     os.makedirs(STORE_DIR, exist_ok=True)
     conversation_id = uuid.uuid4().hex[:16]
     open(_path(conversation_id), "a").close()
     now = time.time()
     with _index_lock:
-        data = _load_index()
+        data = load_json(_index_path())
         data[conversation_id] = {
             "owner_id": owner_id, "title": title,
             "created_at": now, "updated_at": now,
         }
-        _save_index(data)
+        save_json(_index_path(), data)
     return conversation_id
 
 
 def list_conversations(owner_id: str) -> list[dict]:
     with _index_lock:
-        data = _load_index()
+        data = load_json(_index_path())
     rows = [
         {"id": cid, **meta} for cid, meta in data.items()
         if meta.get("owner_id") == owner_id
@@ -150,7 +121,7 @@ def search_conversations(owner_id: str, query: str, limit: int = 30) -> list[dic
 
 def get_conversation_meta(conversation_id: str) -> dict | None:
     with _index_lock:
-        data = _load_index()
+        data = load_json(_index_path())
     meta = data.get(conversation_id)
     return {"id": conversation_id, **meta} if meta else None
 
@@ -162,11 +133,11 @@ def is_owner(conversation_id: str, owner_id: str) -> bool:
 
 def set_title(conversation_id: str, title: str) -> None:
     with _index_lock:
-        data = _load_index()
+        data = load_json(_index_path())
         if conversation_id in data:
             data[conversation_id]["title"] = title
             data[conversation_id]["updated_at"] = time.time()
-            _save_index(data)
+            save_json(_index_path(), data)
 
 
 def title_from_message(text: str, limit: int = 52) -> str:
@@ -193,10 +164,10 @@ def delete_conversation(conversation_id: str) -> bool:
     tears one down once the conversation it belonged to is gone.
     """
     with _index_lock:
-        data = _load_index()
+        data = load_json(_index_path())
         existed = data.pop(conversation_id, None) is not None
         if existed:
-            _save_index(data)
+            save_json(_index_path(), data)
     try:
         os.remove(_path(conversation_id))
     except OSError:
@@ -215,15 +186,10 @@ def delete_conversation(conversation_id: str) -> bool:
 
 def _touch_updated_at(conversation_id: str) -> None:
     with _index_lock:
-        data = _load_index()
+        data = load_json(_index_path())
         if conversation_id in data:
             data[conversation_id]["updated_at"] = time.time()
-            _save_index(data)
-
-
-# ---------------------------------------------------------------------------
-# Event log
-# ---------------------------------------------------------------------------
+            save_json(_index_path(), data)
 
 
 def _last_seq_for(conversation_id: str) -> int:
@@ -239,23 +205,22 @@ def _last_seq_for(conversation_id: str) -> int:
                     continue
                 try:
                     seq = max(seq, json.loads(line).get("seq", 0))
-                except Exception:
-                    continue
+                except (ValueError, AttributeError):
+                    logger.warning("Skipping a corrupt event line in %s", path)
     _last_seq[conversation_id] = seq
     return seq
 
 
 def last_seq(conversation_id: str) -> int:
     """The seq of the conversation's latest event (0 if it has none)."""
-    with _lock_for(conversation_id):
+    with _locks.hold(conversation_id):
         return _last_seq_for(conversation_id)
 
 
 def append_event(conversation_id: str, event: dict[str, Any]) -> dict[str, Any]:
     """Append one event, assigning it the next seq + a timestamp. Returns the
     full stored event (with seq/ts filled in)."""
-    lock = _lock_for(conversation_id)
-    with lock:
+    with _locks.hold(conversation_id):
         seq = _last_seq_for(conversation_id) + 1
         full_event = {"seq": seq, "ts": time.time(), **event}
         os.makedirs(STORE_DIR, exist_ok=True)

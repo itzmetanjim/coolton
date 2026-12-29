@@ -135,9 +135,7 @@ def test_success_schedules_the_handoff(monkeypatch):
     assert args[1:] == ("C1", "Code audit and bug detection in Coolton", "do the thing", "U1", "C0", "1.1")
 
 
-# ---------------------------------------------------------------------------
 # _activate_code_channel
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture(autouse=True)

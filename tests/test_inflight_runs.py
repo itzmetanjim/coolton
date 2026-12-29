@@ -45,16 +45,10 @@ def test_multiple_entries_are_tracked_independently():
     assert entries[0]["channel_id"] == "web"
 
 
-def test_corrupt_json_is_tolerated(tmp_path, monkeypatch):
-    path = tmp_path / "corrupt.json"
-    path.write_text("not json")
-    monkeypatch.setattr(inflight_runs, "STORE_PATH", path)
-    assert inflight_runs.pop_all() == []
-
-
-def test_non_dict_json_is_tolerated(tmp_path, monkeypatch):
-    path = tmp_path / "nondict.json"
-    path.write_text(json.dumps([1, 2, 3]))
+@pytest.mark.parametrize("contents", ["not json", json.dumps([1, 2, 3])])
+def test_an_unreadable_store_is_tolerated(tmp_path, monkeypatch, contents):
+    path = tmp_path / "store.json"
+    path.write_text(contents)
     monkeypatch.setattr(inflight_runs, "STORE_PATH", path)
     assert inflight_runs.pop_all() == []
 

@@ -25,9 +25,7 @@ def not_banned(monkeypatch):
     monkeypatch.setattr("agent.ban_store.is_banned", lambda uid: False)
 
 
-# ---------------------------------------------------------------------------
 # poll_background_jobs / _poll_one
-# ---------------------------------------------------------------------------
 
 
 def test_poll_background_jobs_skips_still_running_jobs(monkeypatch):
@@ -111,9 +109,7 @@ def test_an_abandoned_job_is_folded_into_a_running_turn(monkeypatch):
     assert "no longer tracked" in queued[0][0] and queued[0][1] == _job()["user_id"]
 
 
-# ---------------------------------------------------------------------------
 # _notify_finished
-# ---------------------------------------------------------------------------
 
 
 def test_notify_finished_queues_steering_when_a_run_is_active(monkeypatch):
@@ -167,9 +163,7 @@ def test_notify_finished_skips_a_banned_owner(monkeypatch):
     assert submitted == []
 
 
-# ---------------------------------------------------------------------------
 # _wake — dispatches to web or Slack by channel_id
-# ---------------------------------------------------------------------------
 
 
 def test_wake_dispatches_to_web_for_the_web_channel(monkeypatch):
@@ -332,9 +326,7 @@ def test_wake_slack_banner_post_failure_does_not_start_a_turn(monkeypatch):
     assert turn_calls == []
 
 
-# ---------------------------------------------------------------------------
 # A job whose sandbox is gone: lost, not finished, and no new sandbox for it
-# ---------------------------------------------------------------------------
 
 
 def test_polling_a_recycled_sandbox_never_creates_a_new_one(monkeypatch):

@@ -116,11 +116,9 @@ def test_long_results_are_chunked_not_posted_as_one_oversized_message(monkeypatc
         assert len(call.kwargs["text"]) <= 38000
 
 
-# ---------------------------------------------------------------------------
 # "Test a Provider" — the modal lists every configured provider, and
 # submitting one runs exactly the same probe+report as "Test All Providers",
 # just scoped to that single entry.
-# ---------------------------------------------------------------------------
 
 def test_modal_lists_each_provider_as_name_slash_model():
     order = [("hcai_0", {"model": "z-ai/glm-5.3-flash", "api_key": "secret-key"}),
@@ -185,9 +183,7 @@ def test_submit_for_a_provider_that_disappeared_does_not_probe(monkeypatch):
     assert "no longer a configured provider" in client.chat_postMessage.call_args.kwargs["text"]
 
 
-# ---------------------------------------------------------------------------
 # Maintainer-only: every entry point refuses anyone else before probing.
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("entry", ["all", "open", "submit"])
@@ -213,9 +209,7 @@ def test_provider_tests_are_maintainer_only(monkeypatch, entry):
     assert "maintainer" in client.chat_postEphemeral.call_args.kwargs["text"]
 
 
-# ---------------------------------------------------------------------------
 # Provider test results feed the fallback cache
-# ---------------------------------------------------------------------------
 
 
 def test_single_provider_test_success_marks_a_dead_provider_up(monkeypatch):

@@ -73,7 +73,7 @@ def _visible(messages: list, private: bool) -> list:
 
     from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ToolCallPart, UserPromptPart
 
-    from agent.observational_memory import _LEGACY_SUMMARY_PREFIX, LOG_HEADER
+    from agent.observational_memory import LOG_HEADER
 
     out = []
     for message in messages:
@@ -82,7 +82,7 @@ def _visible(messages: list, private: bool) -> list:
             for part in message.parts:
                 if isinstance(part, UserPromptPart):
                     if (not private and isinstance(part.content, str)
-                            and part.content.startswith((LOG_HEADER, _LEGACY_SUMMARY_PREFIX))):
+                            and part.content.startswith(LOG_HEADER)):
                         continue
                     part = replace(part, content=_without_turn_context(part.content))
                 parts.append(part)
@@ -91,10 +91,8 @@ def _visible(messages: list, private: bool) -> list:
             parts = []
             for part in message.parts:
                 if isinstance(part, ToolCallPart) and part.tool_name == "text_only_response":
-                    try:
-                        part = TextPart(content=str(part.args_as_dict().get("response") or ""))
-                    except Exception:
-                        pass
+                    # args_as_dict doesn't raise: bad JSON comes back as {"INVALID_JSON": ...}
+                    part = TextPart(content=str(part.args_as_dict().get("response") or ""))
                 parts.append(part)
             message = replace(message, parts=parts)
         out.append(message)

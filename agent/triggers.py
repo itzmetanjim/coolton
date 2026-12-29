@@ -315,8 +315,6 @@ def _fire(trigger: dict) -> None:
     ).start()
 
 
-# --- channel watches ------------------------------------------------------------------
-
 def parse_channel(channel: str) -> str:
     """A channel id from "C0123ABCD", "<#C0123ABCD|name>" or a Slack channel link, or ""."""
     channel = (channel or "").strip()
@@ -394,10 +392,11 @@ def _tag_refusal(channel_id: str) -> str | None:
     return None
 
 
-def _watch_refusal(trigger: dict, client=None) -> str | None:
+def _watch_refusal(trigger: dict, client=None, info: dict | None = None) -> str | None:
     """Why a channel watch may not fire (or be set) now, or None: the channel's RFC 2i
     tags, whether its messages may be read where the watch reports, and whether it's
-    shared with another workspace or organization (it may have become one since)."""
+    shared with another workspace or organization (it may have become one since).
+    `info`: the channel's conversations.info, when the caller already has it."""
     from agent.slack_access import channel_read_error
     from listeners.events.shared import IGNORED_CHANNEL_ID
 
@@ -407,10 +406,11 @@ def _watch_refusal(trigger: dict, client=None) -> str | None:
         trigger["channel_id"], trigger["origin_channel"], content=False)
     if refusal:
         return refusal
-    try:
-        info = _channel_info(client, trigger["channel_id"])
-    except Exception as e:
-        return f"couldn't look it up ({e})"
+    if info is None:
+        try:
+            info = _channel_info(client, trigger["channel_id"])
+        except Exception as e:
+            return f"couldn't look it up ({e})"
     if info.get("is_ext_shared") or info.get("is_shared") or info.get("is_pending_ext_shared"):
         return "it's shared with another workspace or organization (like Slack Connect)"
     return None
@@ -465,13 +465,13 @@ def create_watch(client, user_id: str, origin_channel: str, origin_thread: str, 
         "link": f"https://slack.com/app_redirect?channel={channel_id}",
         "created_at": time.time(), "expires_at": time.time() + EXPIRE_DAYS * 86400,
     }
-    refusal = _watch_refusal(trigger, client)
-    if refusal:
-        return f"Error: coolton can't watch <#{channel_id}>: {refusal}."
     try:
         info = _channel_info(client, channel_id)
     except Exception as e:
         return f"Error: couldn't look up <#{channel_id}> ({e})."
+    refusal = _watch_refusal(trigger, client, info)
+    if refusal:
+        return f"Error: coolton can't watch <#{channel_id}>: {refusal}."
     if info.get("is_im") or info.get("is_mpim"):
         return "Error: watches are for channels, not DMs or group DMs."
     if not info.get("is_member"):

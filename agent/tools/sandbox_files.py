@@ -28,15 +28,7 @@ def _get_sandbox(channel_id: str, thread_ts: str):
         return None, f"Error: {e}"
 
 
-def _decode(content) -> str:
-    if isinstance(content, bytes):
-        return content.decode("utf-8", errors="replace")
-    return content
-
-
-# ---------------------------------------------------------------------------
 # Read
-# ---------------------------------------------------------------------------
 
 
 @holds_sandbox
@@ -87,7 +79,7 @@ def read_sandbox_file(
     except Exception as e:
         return f"Error reading file: {str(e)}"
 
-    text = _decode(content)
+    text = content.decode("utf-8", errors="replace")
     if text == "":
         return f"(empty file: {path})"
 
@@ -143,9 +135,7 @@ def _read_range_in_sandbox(sandbox, path: str, offset: int, limit: int, size: in
     return result
 
 
-# ---------------------------------------------------------------------------
 # Write
-# ---------------------------------------------------------------------------
 
 
 @holds_sandbox
@@ -176,9 +166,7 @@ def write_sandbox_file(channel_id: str, thread_ts: str, path: str, content: str)
         return f"Error writing file: {str(e)}"
 
 
-# ---------------------------------------------------------------------------
 # Edit
-# ---------------------------------------------------------------------------
 
 
 @holds_sandbox
@@ -222,7 +210,14 @@ def edit_sandbox_file(
     except Exception as e:
         return f"Error reading file: {str(e)}"
 
-    text = _decode(content)
+    if isinstance(content, bytes):
+        try:
+            text = content.decode("utf-8")
+        except UnicodeDecodeError:
+            # Decoding with replacement and writing back would corrupt every other byte of it
+            return f"Error: {path} isn't UTF-8 text. Edit it with run_linux_command (sed, python) instead."
+    else:
+        text = content
     count = text.count(old_string)
     if count == 0:
         return (
@@ -247,9 +242,7 @@ def edit_sandbox_file(
     return f"Replaced {replaced} occurrence(s) in {path}."
 
 
-# ---------------------------------------------------------------------------
 # Grep
-# ---------------------------------------------------------------------------
 
 _GREP_OUTPUT_MODES = {"content", "files_with_matches", "count"}
 
@@ -303,28 +296,23 @@ def search_sandbox_files(
         flags = [f for f in flags if f != "-n"] + ["-c"]
     elif context_lines > 0:
         flags += ["-C", str(context_lines)]
+    # grep -c prints "path:0" for every file it looked at: drop those before head cuts the list
+    only_matches = " | grep -v ':0$'" if output_mode == "count" else ""
 
-    cmd = f"grep {' '.join(flags)} {shlex.quote(pattern)} {shlex.quote(path)} 2>/dev/null | head -n {max(1, head_limit)} | cut -c 1-{_MAX_LINE_CHARS}"
+    # -e: a pattern starting with "-" is the pattern, not an option
+    cmd = f"grep {' '.join(flags)} -e {shlex.quote(pattern)} -- {shlex.quote(path)} 2>/dev/null{only_matches} | head -n {max(1, head_limit)} | cut -c 1-{_MAX_LINE_CHARS}"
     try:
         result = sandbox.commands.run(cmd)
     except Exception as e:
         return f"Error searching files: {str(e)}"
 
     output = (result.stdout or "").rstrip("\n")
-    if output_mode == "count":
-        # grep -c prints "path:0" for every file it looked at, even non-matches —
-        # keep only files that actually matched.
-        output = "\n".join(
-            line for line in output.splitlines() if not line.endswith(":0")
-        )
     if not output.strip():
         return "No matches found."
     return output
 
 
-# ---------------------------------------------------------------------------
 # Glob
-# ---------------------------------------------------------------------------
 
 
 @holds_sandbox

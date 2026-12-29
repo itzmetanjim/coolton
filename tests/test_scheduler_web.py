@@ -15,9 +15,6 @@ OWNER = "UWEBOWNER"
 def stores(monkeypatch, tmp_path):
     monkeypatch.setattr(scheduler, "SCHEDULED_TASKS_FILE", str(tmp_path / "scheduled_tasks.json"))
     monkeypatch.setattr(scheduler, "_scheduler", None)
-    monkeypatch.setattr(log, "STORE_DIR", str(tmp_path / "web_conversations"))
-    log._locks.clear()
-    log._last_seq.clear()
     monkeypatch.setattr("agent.active_runs._active_since", {})
     monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
 

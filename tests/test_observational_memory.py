@@ -120,15 +120,13 @@ def test_a_tool_call_is_never_separated_from_its_result(monkeypatch):
     assert isinstance(tail[0], ModelResponse) and tail[0].parts[0].tool_call_id == "c1"
 
 
-def test_a_small_model_observes_sooner_and_an_old_summary_seeds_the_log(monkeypatch):
+def test_a_small_model_observes_sooner(monkeypatch):
     _observer(monkeypatch, lines="- newer")
-    legacy = ModelRequest(parts=[UserPromptPart("[Earlier conversation summary — 40 older messages compressed]\nthey talked about X")])
-    history = [legacy, *[m for i in range(8) for m in _turn(i)]]  # ~16k tokens
+    history = [m for i in range(8) for m in _turn(i)]  # ~16k tokens
 
     assert om.maybe_observe(history, DEPS) is history  # fine for a 1M-token model
     small = om.maybe_observe(history, DEPS, context_window=32_000)
-    assert small[0].parts[-1].content == (
-        f"{om.LOG_HEADER}\n- (summary of the earliest part of the thread) they talked about X\n- newer")
+    assert small[0].parts[-1].content == f"{om.LOG_HEADER}\n- newer"
 
 
 def test_images_count_as_an_image_not_as_their_bytes():

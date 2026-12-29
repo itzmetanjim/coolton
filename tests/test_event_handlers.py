@@ -1,4 +1,4 @@
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -74,9 +74,7 @@ def _mention(ctx, **event):
 
 @pytest.mark.parametrize("sender", [{"bot_id": "B123"}, {"app_id": "A123"}])  # a bot, or an app's user token
 def test_message_skips_bot_and_app_messages(ctx, sender):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _msg(ctx, channel_type="im", **sender)  # a DM, which would otherwise always get a turn
         run_turn.assert_not_called()
 
@@ -87,23 +85,19 @@ def test_message_skips_bot_and_app_messages(ctx, sender):
     (("U1",), "U1", False),  # cooltonUser's own posts, even if it's listed as an admin
 ])
 def test_an_admins_app_posted_message_is_answered(ctx, monkeypatch, admins, coolton_user, answered):
-    from unittest.mock import patch
-
     monkeypatch.setattr("agent.admin_alerts.ADMIN_USER_IDS", admins)
     monkeypatch.setenv("COOLTON_USER_ID", coolton_user)
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _msg(ctx, channel_type="im", app_id="A123", user="U1")
     assert run_turn.called is answered
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _msg(ctx, channel_type="im", app_id="A123", bot_id="B1", user="U1")  # a bot post never counts
     run_turn.assert_not_called()
 
 
 def test_message_skips_hardcoded_channel(ctx, monkeypatch):
     ctx.context.channel_id = "C06QV2T1P4G"
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _msg(ctx)
         run_turn.assert_not_called()
 
@@ -113,10 +107,8 @@ def test_message_skips_hardcoded_channel(ctx, monkeypatch):
 ])
 def test_message_answers_a_message_with_a_file_but_not_an_edit(ctx, monkeypatch, subtype, answered):
     """Every subtype used to be dropped, so a DM with a screenshot attached got no answer."""
-    from unittest.mock import patch
-
     monkeypatch.setattr("listeners.events.message.is_thread_engaged", lambda *a: True)
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.is_run_active", return_value=False), \
          patch("agent.tools.vision.download_attached_images", return_value=[]):
         _msg(ctx, channel_type="im", subtype=subtype)
@@ -124,9 +116,7 @@ def test_message_answers_a_message_with_a_file_but_not_an_edit(ctx, monkeypatch,
 
 
 def test_message_mentions_are_handled_by_app_mentioned(monkeypatch):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("os.environ.get", side_effect=lambda k, d=None: {"COOLTON_BOT_ID": "BOT1"}.get(k, d)):
         client, context, say, say_stream, logger = Mock(), Mock(), Mock(), Mock(), Mock()
         context.channel_id = "C123"
@@ -141,9 +131,7 @@ def test_message_dm_mention_is_not_dropped(monkeypatch):
     never emits an app_mention event for a DM, so a DM containing "<@BOT_ID> ..."
     would otherwise be silently dropped by both handlers (previously reported: !stop
     and every other message ignored when the bot was pinged inside a DM)."""
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.message.is_thread_engaged", return_value=True), \
          patch("os.environ.get", side_effect=lambda k, d=None: {"COOLTON_BOT_ID": "BOT1"}.get(k, d)):
         client, context, say, say_stream, logger = Mock(), Mock(), Mock(), Mock(), Mock()
@@ -161,9 +149,7 @@ def test_message_dm_mention_is_not_dropped(monkeypatch):
 
 
 def test_message_stop_requests_halt_in_dm(monkeypatch):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.request_stop") as request_stop:
         client, context, say, say_stream, logger = Mock(), Mock(), Mock(), Mock(), Mock()
         context.channel_id = "D123"
@@ -178,9 +164,7 @@ def test_message_stop_requests_halt_in_dm(monkeypatch):
 def test_message_embedded_stop_word_in_dm_does_not_halt(monkeypatch):
     """A normal prompt that merely contains the word "!stop" (not the whole
     message) must never be treated as a stop command, even in a DM."""
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.request_stop") as request_stop, \
          patch("listeners.events.message.is_thread_engaged", return_value=True):
         client, context, say, say_stream, logger = Mock(), Mock(), Mock(), Mock(), Mock()
@@ -196,27 +180,21 @@ def test_message_embedded_stop_word_in_dm_does_not_halt(monkeypatch):
 
 
 def test_message_skips_top_level_channel_messages(ctx, monkeypatch):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _msg(ctx, channel_type="channel")  # no thread_ts
         run_turn.assert_not_called()
 
 
 def test_message_skips_unengaged_thread(ctx, monkeypatch):
 
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.message.is_thread_engaged", return_value=False):
         _msg(ctx, channel_type="channel", thread_ts="1.1")
         run_turn.assert_not_called()
 
 
 def test_message_engages_in_dm(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _msg(ctx, channel_type="im")
         run_turn.assert_called_once()
         kwargs = run_turn.call_args.kwargs
@@ -229,9 +207,7 @@ def test_message_engages_in_dm(ctx):
 
 
 def test_message_steers_into_active_run_instead_of_starting_a_new_one(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.is_run_active", return_value=True), \
          patch("listeners.events.shared.queue_steering_message") as queue_steering:
         _msg(ctx, channel_type="im", text="also check the other thing")
@@ -244,9 +220,7 @@ def test_message_steers_into_active_run_instead_of_starting_a_new_one(ctx):
 
 
 def test_message_does_not_steer_when_no_run_is_active(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.is_run_active", return_value=False):
         _msg(ctx, channel_type="im")
 
@@ -254,33 +228,25 @@ def test_message_does_not_steer_when_no_run_is_active(ctx):
         ctx.client.reactions_add.assert_not_called()
 
 
-# ---------------------------------------------------------------------------
 # handle_app_mentioned
-# ---------------------------------------------------------------------------
 
 
 def test_app_mentioned_skips_hardcoded_channel(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         ctx.context.channel_id = "C06QV2T1P4G"
         _mention(ctx)
         run_turn.assert_not_called()
 
 
 def test_app_mentioned_ignores_hashtag_prefix(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _mention(ctx, text="## agenda")
         run_turn.assert_not_called()
 
 
 def test_app_mentioned_stop(ctx):
 
-    from unittest.mock import patch
-
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.request_stop") as request_stop:
         _mention(ctx, text="!stop")
         request_stop.assert_called_once_with("C123", "111.111")
@@ -290,9 +256,7 @@ def test_app_mentioned_stop(ctx):
 
 def test_app_mentioned_starter_mention_joins_thread(ctx):
 
-    from unittest.mock import patch
-
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.app_mentioned.join_thread") as join_thread, \
          patch("listeners.events.app_mentioned.ensure_coolton_user_in_channel"):
         _mention(ctx, text="<@BOT1> hi", ts="1.1", thread_ts="1.1")
@@ -301,9 +265,7 @@ def test_app_mentioned_starter_mention_joins_thread(ctx):
 
 
 def test_app_mentioned_steers_into_active_run_instead_of_starting_a_new_one(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.app_mentioned.ensure_coolton_user_in_channel"), \
          patch("listeners.events.shared.is_run_active", return_value=True), \
          patch("listeners.events.shared.queue_steering_message") as queue_steering:
@@ -317,9 +279,7 @@ def test_app_mentioned_steers_into_active_run_instead_of_starting_a_new_one(ctx)
 
 
 def test_app_mentioned_does_not_steer_when_no_run_is_active(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.app_mentioned.ensure_coolton_user_in_channel"), \
          patch("listeners.events.app_mentioned.join_thread"), \
          patch("listeners.events.shared.is_run_active", return_value=False):
@@ -331,9 +291,7 @@ def test_app_mentioned_does_not_steer_when_no_run_is_active(ctx):
 
 def test_app_mentioned_mid_thread_mention_does_not_join(ctx):
 
-    from unittest.mock import patch
-
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.app_mentioned.join_thread") as join_thread:
         _mention(ctx, text="<@BOT1> hi", ts="111.111", thread_ts="1.1")
         join_thread.assert_not_called()
@@ -345,10 +303,8 @@ def test_app_mentioned_empty_ping_runs_a_turn_with_thread_context_prefilled(ctx)
     greeting and never touch history at all. It should run a real turn instead, with
     the thread's existing context prefilled if there is any, so the model can respond
     to what's actually going on rather than a generic string."""
-    from unittest.mock import patch
-
     store = Mock(get_history=Mock(return_value=None))
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.app_mentioned.conversation_store", store):
         _mention(ctx, text="<@BOT1>", ts="111.111", thread_ts="1.1")
         run_turn.assert_called_once()
@@ -359,11 +315,9 @@ def test_app_mentioned_empty_ping_runs_a_turn_with_thread_context_prefilled(ctx)
 def test_app_mentioned_builds_thread_context_when_history_none(ctx):
     import thread_context.thread_history as th
 
-    from unittest.mock import patch
-
     store = Mock(get_history=Mock(return_value=None))
 
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.app_mentioned.conversation_store", store):
         _mention(ctx, text="<@BOT1> hi", ts="111.111", thread_ts="1.1")
         th.build_thread_context.assert_called_once()
@@ -372,11 +326,9 @@ def test_app_mentioned_builds_thread_context_when_history_none(ctx):
 
 
 def test_app_mentioned_uses_existing_history(ctx):
-    from unittest.mock import patch
-
     store = Mock(get_history=Mock(return_value=["old-history"]))
 
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.app_mentioned.conversation_store", store), \
          patch("thread_context.thread_history.build_thread_context") as build_ctx:
         _mention(ctx, text="<@BOT1> hi")
@@ -389,17 +341,13 @@ def test_app_mentioned_uses_existing_history(ctx):
     {"subtype": "document_mention"}, {"document_mention": {"file_id": "F1"}},  # Slack's post about a canvas mention
 ])
 def test_app_mentioned_skips_bots_apps_and_canvas_mentions(ctx, sender):
-    from unittest.mock import patch
-
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _mention(ctx, **sender)
     run_turn.assert_not_called()
     ctx.say.assert_not_called()
 
 
-# ---------------------------------------------------------------------------
 # Policy opt-in: only fires for messages coolton would actually answer
-# ---------------------------------------------------------------------------
 
 
 def _no_consent(monkeypatch):
@@ -409,9 +357,7 @@ def _no_consent(monkeypatch):
 
 def test_message_non_consenting_user_in_unengaged_thread_gets_no_opt_in(ctx, monkeypatch):
     _no_consent(monkeypatch)
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.message.is_thread_engaged", return_value=False):
         _msg(ctx, channel_type="channel", thread_ts="1.1")
     ctx.say.assert_not_called()
@@ -420,9 +366,7 @@ def test_message_non_consenting_user_in_unengaged_thread_gets_no_opt_in(ctx, mon
 
 def test_message_non_consenting_user_top_level_channel_gets_no_opt_in(ctx, monkeypatch):
     _no_consent(monkeypatch)
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _msg(ctx, channel_type="channel")
     ctx.say.assert_not_called()
     run_turn.assert_not_called()
@@ -430,9 +374,7 @@ def test_message_non_consenting_user_top_level_channel_gets_no_opt_in(ctx, monke
 
 def test_message_non_consenting_user_in_dm_gets_opt_in(ctx, monkeypatch):
     _no_consent(monkeypatch)
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("agent.policy_consent.save_pending", return_value="pending-1") as save_pending, \
          patch("agent.policy_consent.build_opt_in_blocks", return_value=[]) as build_blocks:
         _msg(ctx, channel_type="im")
@@ -447,9 +389,7 @@ def test_message_non_consenting_user_in_dm_gets_opt_in(ctx, monkeypatch):
 
 def test_app_mentioned_non_consenting_user_gets_opt_in(ctx, monkeypatch):
     _no_consent(monkeypatch)
-    from unittest.mock import patch
-
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("agent.policy_consent.save_pending", return_value="pending-1") as save_pending, \
          patch("agent.policy_consent.build_opt_in_blocks", return_value=[]) as build_blocks:
         _mention(ctx, text="<@BOT1> hi")
@@ -463,9 +403,7 @@ def test_app_mentioned_non_consenting_user_gets_opt_in(ctx, monkeypatch):
 
 def test_app_mentioned_stop_works_without_consent(ctx, monkeypatch):
     _no_consent(monkeypatch)
-    from unittest.mock import patch
-
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.request_stop") as request_stop:
         _mention(ctx, text="!stop")
     request_stop.assert_called_once_with("C123", "111.111")
@@ -474,47 +412,35 @@ def test_app_mentioned_stop_works_without_consent(ctx, monkeypatch):
     run_turn.assert_not_called()
 
 
-# ---------------------------------------------------------------------------
 # Rule 1: Double-hash (##) convention - blocks everything including mentions
-# ---------------------------------------------------------------------------
 
 
 def test_message_ignores_double_hash_in_dm(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _msg(ctx, text="## internal note", channel_type="im")
         run_turn.assert_not_called()
 
 
 def test_app_mentioned_ignores_double_hash_even_with_mention(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _mention(ctx, text="## agenda <@BOT1>")
         run_turn.assert_not_called()
 
 
 def test_message_double_hash_blocks_stop_command_in_dm(ctx, monkeypatch):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.request_stop") as request_stop:
         _msg(ctx, text="## !stop", channel_type="im")
         request_stop.assert_not_called()
         run_turn.assert_not_called()
 
 
-# ---------------------------------------------------------------------------
 # Rule 2: Thread stop command (@bot !stop)
-# ---------------------------------------------------------------------------
 
 
 def test_app_mentioned_stop_in_thread(ctx, monkeypatch):
-    from unittest.mock import patch
-
     monkeypatch.setenv("COOLTON_BOT_ID", "BOT1")
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.request_stop") as request_stop:
         _mention(ctx, text="<@BOT1> !stop", ts="111.111", thread_ts="1.1")
         request_stop.assert_called_once_with("C123", "1.1")
@@ -526,10 +452,8 @@ def test_app_mentioned_embedded_stop_word_does_not_halt(ctx, monkeypatch):
     """A mention that merely mentions the word "!stop" mid-sentence must not halt —
     only a mention whose remaining content, once the mention itself is stripped, is
     exactly "!stop"."""
-    from unittest.mock import patch
-
     monkeypatch.setenv("COOLTON_BOT_ID", "BOT1")
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.request_stop") as request_stop:
         _mention(ctx, text="<@BOT1> what does !stop do?", ts="111.111", thread_ts="1.1")
         request_stop.assert_not_called()
@@ -537,10 +461,8 @@ def test_app_mentioned_embedded_stop_word_does_not_halt(ctx, monkeypatch):
 
 
 def test_message_stop_in_dm_only(ctx, monkeypatch):
-    from unittest.mock import patch
-
     monkeypatch.setenv("COOLTON_BOT_ID", "BOT1")
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.request_stop") as request_stop:
         _msg(ctx, text="<@BOT1> !stop", channel_type="im")
         request_stop.assert_called_once_with("C123", "111.111")
@@ -549,61 +471,45 @@ def test_message_stop_in_dm_only(ctx, monkeypatch):
 
 
 def test_message_stop_ignored_in_channel_without_mention(ctx, monkeypatch):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.request_stop") as request_stop:
         _msg(ctx, text="please !stop now", channel_type="channel", thread_ts="1.1")
         request_stop.assert_not_called()
         run_turn.assert_not_called()
 
 
-# ---------------------------------------------------------------------------
 # Rule 3: Ping group mentions without direct bot mention
-# ---------------------------------------------------------------------------
 
 
 def test_message_ignores_at_channel_without_bot_mention(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _msg(ctx, text="<!channel> hello everyone", channel_type="im")
         run_turn.assert_not_called()
 
 
 def test_message_ignores_user_group_without_bot_mention(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _msg(ctx, text="<!subteam^S123|team> please review", channel_type="im")
         run_turn.assert_not_called()
 
 
 def test_app_mentioned_ping_group_allowed(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _mention(ctx, text="<@BOT1> <!channel> important!")
         run_turn.assert_called_once()
 
 
-# ---------------------------------------------------------------------------
 # Rule 4: Angle-bracket (<>) convention - blocks unless explicit @-mention
-# ---------------------------------------------------------------------------
 
 
 def test_message_ignores_angle_brackets_in_dm(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _msg(ctx, text="<> ignore me", channel_type="im")
         run_turn.assert_not_called()
 
 
 def test_message_ignores_html_escaped_angle_brackets(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         # Slack HTML-escapes literal angle brackets: a user-typed "<>" arrives
         # as "&lt;&gt;". Regression test for the production bug.
         _msg(ctx, text="&lt;&gt; if you can see this, reply with: 3ee7d3c6", channel_type="im")
@@ -611,39 +517,29 @@ def test_message_ignores_html_escaped_angle_brackets(ctx):
 
 
 def test_app_mentioned_angle_brackets_allowed_with_mention(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _mention(ctx, text="<> <@BOT1> hello")
         run_turn.assert_called_once()
 
 
-# ---------------------------------------------------------------------------
 # Edge cases: whitespace, case, messages that should still process
-# ---------------------------------------------------------------------------
 
 
 def test_message_processes_normal_message_in_engaged_thread(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.message.is_thread_engaged", return_value=True):
         _msg(ctx, text="hello there", channel_type="channel", thread_ts="1.1")
         run_turn.assert_called_once()
 
 
 def test_message_processes_whitespace_before_double_hash(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _msg(ctx, text="  ## still blocked", channel_type="im")
         run_turn.assert_not_called()
 
 
 def test_message_processes_whitespace_before_angle_brackets(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _msg(ctx, text="  <> still blocked", channel_type="im")
         run_turn.assert_not_called()
 
@@ -652,15 +548,11 @@ def test_message_processes_whitespace_before_angle_brackets(ctx):
         # <> is literal characters, not case-sensitive
 
 
-# ---------------------------------------------------------------------------
 # !ban / !unban
-# ---------------------------------------------------------------------------
 
 
 def test_message_dm_ban_by_admin_applies_and_reacts(monkeypatch):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.apply_ban_command") as apply_ban:
         client, context, say, say_stream, logger = Mock(), Mock(), Mock(), Mock(), Mock()
         context.channel_id = "D123"
@@ -676,9 +568,7 @@ def test_message_dm_ban_by_admin_applies_and_reacts(monkeypatch):
 
 
 def test_message_dm_ban_by_non_admin_is_silently_ignored(monkeypatch):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.apply_ban_command") as apply_ban:
         client, context, say, say_stream, logger = Mock(), Mock(), Mock(), Mock(), Mock()
         context.channel_id = "D123"
@@ -695,9 +585,7 @@ def test_message_dm_ban_by_non_admin_is_silently_ignored(monkeypatch):
 
 
 def test_message_dm_unban_by_admin_applies(monkeypatch):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.apply_ban_command") as apply_ban:
         client, context, say, say_stream, logger = Mock(), Mock(), Mock(), Mock(), Mock()
         context.channel_id = "D123"
@@ -712,9 +600,7 @@ def test_message_dm_unban_by_admin_applies(monkeypatch):
 
 
 def test_app_mentioned_ban_by_admin_applies_and_reacts(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.apply_ban_command") as apply_ban:
         ctx.context.user_id = ADMIN_ID
         _mention(ctx, text="!ban <@U999> spamming")
@@ -724,9 +610,7 @@ def test_app_mentioned_ban_by_admin_applies_and_reacts(ctx):
 
 
 def test_app_mentioned_ban_by_non_admin_is_silently_ignored(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.apply_ban_command") as apply_ban:
         ctx.context.user_id = "U_SOME_RANDOM_USER"
         _mention(ctx, text="!ban <@U999> spamming")
@@ -736,27 +620,21 @@ def test_app_mentioned_ban_by_non_admin_is_silently_ignored(ctx):
         run_turn.assert_not_called()
 
 
-# ---------------------------------------------------------------------------
 # Ban enforcement: a banned user gets nothing at all, even mid-active-run
 # (steering) or via !stop — both bypass run_agent_turn's own is_banned() check.
-# ---------------------------------------------------------------------------
 
 
 def test_message_banned_user_gets_nothing_even_in_dm(ctx, monkeypatch):
-    from unittest.mock import patch
-
     monkeypatch.setattr("agent.ban_store.is_banned", lambda uid: uid == "U1")
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _msg(ctx, channel_type="im", text="hello")
         run_turn.assert_not_called()
         ctx.say.assert_not_called()
 
 
 def test_message_banned_user_cannot_steer_an_active_run(ctx, monkeypatch):
-    from unittest.mock import patch
-
     monkeypatch.setattr("agent.ban_store.is_banned", lambda uid: uid == "U1")
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.is_run_active", return_value=True), \
          patch("listeners.events.shared.queue_steering_message") as queue_steering:
         _msg(ctx, channel_type="im", text="do something else")
@@ -766,10 +644,8 @@ def test_message_banned_user_cannot_steer_an_active_run(ctx, monkeypatch):
 
 
 def test_message_banned_user_cannot_stop(ctx, monkeypatch):
-    from unittest.mock import patch
-
     monkeypatch.setattr("agent.ban_store.is_banned", lambda uid: uid == "U1")
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.request_stop") as request_stop:
         _msg(ctx, channel_type="im", text="!stop")
         request_stop.assert_not_called()
@@ -778,20 +654,16 @@ def test_message_banned_user_cannot_stop(ctx, monkeypatch):
 
 
 def test_app_mentioned_banned_user_gets_nothing(ctx, monkeypatch):
-    from unittest.mock import patch
-
     monkeypatch.setattr("agent.ban_store.is_banned", lambda uid: uid == "U1")
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _mention(ctx, text="<@BOT1> hello")
         run_turn.assert_not_called()
         ctx.say.assert_not_called()
 
 
 def test_app_mentioned_banned_user_cannot_steer_an_active_run(ctx, monkeypatch):
-    from unittest.mock import patch
-
     monkeypatch.setattr("agent.ban_store.is_banned", lambda uid: uid == "U1")
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.is_run_active", return_value=True), \
          patch("listeners.events.shared.queue_steering_message") as queue_steering:
         _mention(ctx, text="<@BOT1> also check this", ts="1.1", thread_ts="1.1")
@@ -801,10 +673,8 @@ def test_app_mentioned_banned_user_cannot_steer_an_active_run(ctx, monkeypatch):
 
 
 def test_app_mentioned_banned_user_cannot_stop(ctx, monkeypatch):
-    from unittest.mock import patch
-
     monkeypatch.setattr("agent.ban_store.is_banned", lambda uid: uid == "U1")
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.request_stop") as request_stop:
         _mention(ctx, text="!stop")
         request_stop.assert_not_called()
@@ -813,24 +683,18 @@ def test_app_mentioned_banned_user_cannot_stop(ctx, monkeypatch):
 
 
 def test_message_non_banned_user_is_unaffected(ctx, monkeypatch):
-    from unittest.mock import patch
-
     monkeypatch.setattr("agent.ban_store.is_banned", lambda uid: uid == "U_SOMEONE_ELSE")
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _msg(ctx, channel_type="im", text="hello")
         run_turn.assert_called_once()
 
 
-# ---------------------------------------------------------------------------
 # Code channels (agent.code_channel_store) — a channel-level message in a code
 # channel is answered as if mentioned, at thread_ts="" (channel level).
-# ---------------------------------------------------------------------------
 
 
 def test_message_at_channel_level_in_code_channel_runs_a_turn(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.message.is_code_channel", return_value=True):
         _msg(ctx, channel_type="channel", text="continue the build")  # no thread_ts, no mention
         run_turn.assert_called_once()
@@ -841,18 +705,14 @@ def test_message_at_channel_level_in_code_channel_runs_a_turn(ctx):
 
 
 def test_message_at_channel_level_in_a_normal_channel_still_returns_early(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.message.is_code_channel", return_value=False):
         _msg(ctx, channel_type="channel", text="continue the build")
         run_turn.assert_not_called()
 
 
 def test_message_threaded_reply_in_code_channel_still_needs_engagement(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.message.is_code_channel", return_value=True), \
          patch("listeners.events.message.is_thread_engaged", return_value=False):
         _msg(ctx, channel_type="channel", thread_ts="1.1", text="reply in a thread")
@@ -860,9 +720,7 @@ def test_message_threaded_reply_in_code_channel_still_needs_engagement(ctx):
 
 
 def test_message_bare_stop_at_code_channel_level_halts(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.request_stop") as request_stop, \
          patch("listeners.events.message.is_code_channel", return_value=True):
         _msg(ctx, channel_type="channel", text="!stop")
@@ -872,9 +730,7 @@ def test_message_bare_stop_at_code_channel_level_halts(ctx):
 
 
 def test_message_steers_at_code_channel_level_when_a_run_is_active(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.message.is_code_channel", return_value=True), \
          patch("listeners.events.shared.is_run_active", return_value=True), \
          patch("listeners.events.shared.queue_steering_message") as queue_steering:
@@ -884,9 +740,7 @@ def test_message_steers_at_code_channel_level_when_a_run_is_active(ctx):
 
 
 def test_mention_at_channel_level_in_code_channel_uses_empty_thread_ts_and_does_not_join(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.app_mentioned.join_thread") as join_thread, \
          patch("listeners.events.app_mentioned.ensure_coolton_user_in_channel"), \
          patch("listeners.events.app_mentioned.is_code_channel", return_value=True):
@@ -898,9 +752,7 @@ def test_mention_at_channel_level_in_code_channel_uses_empty_thread_ts_and_does_
 
 
 def test_mention_threaded_in_code_channel_still_joins_normally(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.app_mentioned.join_thread") as join_thread, \
          patch("listeners.events.app_mentioned.ensure_coolton_user_in_channel"), \
          patch("listeners.events.app_mentioned.is_code_channel", return_value=True):
@@ -912,9 +764,7 @@ def test_mention_threaded_in_code_channel_still_joins_normally(ctx):
 
 
 def test_mention_in_dm_ignores_code_channel_check(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.app_mentioned.is_code_channel", return_value=True) as is_code_channel:
         _mention(ctx, text="<@BOT1> hi", ts="1.1", channel_type="im")
         run_turn.assert_called_once()
@@ -926,11 +776,9 @@ def test_mention_in_dm_ignores_code_channel_check(ctx):
 
 
 def test_app_mentioned_appends_unseen_thread_messages_to_existing_history(ctx):
-    from unittest.mock import patch
-
     store = Mock(get_history=Mock(return_value=["old-history"]), get_last_seen_ts=Mock(return_value="100.000"))
 
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.app_mentioned.conversation_store", store), \
          patch("thread_context.thread_history.build_unseen_messages", return_value=["header", "unseen"]) as unseen:
         _mention(ctx, text="<@BOT1> thoughts?", ts="111.111", thread_ts="1.1")
@@ -941,15 +789,11 @@ def test_app_mentioned_appends_unseen_thread_messages_to_existing_history(ctx):
     assert run_turn.call_args.kwargs["history"] == ["old-history", "header", "unseen"]
 
 
-# ---------------------------------------------------------------------------
 # !help / !connections — answered ephemerally, never start a turn
-# ---------------------------------------------------------------------------
 
 
 def test_app_mentioned_help_replies_ephemerally_without_a_turn(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _mention(ctx, text="!help")
     run_turn.assert_not_called()
     kwargs = ctx.client.chat_postEphemeral.call_args.kwargs
@@ -958,15 +802,13 @@ def test_app_mentioned_help_replies_ephemerally_without_a_turn(ctx):
 
 
 def test_message_connections_in_dm_lists_the_users_setup(monkeypatch):
-    from unittest.mock import patch
-
     monkeypatch.setattr("agent.mcp_health.get_cached_health", lambda: {"healthy": False, "last_detail": "timeout"})
     monkeypatch.setattr("agent.mcp_server_store.get_user_servers", lambda uid: [{"id": "m1", "name": "Notion", "url": "https://mcp.notion.com/mcp"}])
     monkeypatch.setattr("agent.byok_store.get_user_endpoints", lambda uid: [{"id": "e1", "name": "mine", "model": "gpt-x"}])
     monkeypatch.setattr("agent.byok_store.get_text_endpoint_id", lambda uid: "e1")
     monkeypatch.setattr("agent.byok_store.get_image_endpoint_id", lambda uid: None)
 
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         client, context = Mock(), Mock(channel_id="D123", user_id="U1")
         handle_message(client, context, {"type": "message", "text": "!connections", "ts": "1.1", "channel_type": "im"}, Mock(), Mock(), Mock(), None)
     run_turn.assert_not_called()
@@ -977,9 +819,7 @@ def test_message_connections_in_dm_lists_the_users_setup(monkeypatch):
 
 
 def test_help_mentioned_mid_sentence_is_a_normal_prompt(ctx):
-    from unittest.mock import patch
-
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _mention(ctx, text="<@BOT1> what does !help do?")
     run_turn.assert_called_once()
     ctx.client.chat_postEphemeral.assert_not_called()
@@ -1006,7 +846,7 @@ def test_a_deployments_private_hooks_get_the_message_and_cant_break_it(ctx, monk
     hooks = types.SimpleNamespace(on_message=on_message, hold_turn=Mock(side_effect=hold_turn))
     monkeypatch.setitem(sys.modules, "private_hooks", hooks)
     monkeypatch.setattr(shared, "_private_hooks", None)
-    monkeypatch.setattr("listeners.events.app_mentioned.run_agent_turn", run := Mock())
+    monkeypatch.setattr("listeners.events.turn.run_agent_turn", run := Mock())
     _mention(ctx)
     assert seen.wait(5) and run.call_count == 1
 
@@ -1051,12 +891,10 @@ def test_a_deployments_private_hooks_listeners_come_before_the_catch_all(monkeyp
 def test_message_in_a_followed_thread_runs_a_turn_only_if_it_is_for_coolton(ctx, monkeypatch, for_coolton):
     """agent.relevance_gate: people talking among themselves in a thread coolton
     follows don't start turns; a DM is never checked."""
-    from unittest.mock import patch
-
     checked = []
     monkeypatch.setattr("agent.relevance_gate.should_answer", lambda *a, **k: checked.append(a[1:3]) or for_coolton)
     monkeypatch.setattr("listeners.events.message.is_thread_engaged", lambda *a: True)
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.shared.is_run_active", return_value=False), \
          patch("agent.active_runs.is_run_active", return_value=False), \
          patch("agent.tools.vision.download_attached_images", return_value=[]):
@@ -1070,7 +908,6 @@ def test_message_in_a_followed_thread_runs_a_turn_only_if_it_is_for_coolton(ctx,
 
 @pytest.mark.parametrize("admins, held", [(("U1",), False), ((), True)])
 def test_dont_flag_marker_skips_private_hooks_only_for_admins(monkeypatch, admins, held):
-    from unittest.mock import Mock
 
     from listeners.events import shared
 

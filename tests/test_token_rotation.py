@@ -34,9 +34,7 @@ def _mock_rotate(monkeypatch, payload):
     monkeypatch.setattr(token_rotation.requests, "post", lambda *a, **k: FakeResp())
 
 
-# ---------------------------------------------------------------------------
 # getters
-# ---------------------------------------------------------------------------
 
 
 def test_getters_read_json(tokens_file):
@@ -50,9 +48,7 @@ def test_getters_empty_without_file(tokens_file):
     assert token_rotation.get_refresh_token() is None
 
 
-# ---------------------------------------------------------------------------
 # rotate_token
-# ---------------------------------------------------------------------------
 
 
 def test_rotate_token_persists_new_pair(tokens_file, monkeypatch):
@@ -90,9 +86,7 @@ def test_rotate_token_api_error(tokens_file, monkeypatch):
     assert token_rotation.rotate_token() is False
 
 
-# ---------------------------------------------------------------------------
 # check_and_rotate
-# ---------------------------------------------------------------------------
 
 
 def test_check_and_rotate_skips_when_far_from_expiry(tokens_file, monkeypatch):
@@ -144,9 +138,7 @@ def test_check_and_rotate_noop_without_refresh(tokens_file):
     assert token_rotation.get_access_token() == "xoxe.xoxp-1-old"
 
 
-# ---------------------------------------------------------------------------
 # redactor integration
-# ---------------------------------------------------------------------------
 
 
 def test_redactor_masks_tokens_stored_in_json_file(tokens_file):

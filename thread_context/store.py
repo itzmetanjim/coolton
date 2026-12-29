@@ -7,19 +7,15 @@ import logging
 import os
 import threading
 import time
+from pathlib import Path
 from urllib.parse import quote
 
-from pydantic import TypeAdapter
-from pydantic_ai.messages import ModelMessage
+from pydantic_ai.messages import ModelMessage, ModelMessagesTypeAdapter
 
 from agent.json_file import load_json, save_json
 from agent.keyed_locks import KeyedLocks
 
 logger = logging.getLogger(__name__)
-
-# Initialize the TypeAdapter to handle rich Pydantic AI message schemas
-ModelMessagesTypeAdapter = TypeAdapter(list[ModelMessage])
-
 
 def _is_valid_history(messages: list[ModelMessage]) -> bool:
     """A stored history is only safe to resend if every tool call has exactly
@@ -108,26 +104,21 @@ class ConversationStore:
         self,
         directory: str = "conversations",
         ttl_seconds: int = 90 * 24 * 60 * 60,
-        legacy_file: str | None = "conversations.json",
     ):
         self._directory = directory
         self._ttl_seconds = ttl_seconds
-        self._legacy_file = legacy_file
         self._locks = KeyedLocks()
         self._prepared = False
         self._prepare_lock = threading.Lock()
 
     def _prepare(self) -> None:
-        """Migrate the old single file and forget expired conversations, once, on first
-        use. Not on construction: thread_context makes the store at import, and merely
+        """Forget expired conversations, once, on first use. Not on construction: thread_context makes the store at import, and merely
         importing coolton (a test run in the live checkout, say) must not touch the
         live conversations."""
         if self._prepared:
             return
         with self._prepare_lock:
             if not self._prepared:
-                if self._legacy_file:
-                    self._migrate(self._legacy_file)
                 self._forget_expired()
                 self._prepared = True
 
@@ -145,13 +136,13 @@ class ConversationStore:
             return None
         written_at = entry.get("timestamp")
         if not isinstance(written_at, (int, float)) or time.time() - written_at > self._ttl_seconds:
-            _remove(path)
+            Path(path).unlink(missing_ok=True)
             return None
         try:
             messages = ModelMessagesTypeAdapter.validate_python(entry.get("messages"))
         except ValueError as e:
             logger.error("Discarding unreadable stored history for %s:%s: %s", channel_id, thread_ts, e)
-            _remove(path)
+            Path(path).unlink(missing_ok=True)
             return None
         if not _is_valid_history(messages):
             logger.error(
@@ -160,7 +151,7 @@ class ConversationStore:
                 "instead of failing every turn identically.",
                 channel_id, thread_ts,
             )
-            _remove(path)
+            Path(path).unlink(missing_ok=True)
             return None
         return {"messages": messages, "last_seen_ts": entry.get("last_seen_ts")}
 
@@ -237,30 +228,3 @@ class ConversationStore:
                     os.remove(f.path)
             except OSError:
                 logger.exception("Couldn't forget expired conversation %s", f.path)
-
-    def _migrate(self, legacy_file: str) -> None:
-        """Split the single file every conversation used to share into per-conversation
-        files, once; the old file is kept beside them as `<name>.migrated`."""
-        if not os.path.exists(legacy_file):
-            return
-        moved = 0
-        for key, entry in load_json(legacy_file).items():
-            channel_id, _, thread_ts = key.partition(":")
-            path = self._path(channel_id, thread_ts)
-            if not isinstance(entry, dict) or os.path.exists(path):
-                continue
-            save_json(path, {**entry, "channel_id": channel_id, "thread_ts": thread_ts}, private=True, indent=None)
-            written_at = entry.get("timestamp")
-            if isinstance(written_at, (int, float)):
-                os.utime(path, (written_at, written_at))
-            moved += 1
-        if os.path.exists(legacy_file):
-            os.replace(legacy_file, f"{legacy_file}.migrated")
-        logger.info("Moved %d conversations from %s into %s/", moved, legacy_file, self._directory)
-
-
-def _remove(path: str) -> None:
-    try:
-        os.remove(path)
-    except FileNotFoundError:
-        pass

@@ -77,6 +77,8 @@ Explicitly subscribe to `message.received.spam`, `message.received.blocked`, or 
 The SDK does not auto-reconnect. Reconnect with exponential backoff and resubscribe on every connection:
 
 ```python
+import time
+
 backoff = 1
 while True:
     try:

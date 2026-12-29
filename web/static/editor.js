@@ -184,10 +184,14 @@
   function placeCaretAfter(el) {
     const text = document.createTextNode(ZWSP);
     el.after(text);
-    const sel = window.getSelection();
     const range = document.createRange();
     range.setStart(text, 1);
     range.collapse(true);
+    setSelection(range);
+  }
+
+  function setSelection(range) {
+    const sel = window.getSelection();
     sel.removeAllRanges();
     sel.addRange(range);
   }
@@ -196,9 +200,7 @@
     const range = document.createRange();
     range.selectNodeContents(root);
     range.collapse(false);
-    const sel = window.getSelection();
-    sel.removeAllRanges();
-    sel.addRange(range);
+    setSelection(range);
   }
 
   // --- the editor -------------------------------------------------------------------------
@@ -208,8 +210,8 @@
     const changeListeners = [];
     const emitChange = () => { for (const cb of changeListeners) cb(); refreshEmpty(); };
 
-    try { document.execCommand('defaultParagraphSeparator', false, 'div'); } catch (e) { /* older browsers */ }
-    try { document.execCommand('styleWithCSS', false, false); } catch (e) { /* older browsers */ }
+    document.execCommand('defaultParagraphSeparator', false, 'div');
+    document.execCommand('styleWithCSS', false, false);
 
     function refreshEmpty() {
       const empty = !root.textContent.replace(/​/g, '').trim()
@@ -324,9 +326,7 @@
         const r = document.createRange();
         r.setStart(el.firstChild, 1);
         r.collapse(true);
-        const sel = window.getSelection();
-        sel.removeAllRanges();
-        sel.addRange(r);
+        setSelection(r);
       } else {
         el.textContent = range.toString();
         range.deleteContents();
@@ -361,9 +361,7 @@
       popover.hidden = true;
       if (restore && savedRange) {
         root.focus();
-        const sel = window.getSelection();
-        sel.removeAllRanges();
-        sel.addRange(savedRange);
+        setSelection(savedRange);
       }
     }
 
@@ -465,9 +463,7 @@
       const r = document.createRange();
       r.setStart(line, 0);
       r.collapse(true);
-      const sel = window.getSelection();
-      sel.removeAllRanges();
-      sel.addRange(r);
+      setSelection(r);
       return true;
     }
 
@@ -551,7 +547,7 @@
       e.preventDefault();
       if (document.caretRangeFromPoint) {
         const r = document.caretRangeFromPoint(e.clientX, e.clientY);
-        if (r) { const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+        if (r) setSelection(r);
       }
       document.execCommand('insertText', false, text);
       emitChange();
@@ -580,5 +576,5 @@
     };
   }
 
-  window.CooltonEditor = { createEditor, toMarkdown };
+  window.CooltonEditor = { createEditor };
 })();

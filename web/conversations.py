@@ -1,4 +1,4 @@
-"""Conversation CRUD, SSE streaming, and attachments for coolton's web UI."""
+"""Conversation CRUD, WebSocket streaming, and attachments for coolton's web UI."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import re
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from starlette.datastructures import UploadFile
 
@@ -24,7 +24,6 @@ router = APIRouter()
 
 ATTACHMENTS_DIR = os.environ.get("WEB_ATTACHMENTS_DIR", "web_attachments")
 MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
-_SSE_KEEPALIVE_SECONDS = 15
 
 
 def _require_owner(request: Request, conversation_id: str) -> str:
@@ -41,10 +40,10 @@ def get_me(request: Request):
     owner_id = require_slack_id(request)
     if not owner_id:
         raise HTTPException(401, "Not signed in")
-    from agent.agent import _get_user_display_info
+    from agent.agent import _get_user_display_name
     from agent.policy_consent import has_consent
     from agent.user_prefs import trace_style
-    name, _pfp = _get_user_display_info(owner_id)
+    name = _get_user_display_name(owner_id)
     return {
         "slack_id": owner_id,
         "display_name": name or owner_id,
@@ -179,53 +178,6 @@ def stop_route(conversation_id: str, request: Request):
     return {"ok": True}
 
 
-def _sse_line(event: dict) -> str:
-    return f"data: {json.dumps(event)}\n\n"
-
-
-@router.get("/api/conversations/{conversation_id}/events")
-async def stream_events(conversation_id: str, request: Request, after: int = 0):
-    _require_owner(request, conversation_id)
-
-    async def event_stream():
-        loop = asyncio.get_event_loop()
-        queue: asyncio.Queue = asyncio.Queue()
-
-        def on_event(event: dict) -> None:
-            loop.call_soon_threadsafe(queue.put_nowait, event)
-
-        # Subscribe BEFORE replaying, so nothing appended during the replay read
-        # can slip through the gap — the last_seq watermark below drops whatever
-        # the live queue delivers that replay already covered.
-        unsubscribe = log.subscribe(conversation_id, on_event)
-        try:
-            last_seq = after
-            for event in log.read_events(conversation_id, after=after):
-                last_seq = max(last_seq, event.get("seq", last_seq))
-                yield _sse_line(event)
-
-            while True:
-                if await request.is_disconnected():
-                    break
-                try:
-                    event = await asyncio.wait_for(queue.get(), timeout=_SSE_KEEPALIVE_SECONDS)
-                except asyncio.TimeoutError:
-                    yield ": keep-alive\n\n"
-                    continue
-                if event.get("seq", 0) <= last_seq:
-                    continue
-                last_seq = event["seq"]
-                yield _sse_line(event)
-        finally:
-            unsubscribe()
-
-    return StreamingResponse(
-        event_stream(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
-
-
 @router.websocket("/ws/conversations/{conversation_id}")
 async def stream_events_ws(websocket: WebSocket, conversation_id: str, after: int = 0):
     """Live conversation events over WebSocket. Cookies authenticate the socket."""
@@ -287,11 +239,6 @@ async def stream_events_ws(websocket: WebSocket, conversation_id: str, after: in
             elif not task.cancelled():
                 task.exception()  # retrieved, so a failed read isn't logged as unhandled
         unsubscribe()
-
-
-# ---------------------------------------------------------------------------
-# Attachments
-# ---------------------------------------------------------------------------
 
 
 # What upload_attachment_route ever actually generates: a 24-hex-char digest

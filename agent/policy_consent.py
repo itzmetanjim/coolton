@@ -68,6 +68,26 @@ def record_consent(user_id: str, joined_policy_channel: bool = False) -> None:
         _save(data)
 
 
+def opt_in(client, user_id: str, join: bool) -> bool:
+    """Record `user_id`'s consent, inviting them to the policy channel first when `join`,
+    and drop their stale consent prompts. Returns whether they're in the channel; a failed
+    invite still counts as consent, recorded as not joined."""
+    joined = False
+    if join:
+        try:
+            client.conversations_invite(channel=POLICY_CHANNEL_ID, users=user_id)
+            joined = True
+        except Exception as e:
+            data = getattr(getattr(e, "response", None), "data", None) or {}
+            joined = data.get("error") == "already_in_channel"
+            if not joined:
+                logger.warning("couldn't invite %s to the policy channel: %s", user_id, e)
+    record_consent(user_id, joined_policy_channel=joined)
+    # Stale prompts (one per pre-consent message) can no longer replay anything useful.
+    clear_pending_for_user(user_id)
+    return joined
+
+
 def revoke_consent(user_id: str, opted_out: bool = False) -> None:
     """`opted_out`: they asked to opt out, so still being in #coolton doesn't count as
     consent any more (user_is_in_policy_channel). Leaving the channel isn't that."""

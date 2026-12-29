@@ -43,6 +43,7 @@ from types import SimpleNamespace
 from urllib.parse import urlparse
 
 import requests
+from agent.mentions import escape_mrkdwn
 
 logger = logging.getLogger(__name__)
 
@@ -334,11 +335,6 @@ def _sort(item: dict, kind: str, pr: dict, me: str, trusted: list, untrusted: li
     (trusted if _is_trusted(item) else untrusted).append(entry)
 
 
-def _slack_text(text: str) -> str:
-    """Text from GitHub, safe inside a Slack message (no <!channel>, no fake links)."""
-    return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-
 # --- telling the channel ----------------------------------------------------------
 
 def _tell(channel_id: str, owner_id: str, key: str, pr: dict, token: str,
@@ -351,13 +347,13 @@ def _tell(channel_id: str, owner_id: str, key: str, pr: dict, token: str,
     link = f"<{pr.get('url')}|{key}>"
     untrusted_line = ""
     if untrusted:
-        names = ", ".join(f"<{u['url']}|{_slack_text(u['login'])}>" for u in untrusted[:_ITEMS_SHOWN])
+        names = ", ".join(f"<{u['url']}|{escape_mrkdwn(u['login'])}>" for u in untrusted[:_ITEMS_SHOWN])
         more = f" and {len(untrusted) - _ITEMS_SHOWN} more" if len(untrusted) > _ITEMS_SHOWN else ""
         untrusted_line = (f"\nalso new on {link} from people who aren't collaborators on the repo, which coolton "
                           f"doesn't read on her own: {names}{more}")
     if failing_news and not pr.get("author_trusted"):
         # Someone else's PR runs CI from their branch: its check names and logs are theirs to write.
-        names = ", ".join(f"`{_slack_text(f['name'])}`" for f in (pr.get("failing") or [])[:8])
+        names = ", ".join(f"`{escape_mrkdwn(f['name'])}`" for f in (pr.get("failing") or [])[:8])
         untrusted_line = (f"\n:x: CI failed on {link} ({names}). It was opened by someone who isn't a collaborator "
                           f"on the repo, so coolton doesn't read its logs on her own; mention her to."
                           f"{untrusted_line}")
@@ -369,10 +365,10 @@ def _tell(channel_id: str, owner_id: str, key: str, pr: dict, token: str,
     failing = (pr.get("failing") or [])[:8] if failing_news else []
     headline = []
     if failing:
-        names = ", ".join(f"`{_slack_text(f['name'])}`" for f in failing)
+        names = ", ".join(f"`{escape_mrkdwn(f['name'])}`" for f in failing)
         headline.append(f":x: CI failed on {link} ({names})")
     if trusted:
-        who = ", ".join(dict.fromkeys(_slack_text(i["login"]) for i in trusted))
+        who = ", ".join(dict.fromkeys(escape_mrkdwn(i["login"]) for i in trusted))
         headline.append(f":speech_balloon: new on {link} from {who}")
     news = "\n".join(headline)
 

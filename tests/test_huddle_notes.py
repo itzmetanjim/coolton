@@ -47,7 +47,7 @@ def slack(monkeypatch, tmp_path):
 
     monkeypatch.setenv("SLACK_USER_TOKEN", "xoxp-coolton-user")
     monkeypatch.setenv("COOLTON_BOT_ID", "UBOT")
-    store = ConversationStore(directory=str(tmp_path), legacy_file=None)
+    store = ConversationStore(directory=str(tmp_path))
     monkeypatch.setattr("thread_context.conversation_store", store)
     store.set_history("C1", "9.9", [
         ModelRequest(parts=[UserPromptPart(content="join the huddle")]),

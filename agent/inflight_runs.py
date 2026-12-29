@@ -18,11 +18,10 @@ and redoing work it already did.
 from __future__ import annotations
 
 import os
-import tempfile
 import threading
 from pathlib import Path
 from typing import Any
-from agent.json_file import load_json, save_json
+from agent.json_file import load_json, save_json, write_private_bytes
 
 STORE_PATH = Path(os.environ.get("COOLTON_INFLIGHT_RUNS_STORE", "inflight_runs.json"))
 _lock = threading.Lock()
@@ -93,16 +92,7 @@ def save_checkpoint(channel_id: str, thread_ts: str, messages: list) -> None:
         with _lock:
             if _key(channel_id, thread_ts) not in _load():
                 return
-            path = _checkpoint_path(channel_id, thread_ts)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            fd, name = tempfile.mkstemp(prefix="coolton-checkpoint-", dir=str(path.parent))
-            try:
-                with os.fdopen(fd, "wb") as f:
-                    f.write(ModelMessagesTypeAdapter.dump_json(messages))
-                os.replace(name, path)
-            finally:
-                if os.path.exists(name):
-                    os.unlink(name)
+            write_private_bytes(_checkpoint_path(channel_id, thread_ts), ModelMessagesTypeAdapter.dump_json(messages))
     except Exception:
         import logging
 

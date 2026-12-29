@@ -1,10 +1,8 @@
 """What people are told when a turn fails, and what the admin is told.
 
-A failed turn used to post its exception as is: "Something went wrong! (RuntimeError: All
-AI providers failed. inception: raw HTTP 429 body: ...)", provider names, raw HTTP bodies
-and all. People now get one plain line saying what happened and what to do; the full,
-redacted error goes to the logs and, at most once per kind every few minutes, to the
-admin's DM (agent.admin_alerts.notify_admin).
+People get one plain line saying what happened and what to do, never provider names or
+raw HTTP bodies; the full, redacted error goes to the logs and, at most once per kind
+every few minutes, to the admin's DM (agent.admin_alerts.notify_admin).
 """
 
 from __future__ import annotations

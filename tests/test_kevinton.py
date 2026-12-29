@@ -54,7 +54,7 @@ def test_run_kevinton_marks_its_skill_changes_for_review(monkeypatch):
     monkeypatch.setattr(kevinton, "build_kevinton_agent", lambda: (SimpleNamespace(run_sync=fake_run_sync), []))
     monkeypatch.setattr(kevinton, "_kevinton_model", lambda deps: "test-model")
     monkeypatch.setattr(kevinton, "get_thread_sandbox_id", lambda c, t: None)
-    deps = SimpleNamespace(user_id="U1", channel_id="C1", client=Mock())
+    deps = SimpleNamespace(user_id="U1", channel_id="C1", client=Mock(), hidden_toolsets=[])
 
     assert kevinton.run_kevinton("hi", [], "C1", "1.1", deps) == "no skill needed"
     assert seen["deps"].skill_review_required is True

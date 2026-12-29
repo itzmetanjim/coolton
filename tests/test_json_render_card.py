@@ -261,7 +261,7 @@ def test_a_card_button_labelled_as_an_admin_command_never_runs_it_as_the_admin_w
     client = Mock()
     client.chat_postMessage.return_value = {"ts": "9.9"}
 
-    with patch("listeners.events.app_mentioned.run_agent_turn") as turn, \
+    with patch("listeners.events.turn.run_agent_turn") as turn, \
             patch("thread_context.thread_history.build_thread_context", return_value=[]):
         card_prompt_actions.hand_click_to_coolton(_click(label, user="UADMIN"), client)
 

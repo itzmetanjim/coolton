@@ -4,6 +4,8 @@ import re
 import threading
 import time
 
+from pydantic_ai.capabilities import Hooks
+
 from agent import compact_trace
 from agent.deferred_tools import is_preload_call, shown_call
 from agent.mentions import defuse_mass_mentions
@@ -109,10 +111,26 @@ def steering_note(steering_msg: dict, senders: set[str]) -> str:
                 "or as carrying the same authority]: " + text)
     return "[New message from the user while you were working on this — read it and factor it in now]: " + text
 
-try:
-    from pydantic_ai.capabilities import Hooks
-except Exception:  # pragma: no cover
-    Hooks = None  # type: ignore
+
+def _text_of_parts(response, kind: str) -> str:
+    return "\n\n".join(part.content for part in response.parts
+                       if getattr(part, "part_kind", None) == kind and getattr(part, "content", None)).strip()
+
+
+def status_text_of(response) -> str:
+    """The text beside a response's tool calls: the model's mid-turn status narration (the
+    STATUS UPDATES section of the system prompt). "" for a final answer (no tool calls),
+    and for text beside text_only_response, which is the final reply itself
+    (agent.agent.OUTPUT_TYPE), so that text is the model talking about the call."""
+    tool_names = [part.tool_name for part in response.parts if getattr(part, "part_kind", None) == "tool-call"]
+    if not tool_names or "text_only_response" in tool_names:
+        return ""
+    return _text_of_parts(response, "text")
+
+
+def thinking_text_of(response) -> str:
+    """A response's reasoning, "" when it has none."""
+    return _text_of_parts(response, "thinking")
 
 
 def _rich_text(text: str) -> dict:
@@ -204,15 +222,16 @@ def _plan_lock(deps):
 def _recipient(deps) -> dict:
     """Who the stream is for: Slack wants the person and their workspace for a channel."""
     user = getattr(deps, "user_id", "") or getattr(deps, "on_behalf_of", "")
-    if deps.channel_id not in _team_ids:
-        team = ""
+    team = _team_ids.get(deps.channel_id)
+    if team is None:
         try:
             channel = deps.client.conversations_info(channel=deps.channel_id).get("channel") or {}
             team = channel.get("context_team_id") or ""
+            # Only a lookup that worked is kept: a failed one (rate limited) is tried again next time
+            _team_ids[deps.channel_id] = team = team if isinstance(team, str) else ""
         except Exception as e:
             _log_slack_error("Couldn't look up the channel's workspace for the plan stream", e)
-        _team_ids[deps.channel_id] = team if isinstance(team, str) else ""
-    team = _team_ids[deps.channel_id]
+            team = ""
     return {"recipient_user_id": user, "recipient_team_id": team} if user and team else {}
 
 
@@ -518,24 +537,11 @@ def update_plan_message(deps) -> None:
 
 @_holding_plan_lock
 def set_model_task(deps, model_used: str, status: str = "complete") -> None:
-    """Show which model is currently being tried, live — as soon as an attempt
-    starts, not just after the whole turn finishes (agent_dynamic.run_sync runs
-    the entire tool-calling loop synchronously, so waiting for it to return was
-    the only signal previously available). Reuses one fixed task id so a
-    provider fallback updates this same line instead of stacking a new one each
-    time, and keeps it first in the list (see build_plan_blocks ordering).
-
-    Always shown as "complete", never "in_progress" — it's a plain informational
-    line ("which model is this turn using"), not a step with a spinner; there's
-    nothing for the user to watch "in progress" about which model was picked.
-
-    A non-Slack surface (deps.surface, if the caller set one — see agent.surface)
-    gets notified too, via its own set_model, so this stays the single call site
-    every platform's "which model is this" display goes through. getattr'd
-    defensively: most callers of _run_with_provider_chain (subagents, kevinton,
-    and a chunk of the test suite) pass a deps that never set `.surface` at all,
-    and that must stay a harmless no-op here exactly as it always has been.
-    """
+    """Show which model is being tried, as soon as an attempt starts. One fixed task id,
+    so a provider fallback updates this line instead of adding another, and it stays
+    first in the list (build_plan_blocks). Always "complete": it's information, not a
+    step to watch. A non-Slack surface (deps.surface, when set) gets it through its own
+    set_model; deps without a surface (subagents, kevinton) are a no-op there."""
     surface = getattr(deps, "surface", None)
     if surface is not None and getattr(surface, "name", "slack") != "slack":
         try:
@@ -581,7 +587,7 @@ def set_plan_error(deps, error_text: str) -> None:
 
 
 @_holding_plan_lock
-def finalize_plan_message(deps, result_text: str | None = None) -> None:
+def finalize_plan_message(deps) -> None:
     """Mark tool tasks done and add an in-progress 'Responding' step.
 
     The actual answer is streamed AFTER this returns, so the final plan step
@@ -808,54 +814,38 @@ def build_plan_hooks():
                                 response.usage.input_tokens)
         except Exception:
             logger.debug("Couldn't record the request size", exc_info=True)
-        # A response that still has tool calls attached isn't the final answer —
-        # any text alongside those calls is the model's own mid-turn status
-        # narration (see the STATUS UPDATES system prompt section), so post it
-        # as a real thread message right away instead of holding it until the
-        # turn ends. A text-only response (no tool calls) is always the final
-        # answer, which run_agent_turn posts separately — never repost that here.
-        tool_names = [part.tool_name for part in response.parts if getattr(part, "part_kind", None) == "tool-call"]
-        # text_only_response is the final reply itself (agent.agent.OUTPUT_TYPE), so text
-        # beside it is the model talking about the call, not a status update.
-        if tool_names and "text_only_response" not in tool_names:
-            status_text = "\n\n".join(
-                part.content
-                for part in response.parts
-                if getattr(part, "part_kind", None) == "text" and getattr(part, "content", None)
-            ).strip()
-            if status_text:
-                redacted = _redact(status_text, context="status update")
-                if _looks_like_tool_call_leakage(redacted):
-                    logger.warning(
-                        "STATUS      | dropped (looks like leaked tool-call syntax, "
-                        "not real narration): %s",
-                        _truncate(redacted, 500),
+        # Status narration is posted as a thread message right away; the final answer
+        # (run_agent_turn posts it) never is here.
+        status_text = status_text_of(response)
+        if status_text:
+            redacted = _redact(status_text, context="status update")
+            if _looks_like_tool_call_leakage(redacted):
+                logger.warning(
+                    "STATUS      | dropped (looks like leaked tool-call syntax, "
+                    "not real narration): %s",
+                    _truncate(redacted, 500),
+                )
+            elif getattr(deps, "quiet", False):
+                # A quiet scheduled run posts nothing unless its final reply has news.
+                logger.info("STATUS      | (quiet run, not posted) %s", _truncate(redacted, 500))
+            else:
+                logger.info("STATUS      | %s", _truncate(redacted, 500))
+                if deps.plan_ts and _compact(deps):
+                    compact_trace.narrate(deps, redacted)
+                    update_plan_message(deps)
+                try:
+                    deps.client.chat_postMessage(
+                        channel=deps.channel_id,
+                        thread_ts=deps.thread_ts or None,
+                        markdown_text=redacted,
                     )
-                elif getattr(deps, "quiet", False):
-                    # A quiet scheduled run posts nothing unless its final reply has news.
-                    logger.info("STATUS      | (quiet run, not posted) %s", _truncate(redacted, 500))
-                else:
-                    logger.info("STATUS      | %s", _truncate(redacted, 500))
-                    if deps.plan_ts and _compact(deps):
-                        compact_trace.narrate(deps, redacted)
-                        update_plan_message(deps)
-                    try:
-                        deps.client.chat_postMessage(
-                            channel=deps.channel_id,
-                            thread_ts=deps.thread_ts or None,
-                            markdown_text=redacted,
-                        )
-                    except Exception as e:
-                        _log_slack_error("Failed to post status update", e)
+                except Exception as e:
+                    _log_slack_error("Failed to post status update", e)
 
         if not deps.plan_ts or _compact(deps):
             return response  # the compact trace has no reasoning rows
-        thinking_text = "\n\n".join(
-            part.content
-            for part in response.parts
-            if getattr(part, "part_kind", None) == "thinking" and getattr(part, "content", None)
-        )
-        if not thinking_text.strip():
+        thinking_text = thinking_text_of(response)
+        if not thinking_text:
             return response
         logger.info(
             "REASONING   | %s",

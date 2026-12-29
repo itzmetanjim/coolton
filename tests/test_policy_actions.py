@@ -19,8 +19,8 @@ def test_opt_in_confirms_without_replaying_the_message(monkeypatch):
     prompt through the agent — that was a surprising side effect. Just a
     quiet confirmation the user can act on themselves."""
     monkeypatch.setattr("listeners.actions.policy_actions.pop_pending", lambda pid, uid: _pending())
-    monkeypatch.setattr("listeners.actions.policy_actions.record_consent", lambda *a, **k: None)
-    monkeypatch.setattr("listeners.actions.policy_actions.clear_pending_for_user", lambda uid: None)
+    monkeypatch.setattr("agent.policy_consent.record_consent", lambda *a, **k: None)
+    monkeypatch.setattr("agent.policy_consent.clear_pending_for_user", lambda uid: None)
 
     client = Mock()
     logger = Mock()
@@ -43,8 +43,8 @@ def test_opt_in_reports_error_instead_of_crashing_on_failure(monkeypatch):
     failure downstream must not propagate unhandled — the user needs to be told
     something went wrong, not get silence with their opt-in in an unknown state."""
     monkeypatch.setattr("listeners.actions.policy_actions.pop_pending", lambda pid, uid: _pending())
-    monkeypatch.setattr("listeners.actions.policy_actions.record_consent", lambda *a, **k: None)
-    monkeypatch.setattr("listeners.actions.policy_actions.clear_pending_for_user", lambda uid: None)
+    monkeypatch.setattr("agent.policy_consent.record_consent", lambda *a, **k: None)
+    monkeypatch.setattr("agent.policy_consent.clear_pending_for_user", lambda uid: None)
 
     client = Mock()
     client.chat_postEphemeral.side_effect = RuntimeError("boom")
@@ -64,8 +64,8 @@ def test_opt_in_reports_error_instead_of_crashing_on_failure(monkeypatch):
 def test_opt_in_join_invites_to_policy_channel(monkeypatch):
     monkeypatch.setattr("listeners.actions.policy_actions.pop_pending", lambda pid, uid: _pending())
     record_consent = Mock()
-    monkeypatch.setattr("listeners.actions.policy_actions.record_consent", record_consent)
-    monkeypatch.setattr("listeners.actions.policy_actions.clear_pending_for_user", lambda uid: None)
+    monkeypatch.setattr("agent.policy_consent.record_consent", record_consent)
+    monkeypatch.setattr("agent.policy_consent.clear_pending_for_user", lambda uid: None)
 
     client = Mock()
     logger = Mock()

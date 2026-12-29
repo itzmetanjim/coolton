@@ -211,7 +211,7 @@ def _run_skill_script_in_sandbox(script, args=None, ctx=None) -> str:
     COOLTON_GH_TOKEN, E2B_API_KEY, BYOK/MCP encryption keys, all of it).
     Scripts ship with skills from anywhere — install_skill fetches them from
     arbitrary npm packages, and several skills already checked into this repo
-    (deploy-to-vercel, marimo-pair, ...) carry their own — so `run_skill_script`
+    (deploy-to-vercel, ...) carry their own — so `run_skill_script`
     was a direct, always-available host-RCE-with-secrets primitive regardless
     of how a given skill's script got there. Route it through the same
     disposable sandbox every other untrusted-code path already uses
@@ -331,10 +331,8 @@ def _validate_skill_md(content: str) -> tuple[bool, str]:
     Parses the leading YAML block so a malformed skill is caught before it can
     enter the catalog and break every model's skill scan.
     """
-    try:
-        import yaml
-    except ImportError:
-        return True, ""  # yaml unavailable — skip validation rather than block
+    import yaml
+
     if not content.startswith("---"):
         return False, "missing frontmatter delimiters"
     end = content.find("\n---", 3)

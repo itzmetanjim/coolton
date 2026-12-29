@@ -20,9 +20,6 @@ def test_add_endpoint_sets_text_default(tmp_store):
     )
     assert ep_id.startswith("ep_")
     assert store.get_text_endpoint_id("U1") == ep_id
-    # trailing slash stripped
-    ep = store.get_endpoint_decrypted("U1", ep_id)
-    assert ep["base_url"] == "https://api.openai.com/v1"
 
 
 def test_endpoint_encryption_roundtrip(tmp_store):

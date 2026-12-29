@@ -47,7 +47,7 @@ LISTEN_PORT = 29054
 # Admin endpoint (localhost only) for the agent to issue/revoke per-sandbox tokens.
 ADMIN_PORT = 29055
 # code-mode tool proxy (runs in the coolton app process) for /agent_tools/* calls.
-TOOL_PROXY_PORT = 29057
+TOOL_PROXY_PORT = int(os.environ.get("COOLTON_TOOL_PROXY_PORT", "29057"))  # as agent/tool_proxy.py
 PROXY_HOST_SUFFIX = "ghproxy.tanjim.org"
 GITHUB_TOKEN = os.environ.get("COOLTON_GH_TOKEN", "")
 # Authenticates admin calls (issuing/revoking sandbox tokens). Its own secret, never the
@@ -183,22 +183,16 @@ def _rewrite_url(host: str, path: str) -> str:
     return translate_ghe_to_github(f"https://{host}{path}")
 
 
-# Upstream hosts the proxy is allowed to forward to. Everything else is denied so a
+# Upstream hosts the proxy is allowed to forward to (plus every subdomain of
+# githubusercontent.com and github.io, _is_allowed_upstream). Everything else is denied so a
 # compromised sandbox cannot turn the proxy into an open relay and exfiltrate the PAT.
 _ALLOWED_UPSTREAM_HOSTS = (
     "github.com",
     "api.github.com",
     "uploads.github.com",
-    "raw.githubusercontent.com",
     "gist.github.com",
     "codeload.github.com",
-    "objects.githubusercontent.com",
-    "media.githubusercontent.com",
-    "camo.githubusercontent.com",
-    "avatars.githubusercontent.com",
-    "*.githubusercontent.com",
     "github.io",
-    "*.github.io",
 )
 
 
@@ -607,18 +601,16 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
         # code-mode: sandboxed code calls coolton's own tools via /agent_tools/*. Route
-        # those to the in-app tool proxy (localhost:29057) instead of github.com.
+        # those to the in-app tool proxy (localhost:TOOL_PROXY_PORT) instead of github.com.
         if self.path == "/agent_tools" or self.path.startswith("/agent_tools/"):
             self._forward_to_tools()
             return
 
         target = self.path
         if target.startswith("http://") or target.startswith("https://"):
-            parsed = urlparse(target)
-            host = parsed.netloc
+            host = urlparse(target).netloc
         else:
             host = self.headers.get("Host", "")
-            parsed = None
 
         # gh treats GH_HOST as GitHub Enterprise, so its URLs are GHE-formatted
         # (/api/v3, /api/graphql, bare host for git/UI). Translate back to github.com.

@@ -1,5 +1,5 @@
 """`!threadrip [link]`: delete every message coolton posted in a thread (as her bot, as
-cooltonUser, or as the code channels app). Admin only (agent.ban_store.is_authorized);
+cooltonUser, or as the code channels app). Admin only (agent.admin_alerts.is_admin);
 anyone else's `!threadrip` is ignored without a word, like !ban. With no link it rips
 the thread it was sent in."""
 
@@ -12,6 +12,8 @@ import time
 
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
+
+from agent.mention_ids import CODE_CHANNEL_BOT_ID
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +50,7 @@ def _identities() -> dict[str, WebClient]:
     pairs = (
         (os.environ.get("COOLTON_BOT_ID"), os.environ.get("SLACK_BOT_TOKEN")),
         (os.environ.get("COOLTON_USER_ID"), os.environ.get("SLACK_USER_TOKEN")),
-        (os.environ.get("COOLTON_CODE_CHANNEL_BOT_ID", "U0C848QS7GU"), os.environ.get("SLACK_CODE_CHANNEL_BOT_TOKEN")),
+        (CODE_CHANNEL_BOT_ID, os.environ.get("SLACK_CODE_CHANNEL_BOT_TOKEN")),
     )
     return {user: WebClient(token=token) for user, token in pairs if user and token}
 

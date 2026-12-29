@@ -134,11 +134,11 @@ def test_one_turn_is_warned_once_whichever_check_finds_it(monkeypatch):
     monkeypatch.setattr(hcai_status, "fetch_status", lambda: {"balanceRemaining": -1})
     client = Mock()
     hcai_status._warn_low_balance(client, "C1", "1.1", turn_started_at=100.0)
-    deps = Mock(channel_id="C1", thread_ts="1.1", run_started_at=100.0)
+    deps = Mock(channel_id="C1", thread_ts="1.1", run_started_at=100.0, surface=Mock())
     monkeypatch.setattr(hcai_status, "_outage_text", lambda reason: hcai_status.WARNING_TEXT)
     hcai_status.warn_hcai_outage(deps, "insufficient credits")
     assert client.chat_postMessage.call_count == 1
-    deps.get_surface.return_value.post_text.assert_not_called()
+    deps.surface.post_text.assert_not_called()
 
 
 def test_warn_low_balance_swallows_post_failure(monkeypatch):
@@ -185,8 +185,7 @@ def test_turn_start_warns_while_hcai_is_marked_out(monkeypatch, reason, text):
 
 def test_hcai_running_out_mid_turn_warns_the_thread_once():
     surface = Mock()
-    deps = Mock(channel_id="C1", thread_ts="1.1")
-    deps.get_surface.return_value = surface
+    deps = Mock(channel_id="C1", thread_ts="1.1", surface=surface)
     hcai_status.warn_hcai_outage(deps, "Daily spending limit of $3 reached.")
     hcai_status.warn_hcai_outage(deps, "Daily spending limit of $3 reached.")  # e.g. a parallel subagent
     surface.post_text.assert_called_once_with(hcai_status.CREDITS_WARNING_TEXT)

@@ -1,15 +1,11 @@
 """Agent-callable feedback about coolton itself.
 
-Complements the existing button-triggered flow (a thumbs up/down under a
-specific reply — see listeners/views/feedback_builder.py and
-listeners/views/feedback_views.py): this is for when someone reports a bug,
-praises something, or requests a change conversationally, with no message to
-click a button under. Modeled on gorkie's submit_feedback tool.
+For a bug report, praise or request made in conversation, with no reply to put the
+feedback buttons under (listeners/views/feedback_builder.py).
 """
 
 from agent.admin_alerts import notify_admin
 
-_KINDS = {"bug", "praise", "suggestion", "other"}
 _DM_INTERVAL_SECONDS = 5 * 60
 _EMOJI = {
     "bug": ":lady_beetle:",
@@ -21,13 +17,13 @@ _EMOJI = {
 
 def submit_feedback(user_id: str, channel_id: str, kind: str, body: str) -> str:
     kind = (kind or "").strip().lower()
-    if kind not in _KINDS:
-        return f"Error: kind must be one of {', '.join(sorted(_KINDS))}."
+    if kind not in _EMOJI:
+        return f"Error: kind must be one of {', '.join(sorted(_EMOJI))}."
     if not body or not body.strip():
         return "Error: body is required."
 
     text = (
-        f"{_EMOJI.get(kind, ':speech_balloon:')} *Agent-submitted feedback ({kind})* "
+        f"{_EMOJI[kind]} *Agent-submitted feedback ({kind})* "
         f"from <@{user_id}> in `{channel_id}`:\n{body.strip()}"
     )
     # Every piece is kept (feedback.json); the DM is at most one per person every few

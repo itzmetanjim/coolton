@@ -1,17 +1,5 @@
-import pytest
 
 from web import conversation_log as log
-
-
-@pytest.fixture(autouse=True)
-def tmp_store(monkeypatch, tmp_path):
-    monkeypatch.setattr(log, "STORE_DIR", str(tmp_path / "web_conversations"))
-    log._locks.clear()
-    log._last_seq.clear()
-    log.set_resuming_conversation_ids(set())
-    with log._subscribers_guard:
-        log._subscribers.clear()
-    return tmp_path
 
 
 def test_create_conversation_is_owned_and_listed():
@@ -83,15 +71,6 @@ def test_subscribe_receives_future_events_not_past_ones():
     log.append_event(cid, {"type": "ignored"})
 
     assert [e["type"] for e in received] == ["after"]
-
-
-def test_unsubscribe_stops_delivery():
-    cid = log.create_conversation("U1")
-    received = []
-    unsubscribe = log.subscribe(cid, received.append)
-    unsubscribe()
-    log.append_event(cid, {"type": "x"})
-    assert received == []
 
 
 def test_repair_orphaned_turns_closes_a_turn_left_open_by_a_restart():

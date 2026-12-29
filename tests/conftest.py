@@ -273,6 +273,25 @@ def isolated_config(tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _isolated_web_log(monkeypatch, tmp_path):
+    """The web UI's conversation log (web.conversation_log) writes under tmp_path, with
+    no sequence numbers, subscribers or resuming ids left over from another test."""
+    from web import conversation_log as log
+    monkeypatch.setattr(log, "STORE_DIR", str(tmp_path / "web_conversations"))
+    log._last_seq.clear()
+    log.set_resuming_conversation_ids(set())
+    with log._subscribers_guard:
+        log._subscribers.clear()
+
+
+@pytest.fixture(autouse=True)
+def _e2b_key(monkeypatch):
+    """A sandbox key, so sandbox tools get past their "no E2B key" check (the sandbox
+    itself is always faked); a test about a missing key deletes it."""
+    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
+
+
+@pytest.fixture(autouse=True)
 def _isolated_usage_tips(tmp_path, monkeypatch):
     """Replies carry a usage tip (agent.usage_tips) read from the person's prefs and the
     feature guide canvas's state; neither may touch the real files."""

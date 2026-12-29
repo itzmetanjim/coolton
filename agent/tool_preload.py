@@ -216,7 +216,7 @@ _LLM_INSTRUCTIONS = (
 )
 
 
-def _decide_with_llm(name: str, config: dict, state: dict) -> set[str]:
+def _decide_with_llm(config: dict, state: dict) -> set[str]:
     """The tool groups and abuse flags a small chat model says yes to (one request)."""
     from pydantic import BaseModel
     from pydantic_ai import Agent
@@ -314,7 +314,7 @@ def start_preload(text: str, history=None) -> PreloadRequest | None:
         if llm is None:
             return None
         name, config = llm
-        return PreloadRequest(_executor.submit(_decide_with_llm, name, config, state), time.monotonic(),
+        return PreloadRequest(_executor.submit(_decide_with_llm, config, state), time.monotonic(),
                               _LLM_PREFIX + name, timeout=LLM_TIMEOUT_SECONDS)
     except Exception:
         logger.exception("Jev tool preload: couldn't start")

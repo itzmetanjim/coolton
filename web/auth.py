@@ -61,13 +61,8 @@ def _client_secret() -> str:
 
 
 def _redirect_uris() -> list[str]:
-    """Every callback URL registered with Hack Club Auth for this client, as a
-    comma-separated HCA_REDIRECT_URI (e.g. coolton is reachable at both
-    coolton.tanjim.org and coolton.lily.hackclub.app, each independently
-    registered) — see _redirect_uri, which picks the one matching the current
-    request. A single value (or the unset default) still works exactly as
-    before this supported more than one.
-    """
+    """Every callback URL registered with Hack Club Auth for this client, from the
+    comma-separated HCA_REDIRECT_URI (_redirect_uri picks the one matching the request)."""
     raw = os.environ.get("HCA_REDIRECT_URI", "http://localhost:8000/oauth/callback")
     return [u.strip() for u in raw.split(",") if u.strip()]
 

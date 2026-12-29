@@ -1,18 +1,10 @@
 import json
-import time
 from unittest.mock import Mock
 
 from agent import admin_alerts
 from listeners.actions.feedback_buttons import handle_feedback_button
 from listeners.views.feedback_views import build_feedback_modal, handle_feedback_submit
-
-
-def _wait_for(mock, timeout=2.0):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if mock.called:
-            return
-        time.sleep(0.02)
+from tests.helpers import wait_for
 
 
 def test_feedback_button_opens_modal_not_ephemeral():
@@ -76,7 +68,7 @@ def test_feedback_submit_dms_admin_with_link_and_comment(monkeypatch):
     handle_feedback_submit(ack, body, client, context, logger)
 
     ack.assert_called_once()
-    _wait_for(post_mock)
+    wait_for(post_mock)
     post_mock.assert_called_once()
     sent_text = post_mock.call_args.kwargs["json"]["text"]
     assert "👎" in sent_text
@@ -106,15 +98,13 @@ def test_feedback_submit_handles_missing_permalink_and_empty_comment(monkeypatch
 
     handle_feedback_submit(ack, body, client, context, logger)  # must not raise
 
-    _wait_for(post_mock)
+    wait_for(post_mock)
     sent_text = post_mock.call_args.kwargs["json"]["text"]
     assert "(no comment)" in sent_text
     assert "👍" in sent_text
 
 
-# ---------------------------------------------------------------------------
 # Stored feedback (agent.feedback_store)
-# ---------------------------------------------------------------------------
 
 
 def test_click_stores_the_rating_even_if_the_comment_box_is_skipped():

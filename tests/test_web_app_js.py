@@ -36,7 +36,7 @@ def _node(script: str):
 
 # selectConversation + connectStream with the page's globals stubbed out.
 _CONVERSATION_HARNESS = """
-let eventSource = null, stopStream = null, selectionCount = 0, currentConversationId = null;
+let stopStream = null, selectionCount = 0, currentConversationId = null;
 let activeTurnEl = null, isWorking = false, isStopping = false, spineNodeByStepId, stepStartTs, messageElBySeq;
 const pendingSends = []; const UNTITLED = 'Untitled';
 const rendered = [];
@@ -46,7 +46,7 @@ const emptyStateEl = { cloneNode() { return { removeAttribute() {}, hidden: true
 const history = { pushState() {} };
 const location = { pathname: '/', protocol: 'http:', host: 'x' };
 const noop = () => {};
-const adoptDraftFor = noop, flushDraft = noop, loadDraft = noop, dropPendingSends = noop, updateComposerState = noop,
+const adoptDraftFor = noop, saveDraft = noop, loadDraft = noop, dropPendingSends = noop, updateComposerState = noop,
       updateStatusBar = noop, markSidebarActive = noop, setThinking = noop, scrollToBottom = noop,
       scrollToBottomIfNearBottom = noop;
 function handleEvent(ev) { rendered.push(ev.text); }
@@ -75,7 +75,7 @@ WebSocket.OPEN = 1;
 
 
 def _conversation_script(body: str) -> str:
-    fns = "".join(_fn(n) for n in ("selectConversation", "closeStream", "connectStream"))
+    fns = "".join(_fn(n) for n in ("resetConversationView", "selectConversation", "closeStream", "connectStream"))
     return _CONVERSATION_HARNESS + fns + "(async () => {\n" + body + "\n})();"
 
 

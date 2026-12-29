@@ -10,8 +10,8 @@ runtime:
 env:
   file: .env
   export: true
-  required: [JAMS_API_KEY, HCAI_API_KEY, OPENROUTER_API_KEY_FALLBACK, CEREBRAS_API_KEY, GOOGLE_API_KEY, GROQ_API_KEY, MISTRAL_API_KEY, SLACK_BOT_TOKEN, SLACK_APP_TOKEN, SLACK_USER_TOKEN, COOLTON_BOT_ID, COOLTON_USER_ID, E2B_API_KEY, SLACK_CLIENT_ID, SLACK_CLIENT_SECRET, SLACK_REDIRECT_URI, EXA_API_KEY, AGENTMAIL_API_KEY, COOLTON_GH_USER, COOLTON_GH_TOKEN, GH_PROXY_ADMIN_TOKEN, GH_PROXY_TOKEN, SLACK_TEAM_ID, OPENCODE_ZEN_API_KEY, KILOCODE_API_KEY, COOLTON_WEB_SECRET, HCA_CLIENT_ID, HCA_CLIENT_SECRET, HCA_REDIRECT_URI, EMOJI_PROXY_TOKEN, AUTO_ACCEPT_SKILLS, HCAI_API_KEY_2, SLACK_CODE_CHANNEL_BOT_TOKEN, SLACK_CODE_CHANNEL_APP_TOKEN, COOLTON_USER_XOXC, COOLTON_USER_XOXD, DEEPGRAM_API_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_PUBLIC_KEY, LANGFUSE_BASE_URL, INCEPTION_API_KEY, COOLTON_ADMIN_USER_IDS, CANVAS_SHARE_CHANNEL_IDS, ANTIBOT_API_TOKENS, HCAPTCHA_SITE_KEY, HCAPTCHA_SECRET, SLACK_CODE_CHANNEL_CLIENT_ID, SLACK_CODE_CHANNEL_CLIENT_SECRET, WEB_HELPER_PRIVATE_HOST, VERIFY_BASE_URL]
-  optional: [AGENT_TOOLS_BASE, AGENT_TOOLS_SANDBOX, AGENT_TOOLS_TOKEN, BUCKY_URL, CONTEXT7_API_KEY, COOLTON_BOT_STORE, COOLTON_CODE_CHANNEL_BOT_ID, COOLTON_CONVS_BOOTSTRAPPED, COOLTON_CONVS_VENV, COOLTON_INFLIGHT_RUNS_STORE, COOLTON_LOG_LEVEL, COOLTON_PUBLIC_URL, COOLTON_REPO, COOLTON_TOOL_PROXY_PORT, COOLTON_WEB_PORT, GH_PROXY_ADMIN_URL, GH_PROXY_HOST, HUDDLEFM_USER_ID, KEVINTON_ENABLED, MCP_HEALTH_FILE, OPENAI_API_KEY, SANDBOX_TEMPLATE_ID, SLACK_API_URL, SLACK_CONFIG_TOKEN, WEB64_TOKEN_FILE, WEB_ATTACHMENTS_DIR, WEB_CONVERSATIONS_DIR, WEB_HELPER_BASE_URL, WEB_HELPER_FILES_DIR, WEB_HELPER_TOKEN_FILE, WEB_HELPER_UPLOAD_URL]
+  required: [HCAI_API_KEY, COARENA_API_KEY, OPENROUTER_API_KEY_FALLBACK, GROQ_API_KEY, SLACK_BOT_TOKEN, SLACK_APP_TOKEN, SLACK_USER_TOKEN, COOLTON_BOT_ID, COOLTON_USER_ID, E2B_API_KEY, SLACK_CLIENT_ID, SLACK_CLIENT_SECRET, SLACK_REDIRECT_URI, EXA_API_KEY, AGENTMAIL_API_KEY, COOLTON_GH_USER, COOLTON_GH_TOKEN, GH_PROXY_ADMIN_TOKEN, GH_PROXY_TOKEN, SLACK_TEAM_ID, COOLTON_WEB_SECRET, HCA_CLIENT_ID, HCA_CLIENT_SECRET, HCA_REDIRECT_URI, EMOJI_PROXY_TOKEN, AUTO_ACCEPT_SKILLS, HCAI_API_KEY_2, SLACK_CODE_CHANNEL_BOT_TOKEN, SLACK_CODE_CHANNEL_APP_TOKEN, COOLTON_USER_XOXC, COOLTON_USER_XOXD, DEEPGRAM_API_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_PUBLIC_KEY, LANGFUSE_BASE_URL, INCEPTION_API_KEY, COOLTON_ADMIN_USER_IDS, CANVAS_SHARE_CHANNEL_IDS, ANTIBOT_API_TOKENS, HCAPTCHA_SITE_KEY, HCAPTCHA_SECRET, SLACK_CODE_CHANNEL_CLIENT_ID, SLACK_CODE_CHANNEL_CLIENT_SECRET, WEB_HELPER_PRIVATE_HOST, VERIFY_BASE_URL]
+  optional: [BUCKY_URL, CONTEXT7_API_KEY, COOLTON_BOT_STORE, COOLTON_CODE_CHANNEL_BOT_ID, COOLTON_CONVS_VENV, COOLTON_INFLIGHT_RUNS_STORE, COOLTON_LOG_LEVEL, COOLTON_PUBLIC_URL, COOLTON_REPO, COOLTON_TOOL_PROXY_PORT, COOLTON_WEB_PORT, GH_PROXY_ADMIN_URL, GH_PROXY_HOST, HUDDLEFM_USER_ID, KEVINTON_ENABLED, MCP_HEALTH_FILE, OPENAI_API_KEY, SANDBOX_TEMPLATE_ID, SLACK_API_URL, SLACK_CONFIG_TOKEN, WEB_ATTACHMENTS_DIR, WEB_CONVERSATIONS_DIR, WEB_HELPER_BASE_URL, WEB_HELPER_FILES_DIR, WEB_HELPER_TOKEN_FILE, WEB_HELPER_UPLOAD_URL]
 
 setup:
   - python-venv: { path: .venv, requirements: requirements.txt, editable: true }
@@ -49,22 +49,38 @@ persist:
   - { path: conversation_logs/ }
   - { path: conversations/ }
   - { path: created_slack_files.json }
+  - { path: credential_secrets.json }
+  - { path: credential_secrets.key }
   - { path: custom_instructions.json }
   - { path: fallback_cache.json }
+  - { path: feature_guide_canvas.json }
   - { path: feedback.json }
   - { path: inflight_runs.json }
   - { path: leave_thread_store.json }
   - { path: logs/ }
+  - { path: maintenance_state.json }
   - { path: mcp_health.json }
+  - { path: mcp_server_key.bin }
+  - { path: mcp_server_store.json }
   - { path: policy_consents.json }
+  - { path: polls.json }
   - { path: private_hooks.py }
   - { path: private_hooks_captcha.py }
   - { path: private_hooks_captcha_sessions.json }
   - { path: private_hooks_state.json }
   - { path: private_hooks_web.py }
+  - { path: provider_probe_history.json }
   - { path: reminders.json }
+  - { path: sandbox_proxy_tokens.json }
   - { path: scheduled_tasks.json }
+  - { path: skill_proposals.json }
+  - { path: skills-lock.json }
+  - { path: thread_pins.json }
   - { path: thread_sandboxes.json }
+  - { path: triggers.json }
+  - { path: usage_budget.json }
+  - { path: user_prefs.json }
+  - { path: voice_clip_transcripts.json }
   - { path: wait_tasks.json }
   - { path: web_attachments/ }
   - { path: web_conversations/ }
@@ -75,4 +91,3 @@ persist:
 notes: >-
   coolton_start.sh hardcodes REPO (the absolute project path) and starts app.py and
   coolton_web_helper.py together; change REPO if the project lives somewhere else.
-  The web64 variant (coolton_web_helper.py alone on system python) is not used.

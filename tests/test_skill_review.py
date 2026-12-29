@@ -70,7 +70,7 @@ def test_anyone_else_proposes_instead_of_creating(repo):
 
 def test_kevinton_always_goes_through_review_even_on_the_maintainers_turn(repo):
     result = skill_tools.create_skill(
-        _ctx(ADMIN_USER_ID, skill_review_required=True), "Cool Skill", "does a thing", "Steps.",
+        _ctx(ADMIN_USER_ID, skill_review_required=True, skill_review_source="kevinton"), "Cool Skill", "does a thing", "Steps.",
     )
     assert "Submitted for review" in result
     assert "kevinton" in repo.dms[-1][0]
@@ -174,10 +174,8 @@ def test_rejected_install_deletes_the_staged_files(repo):
     assert not (repo.root / ".agents" / "skills" / "cool-skill").exists()
 
 
-# ---------------------------------------------------------------------------
 # AUTO_ACCEPT_SKILLS — everything applies immediately, with an FYI DM instead
 # of an Approve/Reject one.
-# ---------------------------------------------------------------------------
 
 
 def test_auto_accept_applies_another_users_change_and_sends_an_fyi(repo, monkeypatch):
@@ -195,7 +193,7 @@ def test_auto_accept_applies_another_users_change_and_sends_an_fyi(repo, monkeyp
 
 def test_auto_accept_covers_kevinton_too(repo, monkeypatch):
     monkeypatch.setenv("AUTO_ACCEPT_SKILLS", "1")
-    skill_tools.create_skill(_ctx(ADMIN_USER_ID, skill_review_required=True), "Kev Skill", "does a thing", "Steps.")
+    skill_tools.create_skill(_ctx(ADMIN_USER_ID, skill_review_required=True, skill_review_source="kevinton"), "Kev Skill", "does a thing", "Steps.")
     assert (repo.root / "skills" / "kev-skill" / "SKILL.md").exists()
     assert "kevinton" in repo.dms[0][0]
 
@@ -232,9 +230,7 @@ def test_update_skill_changes_only_what_was_passed(repo):
     assert "New steps." in text and "Old steps." not in text and "names and ids" in text
 
 
-# ---------------------------------------------------------------------------
 # An installed (.agents/skills) skill can never stand in for a curated one.
-# ---------------------------------------------------------------------------
 
 
 def _curated(repo, slug="pr-and-notify"):

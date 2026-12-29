@@ -6,17 +6,14 @@ from .byok_actions import (
     handle_byok_add,
     handle_byok_select_text,
     handle_byok_select_image,
-    byok_edit_pattern,
-    byok_delete_pattern,
+    handle_byok_edit,
+    handle_byok_delete,
 )
-from .instructions_actions import (
-    handle_instructions_open,
-    handle_instructions_clear,
-)
+from .instructions_actions import handle_instructions_open
 from .fallback_cache_actions import handle_fallback_cache_clear
 from .test_providers import handle_test_provider_open, handle_test_providers
 from .policy_actions import handle_policy_opt_in, handle_policy_opt_out
-from .mcp_server_actions import handle_mcp_server_add, mcp_server_delete_pattern
+from .mcp_server_actions import handle_mcp_server_add, handle_mcp_server_delete
 from .handoff_actions import handle_handoff_cancel, handle_handoff_edit, handle_handoff_start
 from .huddle_actions import handle_huddle_join_approve, handle_huddle_join_decline
 from .human_control_actions import handle_human_control_done
@@ -37,10 +34,9 @@ def register(app: App):
     app.action("byok_add")(handle_byok_add)
     app.action("byok_select_text")(handle_byok_select_text)
     app.action("byok_select_image")(handle_byok_select_image)
-    app.action(re.compile(r"^byok_edit_(.+)$"))(byok_edit_pattern)
-    app.action(re.compile(r"^byok_delete_(.+)$"))(byok_delete_pattern)
+    app.action(re.compile(r"^byok_edit_(.+)$"))(handle_byok_edit)
+    app.action(re.compile(r"^byok_delete_(.+)$"))(handle_byok_delete)
     app.action("instructions_open")(handle_instructions_open)
-    app.action("instructions_clear")(handle_instructions_clear)
     app.action("trace_style_select")(handle_trace_style_select)
     app.action("tips_select")(handle_tips_select)
     app.action("feature_guide_resync")(handle_feature_guide_resync)
@@ -60,7 +56,7 @@ def register(app: App):
     app.action("policy_opt_in_no_join")(handle_policy_opt_in)
     app.action("policy_opt_out")(handle_policy_opt_out)
     app.action("mcp_server_add")(handle_mcp_server_add)
-    app.action(re.compile(r"^mcp_server_delete_(.+)$"))(mcp_server_delete_pattern)
+    app.action(re.compile(r"^mcp_server_delete_(.+)$"))(handle_mcp_server_delete)
     app.action("skill_review_approve")(handle_skill_review_approve)
     app.action("skill_review_reject")(handle_skill_review_reject)
     app.action("huddle_join_approve")(handle_huddle_join_approve)

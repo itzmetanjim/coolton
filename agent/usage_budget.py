@@ -83,8 +83,7 @@ def _today() -> str:
 def _entry(data: dict, user_id: str) -> dict:
     entry = data.get(user_id)
     if not isinstance(entry, dict) or entry.get("day") != _today():
-        entry = {"day": _today(), "tokens": 0, "sandbox_seconds": 0.0}
-    entry.setdefault("transcribe_seconds", 0.0)
+        entry = {"day": _today(), "tokens": 0, "sandbox_seconds": 0.0, "transcribe_seconds": 0.0}
     return entry
 
 

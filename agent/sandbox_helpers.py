@@ -1,4 +1,3 @@
-# agent/sandbox_helpers.py
 """Sandbox lifecycle helpers shared across all coolton tools.
 
 Centralizes E2B sandbox creation / connection / reuse so every tool behaves the
@@ -298,11 +297,7 @@ def _pause_quietly(sandbox, channel_id: str, thread_ts: str) -> None:
     except Exception as e:
         logger.warning("Couldn't pause the sandbox for %s/%s: %s", channel_id, thread_ts, e)
     else:
-        with _running_lock:
-            _running.discard((channel_id, thread_ts))
-        from agent import usage_budget
-
-        usage_budget.sandbox_stopped(channel_id, thread_ts)
+        _forget_running(channel_id, thread_ts)
 
 
 def pause_if_running(channel_id: str, thread_ts: str) -> bool:
@@ -434,22 +429,15 @@ def _get_or_create_sandbox(channel_id: str, thread_ts: str, create: bool = True)
         try:
             sandbox = connect_sandbox(sandbox_id)
             proxy_info = _fresh_proxy_info(sandbox.sandbox_id)
-            try:
-                # connect() to a recycled sandbox is lazy; a trivial command forces the
-                # lifecycle error out immediately instead of mid-request.
-                sandbox.commands.run("echo active", envs=_proxy_env(proxy_info))
-            except Exception as e:
-                if not _is_stale_sandbox_error(e):
-                    raise
-                _recycle_dead_sandbox(channel_id, thread_ts, sandbox_id, e)
-                sandbox_id = None
-            else:
-                return sandbox, proxy_info
+            # connect() to a recycled sandbox is lazy; a trivial command forces the
+            # lifecycle error out now instead of mid-request.
+            sandbox.commands.run("echo active", envs=_proxy_env(proxy_info))
         except Exception as e:
             if not _is_stale_sandbox_error(e):
                 raise
             _recycle_dead_sandbox(channel_id, thread_ts, sandbox_id, e)
-            sandbox_id = None
+        else:
+            return sandbox, proxy_info
     if not create:
         raise SandboxGone("this thread's sandbox is gone (E2B recycled it, or it never had one)")
     sandbox = Sandbox.create(

@@ -9,9 +9,7 @@ from dataclasses import replace
 
 from agent.deps import AgentDeps
 from agent.turn_guard import PersonalToolset, TurnGuard
-from agent.agent import (
-    get_thread_sandbox_id,
-)
+from agent.sandbox_store import get_thread_sandbox_id
 
 logger = logging.getLogger(__name__)
 
@@ -212,7 +210,7 @@ def run_kevinton(
         # never the maintenance tools (agent.turn_guard).
         deps.turn_guard = TurnGuard(no_requester="kevinton")
         deps.maintenance = False
-        deps.hidden_toolsets = [t for t in getattr(deps, "hidden_toolsets", None) or []
+        deps.hidden_toolsets = [t for t in deps.hidden_toolsets
                                 if not isinstance(getattr(t, "wrapped", None), PersonalToolset)]
         from agent import langfuse_tracing
 

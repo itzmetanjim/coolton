@@ -34,18 +34,9 @@ def describe_conversation(channel: dict) -> str:
     kind = "private" if channel.get("is_private") else "public"
     return f"a {kind} channel" + (f" (#{channel['name']})" if channel.get("name") else "")
 
-# The prompt itself lives in system_prompt.md (next to this file) rather than as an
-# inline f-string — kept as one plain markdown document instead of fragmented across
-# Python string literals (backslash line-continuations, escaped braces to keep code
-# examples literal, etc). Loaded once at import time; the two `${...}` placeholders
-# below are its only per-deployment substitution.
-#
-# NOTE: moving it here fixed a real bug, not just cosmetics — the old inline f-string
-# nested a Python `\n` inside an ASCII-art code EXAMPLE meant to be shown literally to
-# the model; the outer f-string's own escape processing silently turned that `\n` into
-# a real embedded newline, corrupting the example. Plain text has no such double
-# interpretation. Otherwise keep this file's content stable turn to turn — an actually
-# changed system prompt breaks provider-side prompt caching for every open thread.
+# The prompt lives in system_prompt.md next to this file, loaded once at import; the two
+# `${...}` placeholders below are its only substitution. Keep it stable turn to turn: a
+# changed system prompt breaks provider prompt caching for every open thread.
 
 _SYSTEM_PROMPT_PATH = Path(__file__).resolve().parent / "system_prompt.md"
 

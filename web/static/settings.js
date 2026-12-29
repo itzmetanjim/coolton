@@ -85,21 +85,18 @@
       hint ? h('p', { class: 'set-hint', text: hint }) : null);
   }
 
+  // A request's error text: its own when the session expired, else `fallback`.
+  function failure(err, fallback) {
+    return err && err.sessionExpired ? err.message : fallback;
+  }
+
   function message(el, text, kind) {
     el.textContent = text || '';
     el.className = `set-msg${kind ? ` set-msg--${kind}` : ''}`;
   }
 
+  // Not deps.apiJson: that throws "<path> -> <status>", and the API's own detail is more useful.
   async function call(path, method, body) {
-    return deps.apiJson(`/api/settings${path}`, {
-      method,
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
-    });
-  }
-
-  // apiJson throws "<path> -> <status>"; the API's own detail is more useful.
-  async function callWithDetail(path, method, body) {
     const resp = await fetch(`/api/settings${path}`, {
       method, credentials: 'same-origin',
       headers: body ? { 'Content-Type': 'application/json' } : undefined,
@@ -107,6 +104,11 @@
     });
     let json = null;
     try { json = await resp.json(); } catch (e) { json = null; }
+    if (resp.status === 401) {
+      const err = new Error('Your session expired. Reload the page to sign in again.');
+      err.sessionExpired = true;
+      throw err;
+    }
     if (!resp.ok) {
       const detail = json && json.detail;
       throw new Error(typeof detail === 'string' ? detail : `Something went wrong (${resp.status})`);
@@ -138,7 +140,7 @@
           deps.onPolicyChange(false);
           await reload();
           render();
-        } catch (err) { optOut.disabled = false; message(status, "Couldn't opt you out.", 'err'); }
+        } catch (err) { optOut.disabled = false; message(status, failure(err, "Couldn't opt you out."), 'err'); }
       },
     });
     const policyLine = consented
@@ -169,7 +171,7 @@
       deps.onPolicyChange(true);
       await reload();
       render();
-    } catch (err) { message(status, "Couldn't opt you in. Try again.", 'err'); }
+    } catch (err) { message(status, failure(err, "Couldn't opt you in. Try again."), 'err'); }
   }
 
   function endpointForm(ep, onDone) {
@@ -180,7 +182,7 @@
     const status = h('p', { class: 'set-msg', role: 'status' });
     const save = h('button', { type: 'submit', class: 'btn btn-primary', text: ep ? 'Save endpoint' : 'Add endpoint' });
     const form = h('form', { class: 'set-form' },
-      field('Name', name), field('API base URL', baseUrl), field(ep ? 'API key' : 'API key', apiKey),
+      field('Name', name), field('API base URL', baseUrl), field('API key', apiKey),
       field('Model ID', model),
       h('div', { class: 'set-row' }, save,
         h('button', { type: 'button', class: 'btn', text: 'Cancel', onclick: () => onDone(false) })),
@@ -191,7 +193,7 @@
       message(status, 'Saving…');
       const body = { name: name.value, base_url: baseUrl.value, api_key: apiKey.value, model: model.value };
       try {
-        await callWithDetail(ep ? `/endpoints/${encodeURIComponent(ep.id)}` : '/endpoints', ep ? 'PATCH' : 'POST', body);
+        await call(ep ? `/endpoints/${encodeURIComponent(ep.id)}` : '/endpoints', ep ? 'PATCH' : 'POST', body);
         onDone(true);
       } catch (err) {
         save.disabled = false;
@@ -220,7 +222,15 @@
         type: 'button', class: 'btn btn-small btn-danger', text: 'Delete',
         onclick: async () => {
           if (del.dataset.confirm !== '1') { del.dataset.confirm = '1'; del.textContent = 'Delete?'; return; }
-          await call(`/endpoints/${encodeURIComponent(ep.id)}`, 'DELETE');
+          del.disabled = true;
+          try {
+            await call(`/endpoints/${encodeURIComponent(ep.id)}`, 'DELETE');
+          } catch (err) {
+            del.disabled = false;
+            del.dataset.confirm = '';
+            del.textContent = failure(err, "Couldn't delete. Delete");
+            return;
+          }
           await reload();
           render();
         },
@@ -244,7 +254,7 @@
           await call('/defaults', 'PUT', { kind, endpoint_id: sel.value || null });
           data[`${kind}_endpoint_id`] = sel.value || null;
           message(status, 'Saved', 'ok');
-        } catch (err) { message(status, "Couldn't save", 'err'); }
+        } catch (err) { message(status, failure(err, "Couldn't save"), 'err'); }
       });
       return h('div', { class: 'set-inline' }, sel, status);
     };
@@ -279,7 +289,7 @@
         area.value = text;
         updateCount();
         message(status, text.trim() ? 'Saved' : 'Cleared', 'ok');
-      } catch (err) { message(status, "Couldn't save", 'err'); }
+      } catch (err) { message(status, failure(err, "Couldn't save"), 'err'); }
     };
     return [section('Custom instructions',
       'coolton follows these in every conversation with you, on Slack and here.',
@@ -302,7 +312,7 @@
         data.trace_style = sel.value;
         if (deps.onTraceStyle) deps.onTraceStyle(sel.value);
         message(status, 'Saved', 'ok');
-      } catch (err) { message(status, "Couldn't save", 'err'); }
+      } catch (err) { message(status, failure(err, "Couldn't save"), 'err'); }
     });
     const u = data.usage;
     const usage = u ? section('Usage today', null,
@@ -319,7 +329,7 @@
         await call('/prefs', 'PUT', { tips: tips.value === 'on' });
         data.tips = tips.value === 'on';
         message(tipsStatus, 'Saved', 'ok');
-      } catch (err) { message(tipsStatus, "Couldn't save", 'err'); }
+      } catch (err) { message(tipsStatus, failure(err, "Couldn't save"), 'err'); }
     });
     const guide = data.guide_url
       ? h('a', { href: data.guide_url, target: '_blank', rel: 'noopener noreferrer', text: 'Everything coolton can do' })
@@ -350,7 +360,15 @@
         type: 'button', class: 'btn btn-small btn-danger', text: 'Remove',
         onclick: async () => {
           if (remove.dataset.confirm !== '1') { remove.dataset.confirm = '1'; remove.textContent = 'Remove?'; return; }
-          await call(`/mcp-servers/${encodeURIComponent(server.id)}`, 'DELETE');
+          remove.disabled = true;
+          try {
+            await call(`/mcp-servers/${encodeURIComponent(server.id)}`, 'DELETE');
+          } catch (err) {
+            remove.disabled = false;
+            remove.dataset.confirm = '';
+            remove.textContent = failure(err, "Couldn't remove. Remove");
+            return;
+          }
           await reload();
           render();
         },
@@ -381,7 +399,7 @@
       add.disabled = true;
       message(status, 'Connecting…');
       try {
-        await callWithDetail('/mcp-servers', 'POST', {
+        await call('/mcp-servers', 'POST', {
           name: name.value, url: url.value, token: token.value, transport: transport.value, headers: headers.value,
         });
         await reload();
@@ -424,7 +442,7 @@
         h('div', { class: 'set-item-main' },
           h('div', { class: 'set-item-title', text: r.text }),
           h('div', { class: 'set-item-sub', text: `due ${when(r.due_at)}` })),
-        actionButton('Cancel', 'btn-small', () => callWithDetail(`/reminders/${encodeURIComponent(r.id)}`, 'DELETE'))));
+        actionButton('Cancel', 'btn-small', () => call(`/reminders/${encodeURIComponent(r.id)}`, 'DELETE'))));
     }
     const tasks = h('div', { class: 'set-list' });
     const scheduled = data.scheduled_tasks || [];
@@ -440,9 +458,9 @@
           h('div', { class: 'set-item-sub', text: `${t.cron} (${t.timezone}) · ${state}` }),
           t.consecutive_failures ? h('div', { class: 'set-item-sub', text: `${t.consecutive_failures} failed in a row: ${t.last_error || 'unknown error'}` }) : null),
         h('div', { class: 'set-inline' },
-          actionButton('Run now', 'btn-small', () => callWithDetail(`/scheduled-tasks/${id}/run`, 'POST')),
-          actionButton(t.paused ? 'Resume' : 'Pause', 'btn-small', () => callWithDetail(`/scheduled-tasks/${id}/${t.paused ? 'resume' : 'pause'}`, 'POST')),
-          actionButton('Delete', 'btn-small btn-danger', () => callWithDetail(`/scheduled-tasks/${id}`, 'DELETE'), 'Delete this scheduled task? It stops running, and this can\'t be undone.'))));
+          actionButton('Run now', 'btn-small', () => call(`/scheduled-tasks/${id}/run`, 'POST')),
+          actionButton(t.paused ? 'Resume' : 'Pause', 'btn-small', () => call(`/scheduled-tasks/${id}/${t.paused ? 'resume' : 'pause'}`, 'POST')),
+          actionButton('Delete', 'btn-small btn-danger', () => call(`/scheduled-tasks/${id}`, 'DELETE'), 'Delete this scheduled task? It stops running, and this can\'t be undone.'))));
     }
     const triggerList = h('div', { class: 'set-list' });
     const triggers = data.triggers || [];
@@ -454,7 +472,7 @@
           t.watch
             ? h('div', { class: 'set-item-sub' }, `on ${t.description} in `, h('a', { href: t.link, target: '_blank', rel: 'noopener noreferrer', text: 'this channel' }))
             : h('div', { class: 'set-item-sub' }, 'when ', h('a', { href: t.link, target: '_blank', rel: 'noopener noreferrer', text: 'this message' }), ` reaches ${t.description}`)),
-        actionButton('Cancel', 'btn-small', () => callWithDetail(`/triggers/${encodeURIComponent(t.id)}`, 'DELETE'))));
+        actionButton('Cancel', 'btn-small', () => call(`/triggers/${encodeURIComponent(t.id)}`, 'DELETE'))));
     }
     return [section('Reminders', 'One-off messages coolton sends you.', list),
       section('Scheduled tasks', 'Prompts coolton runs on a schedule, in the channel they were made in.', tasks),
@@ -470,7 +488,7 @@
         try {
           await call('/fallback-cache/clear', 'POST');
           message(status, 'Cleared. Re-testing every provider in the background; it should be current within a minute or so.', 'ok');
-        } catch (err) { message(status, "Couldn't clear it", 'err'); }
+        } catch (err) { message(status, failure(err, "Couldn't clear it"), 'err'); }
         clear.disabled = false;
       },
     });
@@ -492,7 +510,7 @@
           results.replaceChildren();
           message(testStatus, 'Testing… this can take a minute.');
           try {
-            const out = await callWithDetail('/providers/test', 'POST', { provider: pick.value });
+            const out = await call('/providers/test', 'POST', { provider: pick.value });
             message(testStatus, '');
             for (const r of out.results) {
               results.append(h('div', { class: `set-item set-test ${r.ok ? 'ok' : 'err'}` },

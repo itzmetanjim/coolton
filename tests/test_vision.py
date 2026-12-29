@@ -1,49 +1,12 @@
 import importlib
 from types import SimpleNamespace
 
-import pytest
 from pydantic_ai.messages import BinaryContent, ToolReturn
 
 agent_mod = importlib.import_module("agent.agent")
 
 
-@pytest.fixture
-def clean_env(monkeypatch):
-    for key in (
-        "ANTHROPIC_API_KEY",
-        "OPENAI_API_KEY",
-        "JAMS_API_KEY",
-        "HCAI_API_KEY",
-        "GROQ_API_KEY",
-        "GOOGLE_API_KEY",
-        "MISTRAL_API_KEY",
-        "CEREBRAS_API_KEY",
-        "OPENROUTER_API_KEY_FALLBACK",
-        "OPENROUTER_API_KEY",
-        "E2B_API_KEY",
-    ):
-        monkeypatch.delenv(key, raising=False)
-    return monkeypatch
-
-
-# ---------------------------------------------------------------------------
-# Whether a turn is vision-capable (run_agent_turn's `is_vision`, which drives
-# the turn-context text and whether attached images actually get sent to the
-# model) is resolved via provider_config.is_vision_model — the same
-# tags-in-providers.json source of truth the computer_use gate uses. There
-# used to be a second, hand-maintained substring-marker list here
-# (_VISION_MODEL_MARKERS) that answered the same question and drifted out of
-# sync with providers.json — e.g. it didn't recognize "z-ai/glm-5.3-flash" or
-# "qwen/qwen3.6-27b" as vision-capable even though both carry the "vision"
-# tag, so a real turn on either model wrongly told itself (and the user) it
-# couldn't see images. See tests/test_provider_config.py for is_vision_model's
-# own coverage; this file no longer needs a parallel copy of that logic.
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
 # see_image_from_sandbox
-# ---------------------------------------------------------------------------
 
 
 class _FakeFiles:
@@ -71,7 +34,7 @@ def _ctx():
     )
 
 
-def test_see_image_returns_binary_content(monkeypatch, clean_env):
+def test_see_image_returns_binary_content(monkeypatch):
     monkeypatch.setenv("E2B_API_KEY", "e2b")
     monkeypatch.setattr(agent_mod, "get_or_create_sandbox", lambda c, t: (_FakeSandbox(b"png-bytes"), {}))
     res = agent_mod.see_image_from_sandbox(_ctx(), "~/downloads/photo.png")
@@ -85,21 +48,21 @@ def test_see_image_returns_binary_content(monkeypatch, clean_env):
     assert img.vendor_metadata == {"detail": "high"}
 
 
-def test_see_image_rejects_non_image(monkeypatch, clean_env):
+def test_see_image_rejects_non_image(monkeypatch):
     monkeypatch.setenv("E2B_API_KEY", "e2b")
     res = agent_mod.see_image_from_sandbox(_ctx(), "/home/user/notes.txt")
     assert isinstance(res, ToolReturn)
     assert "unsupported file type" in res.return_value
 
 
-def test_see_image_rejects_path_traversal(monkeypatch, clean_env):
+def test_see_image_rejects_path_traversal(monkeypatch):
     monkeypatch.setenv("E2B_API_KEY", "e2b")
     res = agent_mod.see_image_from_sandbox(_ctx(), "/home/user/../../etc/passwd.png")
     assert isinstance(res, ToolReturn)
     assert "relative paths" in res.return_value
 
 
-def test_see_image_auto_creates_sandbox(monkeypatch, clean_env):
+def test_see_image_auto_creates_sandbox(monkeypatch):
     monkeypatch.setenv("E2B_API_KEY", "e2b")
     created = []
 
@@ -114,9 +77,7 @@ def test_see_image_auto_creates_sandbox(monkeypatch, clean_env):
     assert created == [("C1", "1.1")]
 
 
-# ---------------------------------------------------------------------------
 # download_attached_images
-# ---------------------------------------------------------------------------
 
 
 def _fake_client(token="xoxb-t"):

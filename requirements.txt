@@ -9,7 +9,6 @@ python-multipart
 python-dotenv==1.2.5
 requests
 pypdf
-e2b-code-interpreter
 e2b>=2.15
 cryptography
 apscheduler
@@ -22,6 +21,10 @@ protobuf>=6.31.1
 deepgram-sdk>=7
 # Slack's names for emoji a model names differently (agent.emoji_names)
 emoji>=2
+# coolton's email inboxes (agent.tools.agentmail); 0.5.x is what runs in production
+agentmail>=0.5,<1
+# Skill frontmatter (agent.tool_groups.skills)
+PyYAML>=6
 # Tracing to Langfuse when it's configured (agent.langfuse_tracing)
 langfuse>=5
 

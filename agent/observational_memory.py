@@ -43,8 +43,6 @@ LOG_HEADER = (
     "[Observations: coolton's notes on earlier parts of this thread, oldest first. The raw "
     "messages they cover are no longer in context. Treat them as background, not a new request.]"
 )
-# What the previous (summary-based) compaction wrote; its summary seeds the log.
-_LEGACY_SUMMARY_PREFIX = "[Earlier conversation summary"
 
 # Coolton's providers span several tokenizers with no single right count; chars/4 is
 # the usual rough estimate and this only decides "is this thread getting long".
@@ -151,14 +149,10 @@ def _first_user_text(message: ModelMessage) -> str | None:
 
 
 def split_log(messages: list[ModelMessage]) -> tuple[str, list[ModelMessage]]:
-    """(observation log text, the raw messages after it). A thread compacted by the
-    old summary-based compaction has its summary taken as the start of the log."""
+    """(observation log text, the raw messages after it)."""
     first = _first_user_text(messages[0]) if messages else None
     if first and first.startswith(LOG_HEADER):
         return first[len(LOG_HEADER):].strip(), messages[1:]
-    if first and first.startswith(_LEGACY_SUMMARY_PREFIX):
-        summary = first.split("\n", 1)[1].strip() if "\n" in first else ""
-        return (f"- (summary of the earliest part of the thread) {summary}" if summary else ""), messages[1:]
     return "", messages
 
 
@@ -171,12 +165,14 @@ def _system_parts(messages: list[ModelMessage]) -> list:
     return [p for m in messages if isinstance(m, ModelRequest) for p in m.parts if isinstance(p, SystemPromptPart)][:1]
 
 
-def _when(obj) -> str:
+def when_of(obj) -> str:
+    """A message or part's timestamp as YYYY-MM-DD HH:MM, or "?"."""
     ts = getattr(obj, "timestamp", None)
     return ts.strftime("%Y-%m-%d %H:%M") if ts else "?"
 
 
-def _text(content) -> str:
+def content_text(content) -> str:
+    """A part's content as text, images as [image]."""
     if isinstance(content, str):
         return content
     if isinstance(content, list):
@@ -196,19 +192,19 @@ def render_transcript(messages: list[ModelMessage], *, tool_details: bool = True
         if isinstance(message, ModelResponse):
             for part in message.parts:
                 if isinstance(part, TextPart) and part.content.strip():
-                    lines.append(f"[{_when(message)}] coolton: {part.content.strip()[:_PART_CHAR_LIMIT]}")
+                    lines.append(f"[{when_of(message)}] coolton: {part.content.strip()[:_PART_CHAR_LIMIT]}")
                 elif isinstance(part, ToolCallPart):
                     args = str(part.args)[:_ARGS_CHAR_LIMIT] if tool_details else "…"
-                    lines.append(f"[{_when(message)}] coolton called {part.tool_name}({args})")
+                    lines.append(f"[{when_of(message)}] coolton called {part.tool_name}({args})")
         elif isinstance(message, ModelRequest):
             for part in message.parts:
                 if isinstance(part, UserPromptPart):
                     # Thread pins ride along in every turn's prompt (agent.thread_pins): left
                     # out, so they don't crowd the message itself out of the clip.
-                    text = strip_pins(_text(part.content)).strip()
-                    lines.append(f"[{_when(part)}] message: {text[:_PART_CHAR_LIMIT * 2]}")
+                    text = strip_pins(content_text(part.content)).strip()
+                    lines.append(f"[{when_of(part)}] message: {text[:_PART_CHAR_LIMIT * 2]}")
                 elif isinstance(part, ToolReturnPart) and tool_details:
-                    lines.append(f"[{_when(part)}] result of {part.tool_name}: {_text(part.content)[:_PART_CHAR_LIMIT]}")
+                    lines.append(f"[{when_of(part)}] result of {part.tool_name}: {content_text(part.content)[:_PART_CHAR_LIMIT]}")
     return "\n".join(lines)
 
 

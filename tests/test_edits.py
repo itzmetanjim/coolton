@@ -61,7 +61,7 @@ def _queued():
     return steering_store.peek_steering_messages(CHANNEL, THREAD)
 
 
-# --- what isn't an edit ------------------------------------------------------------------
+# what isn't an edit
 
 @pytest.mark.parametrize("sender", [
     {"bot_id": "B1", "user": "UBOT"},  # coolton's own streamed / chat_update'd reply
@@ -85,14 +85,14 @@ def test_an_unfurl_or_reply_count_update_with_unchanged_text_is_ignored():
     assert _queued() == []
 
 
-# --- during a running turn ---------------------------------------------------------------
+# during a running turn
 
 def test_editing_the_message_a_running_turn_answers_steers_it_with_old_and_new_text():
     """Through the real message handler, as Slack delivers it."""
     _running_turn(message_ts=MSG)
     client = Mock()
     context = Mock(channel_id=CHANNEL, user_id=None, user_token=None)
-    with patch("listeners.events.message.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         handle_message(client=client, context=context, event=_edit(), logger=Mock(), say=Mock(),
                        say_stream=Mock(), set_status=None)
     run_turn.assert_not_called()
@@ -159,7 +159,7 @@ def test_a_no_agents_as_members_channel_does_nothing(monkeypatch):
     client.chat_postEphemeral.assert_not_called()
 
 
-# --- after coolton answered --------------------------------------------------------------
+# after coolton answered
 
 def _offered_token(client) -> str:
     kwargs = client.chat_postEphemeral.call_args.kwargs
@@ -199,7 +199,7 @@ def test_no_offer_for_a_message_coolton_never_answered_or_without_a_signing_secr
     client.chat_postEphemeral.assert_not_called()
 
 
-# --- the Re-answer button ----------------------------------------------------------------
+# the Re-answer button
 
 def _token(user="U1", at=None, purpose=edits.REANSWER_PURPOSE):
     return signing.sign(purpose, {"c": CHANNEL, "t": THREAD, "m": MSG, "u": user, "at": int(at or time.time())})
@@ -259,7 +259,7 @@ def test_a_message_that_became_an_aside_is_not_answered():
     assert "delete_original" not in respond.call_args.kwargs
 
 
-# --- more of what isn't taken ------------------------------------------------------------
+# more of what isn't taken
 
 def test_changed_text_without_an_edited_mark_is_not_an_edit():
     """Slack rewriting a message's text itself (no `edited` field) isn't the person editing."""
@@ -322,7 +322,7 @@ def test_the_offer_goes_to_the_conversation_coolton_answered_in():
     assert signing.verify(edits.REANSWER_PURPOSE, _offered_token(client))["t"] == ""
 
 
-# --- more of the button ------------------------------------------------------------------
+# more of the button
 
 def test_a_double_click_answers_once():
     token = _token()

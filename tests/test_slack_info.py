@@ -117,10 +117,8 @@ def test_get_channel_info_team_access_guidance(monkeypatch):
     assert "don't guess ids" in result
 
 
-# ---------------------------------------------------------------------------
 # post_message_to_target — anywhere but a no-agents-as-members channel: the text is
 # already footed with who asked (agent.attribution), which keeps a post accountable.
-# ---------------------------------------------------------------------------
 
 
 def _capture_posts(monkeypatch):

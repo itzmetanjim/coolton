@@ -23,7 +23,8 @@ def test_a_corrupt_file_is_kept_aside_not_overwritten(tmp_path):
 
     path.write_text("[1, 2]")  # valid JSON, wrong kind
     assert load_json(path) == {}
-    assert len([p for p in tmp_path.iterdir() if ".corrupt-" in p.name]) >= 1
+    asides = [p for p in tmp_path.iterdir() if ".corrupt-" in p.name]
+    assert sorted(p.read_text() for p in asides) == ['[1, 2]', '{"U1": tru']
 
 
 def test_private_files_are_owner_only_and_no_temp_file_is_left(tmp_path):

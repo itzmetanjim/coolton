@@ -69,10 +69,10 @@ def test_over_budget_with_byok_never_runs_on_cooltons_providers(monkeypatch):
         ub.check_turn(deps("AUTOMATED", on_behalf_of="U1"))
 
     order = [("byok", {"model": "mine"}), ("hcai_0", {"model": "luna"}), ("openrouter_0", {"model": "x"})]
-    monkeypatch.setattr(agent_mod, "_build_provider_order", lambda user_id=None, tag=None: list(order))
+    monkeypatch.setattr(agent_mod.provider_config, "build_provider_order", lambda user_id=None, tag=None: list(order))
     assert agent_mod._resolve_provider_order("U1", byok_only=True) == [("byok", {"model": "mine"})]
     assert [n for n, _ in agent_mod._resolve_provider_order("U1")] == ["byok", "hcai_0", "openrouter_0"]
-    monkeypatch.setattr(agent_mod, "_build_provider_order", lambda user_id=None, tag=None: order[1:])
+    monkeypatch.setattr(agent_mod.provider_config, "build_provider_order", lambda user_id=None, tag=None: order[1:])
     with pytest.raises(ub.OverBudget):
         agent_mod._resolve_provider_order("U1", byok_only=True)
 

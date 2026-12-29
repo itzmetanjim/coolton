@@ -126,14 +126,12 @@ def test_unregistered_sandbox_token_no_longer_works():
     assert resp.status_code == 403
 
 
-# ---------------------------------------------------------------------------
 # SANDBOX_MODULE_TEMPLATE / build_sandbox_module — the code written into the
 # sandbox itself. Every real tool parameter is now a plain string (see
 # agent.tool_args.parse_json_object_param), but code_mode's own docstring shows
 # calling agent_tools.slack_api_call_as_bot_tool(method, {"channel": "..."})
 # with a literal dict — that must still work, by JSON-encoding compound args
 # transparently before they go over the wire.
-# ---------------------------------------------------------------------------
 
 
 def _exec_sandbox_module(monkeypatch, allowlist, signatures):
@@ -180,7 +178,6 @@ def test_sandbox_module_json_encodes_a_dict_argument_before_sending(monkeypatch)
     sent_args = captured["body"]["args"]
     assert sent_args[0] == "conversations.members"
     assert sent_args[1] == '{"channel": "C0B7QEK0MQB"}'
-    assert isinstance(sent_args[1], str)
 
 
 def _fake_urlopen_returning(monkeypatch, module, result):
@@ -224,7 +221,6 @@ def test_sandbox_module_structured_tool_error_raises_with_slacks_message(monkeyp
     assert "thread_not_found" in message
 
 
-# ---------------------------------------------------------------------------
 # Redaction — this handler is the ONE place a raw secret returned by a nested
 # tool call (agent_tools.<name>(...) from inside code_mode) ever gets handed
 # back into the sandbox. Every other tool-call path is redacted by
@@ -233,7 +229,6 @@ def test_sandbox_module_structured_tool_error_raises_with_slacks_message(monkeyp
 # exactly what can't catch a secret the sandboxed code already transformed
 # (base64, split across variables, ...) before printing it. Redacting has to
 # happen here, before the sandbox ever receives the plaintext.
-# ---------------------------------------------------------------------------
 
 
 def test_tool_result_containing_a_secret_is_redacted_before_reaching_the_sandbox(monkeypatch):

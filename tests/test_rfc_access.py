@@ -40,7 +40,7 @@ def _ctx():
     return ctx
 
 
-# --- F07: post_message_tool and chat_postMessage ------------------------------------
+# F07: post_message_tool and chat_postMessage
 
 def test_post_message_tool_refuses_a_members_tagged_channel(quiet, bot_posts):
     from agent.agent import post_message_tool
@@ -75,7 +75,7 @@ def test_chat_postMessage_still_dms_a_user(quiet):
     assert ctx.deps.client.chat_postMessage.call_args.kwargs["channel"] == "U0B2VTYER33"
 
 
-# --- F45: a channel name instead of an id ---------------------------------------------
+# F45: a channel name instead of an id
 
 def _public_channels(monkeypatch, channels):
     """conversations.list (agent.tools.slack_info._resolve_channel_id) returning `channels`."""
@@ -128,7 +128,7 @@ def test_mcp_tool_naming_a_channel_by_name_is_checked_too(quiet, monkeypatch):
     assert err and "no-agents-as-members" in err
 
 
-# --- F08: Slack MCP list comments -------------------------------------------------------
+# F08: Slack MCP list comments
 
 def test_list_comment_tools_go_through_the_file_guard(monkeypatch):
     import agent.slack_access as slack_access
@@ -160,7 +160,7 @@ def test_commenting_on_a_list_shared_here_is_credited(monkeypatch):
     assert out["comment_text"].startswith("done") and "<@U0USER0001>" in out["comment_text"]
 
 
-# --- F16: the web app's shared "web" pseudo-channel -------------------------------------
+# F16: the web app's shared "web" pseudo-channel
 
 def test_a_web_users_canvas_isnt_open_to_another_web_user(monkeypatch):
     from agent import created_slack_files, slack_access, slack_mcp_guard
@@ -180,7 +180,7 @@ def test_a_web_users_canvas_isnt_open_to_another_web_user(monkeypatch):
     assert created_slack_files.created_for("F0BBBBBBB", "C0CHAN0001", "U0ANYONE1")
 
 
-# --- F25: a failed tag lookup ---------------------------------------------------------------
+# F25: a failed tag lookup
 
 def _failing_lookup(monkeypatch):
     def failing(channel_id):
@@ -222,7 +222,7 @@ def test_last_known_tags_dont_let_coolton_join_without_a_fresh_read(monkeypatch)
     assert "won't join" in rfc_tags.join_error("C8")
 
 
-# --- F29: the code channels app ------------------------------------------------------------
+# F29: the code channels app
 
 def test_code_channels_mention_in_a_tagged_channel_doesnt_invite_coolton(monkeypatch):
     import listeners.code_channel_app as cca
@@ -255,7 +255,7 @@ def test_code_channels_command_in_a_tagged_channel_posts_nothing(monkeypatch):
     assert not app_client.conversations_invite.called
 
 
-# --- F58: the mention's event handled before member_joined_channel -------------------------
+# F58: the mention's event handled before member_joined_channel
 
 def test_a_mention_handled_before_the_join_event_still_gets_the_line(monkeypatch):
     posts = []
@@ -281,7 +281,7 @@ def test_a_mention_handled_before_the_join_event_still_gets_the_line(monkeypatch
     assert len(lines) == 1 and lines[0]["thread_ts"] == "5.5"
 
 
-# --- F67: the OAuth membership sync ----------------------------------------------------------
+# F67: the OAuth membership sync
 
 def test_membership_sync_doesnt_reinvite_the_bot_into_a_tagged_channel(monkeypatch):
     import slack_sdk

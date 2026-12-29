@@ -23,7 +23,7 @@ def unicode_tag(text):
     return "".join(chr(0xE0000 + ord(c)) for c in text)
 
 
-# --- parsing ------------------------------------------------------------------------
+# parsing
 
 def test_a_tag_is_found_anywhere_in_the_topic_or_the_description():
     found, ignored = parse("welcome! !--no-agent-reads--! be nice", "topic")
@@ -43,7 +43,6 @@ def test_unicode_tag_characters_work_like_normal_ones():
     found, ignored = parse(f"a visible topic{hidden}", "description")
     assert [(f.tag, f.form) for f in found] == [(READS, "unicode")]
     assert ignored == []
-    assert unicode_tag("!--")[0] == "\U000e0021"  # the spec's own example
 
 
 @pytest.mark.parametrize("text, why", [
@@ -103,7 +102,7 @@ def test_a_topic_change_takes_effect_after_forget():
     assert rfc_tags.tags_for("C1").rules == {READS}
 
 
-# --- asides -------------------------------------------------------------------------
+# asides
 
 @pytest.mark.parametrize("text, ignored", [
     (";; note to self", True),
@@ -123,8 +122,8 @@ def test_ignored_text(text, ignored):
 
 @pytest.mark.parametrize("text", [";; <@BOT1> hi", "aside ## <@BOT1> hi"])
 def test_an_aside_is_never_answered_even_when_it_mentions_coolton(ctx, text):  # noqa: F811
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_mention, \
-         patch("listeners.events.message.run_agent_turn") as run_message:
+    with patch("listeners.events.turn.run_agent_turn") as run_mention, \
+         patch("listeners.events.turn.run_agent_turn") as run_message:
         _mention(ctx, text=text)
         _msg(ctx, text=text, channel_type="im")
     run_mention.assert_not_called()
@@ -144,7 +143,7 @@ def test_asides_stay_out_of_thread_context(monkeypatch):
     assert "the question" in str(history) and "private" not in str(history)
 
 
-# --- no-agents-as-members -----------------------------------------------------------------
+# no-agents-as-members
 
 @pytest.fixture
 def slack_posts(monkeypatch):
@@ -232,7 +231,7 @@ def test_leaving_stops_runs_already_going_there(slack_posts, monkeypatch):
 
 def test_a_mention_in_a_members_tagged_channel_only_leaves(ctx, slack_posts):  # noqa: F811
     tagged("C123", topic="!--no-agents--!")
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn:
+    with patch("listeners.events.turn.run_agent_turn") as run_turn:
         _mention(ctx)
     run_turn.assert_not_called()
     assert "conversations.leave" in [m for m, _ in slack_posts]
@@ -306,7 +305,7 @@ def test_the_poll_leaves_tagged_channels_it_finds(slack_posts, monkeypatch):
     assert rfc_tags.tags_for("C2").rules == set()
 
 
-# --- no-agent-reads -----------------------------------------------------------------------
+# no-agent-reads
 
 def test_reads_refused_elsewhere_and_allowed_for_the_invoking_thread():
     tagged("C1", topic="!--no-agent-reads--!")
@@ -362,7 +361,7 @@ def test_a_file_only_in_reads_tagged_channels_isnt_read():
     assert file_info_read_error({"channels": ["C1", "C2"]}, "C9", "U1") is None
 
 
-# --- no-agent-thread-subscriptions -------------------------------------------------------
+# no-agent-thread-subscriptions
 
 def test_join_thread_is_refused():
     from agent.leave_thread_store import is_thread_engaged, join_thread
@@ -374,7 +373,7 @@ def test_join_thread_is_refused():
 
 def test_a_starter_mention_doesnt_subscribe_but_is_answered(ctx):  # noqa: F811
     tagged("C123", topic="!--no-agent-thread-subscriptions--!")
-    with patch("listeners.events.app_mentioned.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.app_mentioned.join_thread") as join_thread:
         _mention(ctx, ts="1.1")
     run_turn.assert_called_once()
@@ -383,17 +382,17 @@ def test_a_starter_mention_doesnt_subscribe_but_is_answered(ctx):  # noqa: F811
 
 def test_a_thread_joined_before_the_tag_isnt_followed_any_more(ctx):  # noqa: F811
     tagged("C123", topic="!--no-agent-thread-subscriptions--!")
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.message.is_thread_engaged", return_value=True):
         _msg(ctx, thread_ts="1.0", ts="2.0")
     run_turn.assert_not_called()
 
 
-# --- precedence and the diagnostic -------------------------------------------------------------
+# precedence and the diagnostic
 
 def test_tags_never_make_a_usergroup_ping_an_invocation(ctx):  # noqa: F811
     tagged("C123", topic="!--no-agent-reads--!")
-    with patch("listeners.events.message.run_agent_turn") as run_turn, \
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
          patch("listeners.events.message.is_thread_engaged", return_value=True):
         _msg(ctx, text="<!subteam^S1> look", thread_ts="1.0", ts="2.0")
     run_turn.assert_not_called()

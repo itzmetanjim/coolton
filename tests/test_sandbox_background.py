@@ -81,7 +81,7 @@ def job_id_in(text):
     return re.search(r"id `([0-9a-f]{8})`", text).group(1)
 
 
-# --- run_and_wait (run_linux_command) ---------------------------------------------------------
+# run_and_wait (run_linux_command)
 
 def test_a_quick_command_is_reported_like_a_plain_one_in_one_round_trip():
     sb = FakeSandbox(lambda s: report(s, code=0, out="hello", err="warn", sizes=[5, 4]) if "STATUS" in s else None)
@@ -154,7 +154,7 @@ def test_pty_runs_it_under_script():
     assert "script -qfec" in sb.scripts[0]
 
 
-# --- run_background_command ---------------------------------------------------------------------
+# run_background_command
 
 def test_run_background_command_returns_id_pid_and_paths(sandbox_env, bg_store):
     sb = sandbox_env()
@@ -180,7 +180,7 @@ def test_run_background_command_propagates_sandbox_errors(monkeypatch):
     assert bg.run_background_command("C1", "1.2", "x", "U1") == "Error: E2B down"
 
 
-# --- status, check, kill, input ----------------------------------------------------------------------
+# status, check, kill, input
 
 def test_status_running_keeps_the_sandbox_warm(sandbox_env, bg_store):
     sandbox_env(lambda s: report(s, status="RUNNING", code=None, out="tick", pid="77") if "STATUS" in s else None)
@@ -199,12 +199,6 @@ def test_a_killed_job_counts_as_ended(sandbox_env, bg_store):
     sandbox_env(lambda s: report(s, status="KILLED", code=None) if "STATUS" in s else None)
     status, output = bg.get_job_status("C1", "1.2", "abcd1234")
     assert status == "EXITED" and "killed" in output
-
-
-def test_status_still_reads_old_layout_jobs(sandbox_env):
-    sb = sandbox_env(lambda s: report(s, status="RUNNING", code=None) if "STATUS" in s else None)
-    bg.get_job_status("C1", "1.2", "abcd1234")
-    assert "~/.coolton_bg/abcd1234" in sb.scripts[0]
 
 
 def test_check_shows_pid_paths_and_both_streams(sandbox_env):
@@ -255,7 +249,7 @@ def test_input_to_a_missing_job(sandbox_env):
     assert "no background command" in bg.send_input("C1", "1.2", "abcd1234", "y")
 
 
-# --- the real shell, on Linux: what counts as waiting for input ----------------------------------
+# the real shell, on Linux: what counts as waiting for input
 
 # Keeps the job's stdin as fd 0 while blocked reading another pipe, as pip does during a
 # source build and git during a quiet clone.

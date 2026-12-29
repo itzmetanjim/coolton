@@ -4,7 +4,6 @@ fallback-cache refresh job (see refresh_fallback_cache below).
 """
 
 import logging
-import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -88,15 +87,6 @@ def test_provider(provider_name: str, config: dict) -> tuple[bool, str, float, s
         return False, display, elapsed, detail
 
 
-def _group_key(provider_name: str) -> str:
-    """The underlying provider id behind a per-model fallback-chain name like
-    "hcai_2" or "kilocode_5" (see provider_config._make_provider_name — same
-    "_\\d+$" stripping it uses). Entries sharing this key hit the same upstream
-    API and must be probed one at a time; entries in different groups hit
-    independent APIs and can safely run concurrently."""
-    return re.sub(r"_\d+$", "", provider_name)
-
-
 def _probe_group(entries: list[tuple[str, dict]]) -> list[tuple[str, bool, str, float, str]]:
     """Probe every model belonging to one underlying provider, serially —
     run inside one worker thread by probe_all. Returns full
@@ -123,7 +113,7 @@ def probe_all(order: list[tuple[str, dict]]) -> list[tuple[str, bool, str, float
     was roughly the sum of every single configured model's latency (tens of
     models, several seconds each).
 
-    Entries are grouped by underlying provider (see _group_key): models
+    Entries are grouped by underlying provider (provider_config.provider_family): models
     sharing one upstream stay serial within their own thread, so as not to
     hammer that provider's rate limits concurrently, but independent
     providers' groups run in parallel.
@@ -139,7 +129,7 @@ def probe_all(order: list[tuple[str, dict]]) -> list[tuple[str, bool, str, float
 
     groups: dict[str, list[tuple[str, dict]]] = {}
     for provider_name, config in order:
-        groups.setdefault(_group_key(provider_name), []).append((provider_name, config))
+        groups.setdefault(provider_config.provider_family(provider_name), []).append((provider_name, config))
 
     by_name: dict[str, tuple[bool, str, float, str]] = {}
     with ThreadPoolExecutor(max_workers=len(groups)) as pool:

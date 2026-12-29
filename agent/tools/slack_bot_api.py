@@ -3,31 +3,28 @@ import json
 import requests
 
 from agent.redact import redact, strip_secret_keys
+from agent.slack_api_url import SLACK_API
 
 
 def slack_api_call_as_bot(method: str, api_parameters: dict, on_success=None) -> str:
-    """Make an arbitrary Slack API call as the BOT (not cooltonUser).
+    """Make an arbitrary Slack API call as the BOT (not cooltonUser), with SLACK_BOT_TOKEN.
 
-    Uses SLACK_BOT_TOKEN instead of SLACK_USER_TOKEN.
-    Use this for bot-level actions like posting messages as the bot,
-    updating bot messages, managing bot's own reactions, etc.
-
-    Args:
-        method: Slack API method (e.g., 'chat.postMessage', 'chat.update', 'reactions.add').
-        api_parameters: Dictionary of parameters for the method.
-        on_success: Called with the parsed response when the call succeeds.
-
-    Returns:
-        Success/error message.
+    on_success is called with the parsed response when the call succeeds. Returns a
+    success/error message.
     """
-    bot_token = os.environ.get("SLACK_BOT_TOKEN")
-    if not bot_token:
-        return "Error: SLACK_BOT_TOKEN not configured"
+    return slack_api_call_with_token("SLACK_BOT_TOKEN", method, api_parameters, on_success,
+                                     context="slack_api_call_as_bot")
 
-    url = f"https://slack.com/api/{method}"
-    headers = {
-        "Authorization": f"Bearer {bot_token}"
-    }
+
+def slack_api_call_with_token(token_env: str, method: str, api_parameters: dict, on_success=None,
+                              context: str = "slack_api_call") -> str:
+    """POST a Slack API method with the token in env var `token_env`; secrets stripped and redacted."""
+    token = os.environ.get(token_env)
+    if not token:
+        return f"Error: {token_env} not configured"
+
+    url = f"{SLACK_API}/{method}"
+    headers = {"Authorization": f"Bearer {token}"}
     form = {
         k: json.dumps(v) if isinstance(v, (dict, list)) else v
         for k, v in api_parameters.items()
@@ -40,10 +37,10 @@ def slack_api_call_as_bot(method: str, api_parameters: dict, on_success=None) ->
         if res_json.get("ok"):
             if on_success:
                 on_success(res_json)
-            return f"Success: {redact(str(res_json), context='slack_api_call_as_bot')}"
+            return f"Success: {redact(str(res_json), context=context)}"
 
         from agent.slack_access import api_error_note
-        return f"Slack API error: {redact(str(res_json), context='slack_api_call_as_bot')}{api_error_note(res_json)}"
+        return f"Slack API error: {redact(str(res_json), context=context)}{api_error_note(res_json)}"
 
     except Exception as e:
-        return f"Error executing Slack API call: {redact(str(e), context='slack_api_call_as_bot')}"
+        return f"Error executing Slack API call: {redact(str(e), context=context)}"

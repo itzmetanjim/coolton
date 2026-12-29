@@ -22,6 +22,11 @@ _SUBTEAM_RE = re.compile(r"<!subteam\^([^>|]+)(?:\|[^>]*)?>")
 _SPECIAL_RE = re.compile(r"<!([^>]+)>")
 
 
+def escape_mrkdwn(text: str) -> str:
+    """Text shown as itself in Slack mrkdwn: `<...>` would be read as a link or mention."""
+    return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def defuse_mass_mentions(text: str) -> str:
     if "<!" not in text:
         return text

@@ -61,7 +61,7 @@ register_listeners(app)
 from listeners.code_channel_app import start_code_channel_app  # noqa: E402
 
 start_code_channel_app(app.client)
-start_scheduler(app)
+start_scheduler()
 
 
 def _start_web_ui() -> None:

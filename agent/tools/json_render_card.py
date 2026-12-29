@@ -64,9 +64,7 @@ class CardSpecError(ValueError):
         self.issues = issues
 
 
-# ---------------------------------------------------------------------------
 # Reading the spec
-# ---------------------------------------------------------------------------
 
 
 def parse_spec(spec: Any) -> dict:
@@ -126,9 +124,7 @@ def _from_nested(node: Any, key: str, count: list) -> dict:
             "children": [_from_nested(child, f"{key}.{i}", count) for i, child in enumerate(children)]}
 
 
-# ---------------------------------------------------------------------------
 # Checking it against the catalog
-# ---------------------------------------------------------------------------
 
 
 def _is_text(value: Any) -> bool:
@@ -277,9 +273,7 @@ def _check_chart(where: str, props: dict, issues: list[str]) -> None:
         issues.append(f"{where}: chart type must be pie, bar, line or area")
 
 
-# ---------------------------------------------------------------------------
 # Slack blocks
-# ---------------------------------------------------------------------------
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -463,8 +457,6 @@ def _fallback_text(node: dict) -> str:
     parts = [props.get("title"), props.get("content")]
     if node["type"] == "Field":
         parts = [f"{props.get('label')}: {_display(props.get('value'))}"]
-    if node["type"] == "Chart":
-        parts = [props.get("title")]
     text = " · ".join(str(p) for p in parts if p)
     rest = [t for t in (_fallback_text(c) for c in node["children"]) if t]
     return _truncate(" · ".join([text, *rest] if text else rest), 300)

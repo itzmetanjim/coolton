@@ -2,11 +2,7 @@
 a :pushpin: can pin a message in its thread (agent.thread_pins). Needs the app's
 `reaction_added` bot event (manifest.json)."""
 
-import logging
-
 from slack_sdk import WebClient
-
-logger = logging.getLogger(__name__)
 
 
 def handle_reaction_added(client: WebClient, event: dict):

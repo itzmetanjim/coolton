@@ -48,11 +48,11 @@ import time
 from dataclasses import dataclass, field, replace
 
 import requests
+from agent.slack_api_url import SLACK_API
 
 
 logger = logging.getLogger(__name__)
 
-SLACK_API = "https://slack.com/api"
 MEMBERS = "no-agents-as-members"
 READS = "no-agent-reads"
 SUBSCRIPTIONS = "no-agent-thread-subscriptions"

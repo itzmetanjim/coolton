@@ -1,12 +1,7 @@
 from unittest.mock import Mock
 
 from listeners.actions.mcp_server_actions import handle_mcp_server_add, handle_mcp_server_delete
-
-
-def _ctx(user_id="U1"):
-    context = Mock()
-    context.user_id = user_id
-    return context
+from tests.helpers import action_context as _ctx
 
 
 def test_add_notifies_user_when_views_open_fails():

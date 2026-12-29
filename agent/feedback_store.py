@@ -4,8 +4,8 @@ Every rating is saved the moment the button is clicked (so it's kept even if
 the comment box is skipped), then the optional comment is added to the same
 record on submit. One record per (channel, message, user): clicking again or
 changing your mind overwrites the rating. Feedback given in conversation
-(submit_feedback_tool) is kept here too, one record each. The admin DM in
-listeners/views/feedback_views.py is unchanged; this is the durable copy.
+(submit_feedback_tool) is kept here too, one record each. The admin DM
+(listeners/views/feedback_views.py) is the notice; this is the durable copy.
 """
 from __future__ import annotations
 

@@ -41,6 +41,7 @@ def test_mermaid_ink_fallback(monkeypatch):
     url = render_mermaid("graph TD; A-->B;")
     assert url.startswith("https://mermaid.ink/img/")
     assert "theme=default" in url
+    assert ["kroki.io" in calls[0], "mermaid.ink" in calls[-1]] == [True, True]
 
 
 def test_both_renderers_fail(monkeypatch):
@@ -63,6 +64,7 @@ def test_network_error_falls_through_to_mermaid_ink(monkeypatch):
 
     monkeypatch.setattr("agent.tools.mermaid_tool.requests.get", fake_get)
     assert render_mermaid("graph TD; A-->B;").startswith("https://mermaid.ink/")
+    assert "kroki.io" in calls[0]
 
 
 def test_mermaid_ink_gets_its_pako_format_which_decodes_back_to_the_diagram(monkeypatch):

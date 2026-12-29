@@ -316,7 +316,7 @@ def _llm_configured(monkeypatch, picks=None, delay=0.0, error=None):
                         if tag == "preload" else [])
     calls = []
 
-    def fake_decide(name, config, state):
+    def fake_decide(config, state):
         calls.append(state)
         if delay:
             time.sleep(delay)
@@ -356,5 +356,5 @@ def test_the_small_model_only_answers_keys_it_was_asked(monkeypatch):
 
     monkeypatch.setattr("pydantic_ai.Agent", FakeAgent)
     monkeypatch.setattr(provider_config, "build_model", lambda model, key: object())
-    picked = tp._decide_with_llm("groq_23", {"model": "groq:x"}, {"message": "send a mail"})
+    picked = tp._decide_with_llm({"model": "groq:x"}, {"message": "send a mail"})
     assert picked == {"email", "abuse_spam"}

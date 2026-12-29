@@ -5,7 +5,6 @@ in a `@agent.tool` function that just forwards ctx.deps.channel_id/thread_ts.
 """
 
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
 from e2b.exceptions import FileNotFoundException
@@ -18,13 +17,16 @@ class _FakeFiles:
         self.store = dict(initial or {})
 
     def read(self, path, format="text"):
+        def raw():
+            value = self.store[path]
+            return value if isinstance(value, bytes) else value.encode()
         if path not in self.store:
             raise FileNotFoundException(path)
         if path in self.sizes:
             raise AssertionError("a big file must not be read whole")
         if format == "stream":
-            return iter([self.store[path].encode()])
-        return self.store[path].encode() if format == "bytes" else self.store[path]
+            return iter([raw()])
+        return raw() if format == "bytes" else self.store[path]
 
     def get_info(self, path):
         from e2b import FileType
@@ -71,16 +73,7 @@ def sandbox_env(monkeypatch):
     return _patch
 
 
-def test_get_sandbox_reports_connect_errors():
-    with patch("agent.tools.sandbox_files.get_or_create_sandbox", side_effect=RuntimeError("sandbox expired")):
-        sandbox, error = sf._get_sandbox("C1", "1.1")
-    assert sandbox is None
-    assert error == "Error: sandbox expired"
-
-
-# ---------------------------------------------------------------------------
 # Read
-# ---------------------------------------------------------------------------
 
 
 def test_a_big_file_is_read_a_range_at_a_time_inside_the_sandbox(sandbox_env):
@@ -142,9 +135,7 @@ def test_read_propagates_sandbox_connect_errors(monkeypatch):
     assert sf.read_sandbox_file("C1", "1.1", "/f.txt") == "Error: expired"
 
 
-# ---------------------------------------------------------------------------
 # Write
-# ---------------------------------------------------------------------------
 
 
 def test_write_creates_parent_dirs_and_writes_content(sandbox_env):
@@ -155,9 +146,7 @@ def test_write_creates_parent_dirs_and_writes_content(sandbox_env):
     assert any("mkdir -p" in c for c in fake.commands.calls)
 
 
-# ---------------------------------------------------------------------------
 # Edit
-# ---------------------------------------------------------------------------
 
 
 def test_edit_replaces_a_unique_match(sandbox_env):
@@ -165,6 +154,14 @@ def test_edit_replaces_a_unique_match(sandbox_env):
     result = sf.edit_sandbox_file("C1", "1.1", "/f.py", "return 1", "return 2")
     assert "Replaced 1 occurrence" in result
     assert fake.files.store["/f.py"] == "def foo():\n    return 2\n"
+
+
+def test_edit_leaves_a_file_that_isnt_utf8_alone(sandbox_env):
+    latin1 = "caf\xe9 = 1\n".encode("latin-1")
+    fake = sandbox_env(files={"/f.py": latin1})
+    result = sf.edit_sandbox_file("C1", "1.1", "/f.py", "= 1", "= 2")
+    assert "isn't UTF-8" in result
+    assert fake.files.store["/f.py"] == latin1
 
 
 def test_edit_rejects_empty_old_string(sandbox_env):
@@ -205,9 +202,7 @@ def test_edit_replace_all_replaces_every_occurrence(sandbox_env):
     assert fake.files.store["/f.py"] == "x = 2\nx = 2\nx = 2\n"
 
 
-# ---------------------------------------------------------------------------
 # Grep (search_sandbox_files)
-# ---------------------------------------------------------------------------
 
 
 def test_grep_rejects_an_invalid_output_mode(sandbox_env):
@@ -247,11 +242,18 @@ def test_grep_files_with_matches_uses_dash_l_not_dash_n(sandbox_env):
     assert "-n" not in grep_portion
 
 
-def test_grep_count_mode_drops_zero_count_files(sandbox_env):
-    fake = sandbox_env(canned=[("grep", SimpleNamespace(stdout="/a.py:3\n/b.py:0\n", stderr="", exit_code=0))])
-    result = sf.search_sandbox_files("C1", "1.1", "foo", output_mode="count")
-    assert result == "/a.py:3"
-    assert "-c" in fake.commands.last_cmd.split()
+def test_grep_count_mode_drops_zero_count_files_before_the_head_limit(sandbox_env):
+    fake = sandbox_env(canned=[("grep", SimpleNamespace(stdout="/a.py:3\n", stderr="", exit_code=0))])
+    sf.search_sandbox_files("C1", "1.1", "foo", output_mode="count")
+    pipeline = [stage.strip() for stage in fake.commands.last_cmd.split("|")]
+    assert "-c" in pipeline[0].split()
+    assert pipeline.index("grep -v ':0$'") < next(i for i, s in enumerate(pipeline) if s.startswith("head"))
+
+
+def test_grep_passes_a_pattern_starting_with_a_dash_as_the_pattern(sandbox_env):
+    fake = sandbox_env(canned=[("grep", SimpleNamespace(stdout="x\n", stderr="", exit_code=0))])
+    sf.search_sandbox_files("C1", "1.1", "-v", path="/home/user")
+    assert "-e -v -- /home/user" in fake.commands.last_cmd
 
 
 def test_grep_context_lines_adds_dash_capital_c_in_content_mode(sandbox_env):
@@ -272,9 +274,7 @@ def test_grep_no_matches(sandbox_env):
     assert sf.search_sandbox_files("C1", "1.1", "nope") == "No matches found."
 
 
-# ---------------------------------------------------------------------------
 # Glob (list_sandbox_files)
-# ---------------------------------------------------------------------------
 
 
 def test_glob_builds_a_recursive_glob_script(sandbox_env):

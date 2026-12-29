@@ -40,6 +40,7 @@ from pydantic_ai.toolsets import FunctionToolset
 
 from agent.deps import AgentDeps
 from agent.subagent_report import REPORT_FORMAT
+from agent.usage_budget import person_of
 
 logger = logging.getLogger(__name__)
 
@@ -275,9 +276,6 @@ def _run(target: str, task: str, deps: AgentDeps) -> tuple[str, list, AgentDeps]
     """Run one subagent: (its final reply, its messages, its deps). Raises if every provider
     fails or it's stopped; the exception then carries the messages it got through as
     `partial_messages`, so delegate() can still report what it did."""
-    if target not in SUBAGENT_PROMPTS:
-        raise ValueError(f"Unknown subagent target: {target}")
-
     from pydantic_ai import TextOutput
 
     from agent import provider_config
@@ -336,10 +334,7 @@ def _run(target: str, task: str, deps: AgentDeps) -> tuple[str, list, AgentDeps]
     finally:
         _merge_back(deps, sub)
     output_text = (result.output or "").strip()
-    try:
-        messages = list(result.all_messages())
-    except Exception:
-        messages = []
+    messages = list(result.all_messages())
     logger.info("Subagent %s done (provider: %s, %d chars)", target, provider, len(output_text))
     return output_text, messages, sub
 
@@ -369,7 +364,7 @@ def delegate(target: str, task: str, deps: AgentDeps) -> str:
     def finish(messages, outcome: str, reason: str | None = None, output: str = "") -> str:
         found = subagent_report.facts(messages, jobs_before, channel_id, thread_ts)
         transcript_id = subagent_transcripts.save(channel_id, thread_ts, target, task, messages, outcome,
-                                                  subagent_transcripts.requester_of(deps))
+                                                  person_of(deps))
         if reason is not None:
             return subagent_report.salvage(messages, reason, found, transcript_id, SUBAGENT_OUTPUT_CHARS)
         return subagent_report.render(output, found, transcript_id, SUBAGENT_OUTPUT_CHARS)

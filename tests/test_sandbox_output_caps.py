@@ -73,7 +73,6 @@ def test_the_preview_of_a_backgrounded_job_is_byte_capped(tmp_path, monkeypatch)
 
 
 def test_code_mode_output_is_capped_in_the_sandbox(tmp_path, monkeypatch):
-    monkeypatch.setenv("E2B_API_KEY", "e2b-test")
     monkeypatch.setattr(agent_mod, "start_tool_proxy", lambda: None)
     monkeypatch.setattr(agent_mod, "issue_sandbox_token", lambda sid: "run-token", raising=False)
     monkeypatch.setattr(agent_mod, "revoke_sandbox_token", lambda tok: None, raising=False)

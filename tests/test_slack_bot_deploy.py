@@ -22,9 +22,7 @@ def _seed_bot(monkeypatch, uuid="app123", bot_token="xoxb-1", app_token="xapp-1"
     )
 
 
-# ---------------------------------------------------------------------------
 # register_bot_tokens — only accepts real bot/app tokens, never a user token
-# ---------------------------------------------------------------------------
 
 
 def test_register_bot_tokens_rejects_non_bot_token(monkeypatch, tmp_path):
@@ -58,11 +56,9 @@ def test_register_bot_tokens_rejects_malformed_app_token_when_given(monkeypatch)
     assert "app_token must start with xapp-" in result
 
 
-# ---------------------------------------------------------------------------
 # sign_install_state / verify_install_state — binds an OAuth install attempt
 # to the app it was created for, so a forged/foreign `state` can't register a
 # captured token onto an app it doesn't belong to.
-# ---------------------------------------------------------------------------
 
 
 def test_state_round_trips_to_the_signed_app_id():
@@ -94,9 +90,7 @@ def test_state_fails_closed_with_no_secret_configured(monkeypatch):
     assert sbd.verify_install_state(state) is None
 
 
-# ---------------------------------------------------------------------------
 # check_bot_install_status
-# ---------------------------------------------------------------------------
 
 
 def test_check_bot_install_status_unknown_uuid(monkeypatch):
@@ -117,9 +111,7 @@ def test_check_bot_install_status_installed(monkeypatch):
     assert result.startswith("installed")
 
 
-# ---------------------------------------------------------------------------
 # get_bot_record — read-only lookup web/bot_oauth.py uses during the callback
-# ---------------------------------------------------------------------------
 
 
 def test_get_bot_record_returns_the_stored_record(monkeypatch):
@@ -132,9 +124,7 @@ def test_get_bot_record_none_for_unknown_uuid(monkeypatch):
     assert sbd.get_bot_record("nope") is None
 
 
-# ---------------------------------------------------------------------------
 # create_slack_bot — apps.manifest.create takes no app_id (that's update-only)
-# ---------------------------------------------------------------------------
 
 
 def test_create_slack_bot_does_not_send_app_id_to_create(monkeypatch, tmp_path):
@@ -250,9 +240,7 @@ def test_create_slack_bot_returns_an_authorize_url_with_redirect_and_state(monke
     assert sbd.verify_install_state(state) == "A123"
 
 
-# ---------------------------------------------------------------------------
 # update_slack_bot_manifest — apps.manifest.update, scoped to bots we created
-# ---------------------------------------------------------------------------
 
 
 def test_update_slack_bot_manifest_rejects_unknown_uuid(monkeypatch):
@@ -293,9 +281,7 @@ def test_update_slack_bot_manifest_reports_validation_error(monkeypatch):
     assert "invalid_manifest" in result
 
 
-# ---------------------------------------------------------------------------
 # wrangler_bot_deploy — secrets file must always be cleaned up, success or not
-# ---------------------------------------------------------------------------
 
 
 def test_wrangler_bot_deploy_missing_tokens_errors(monkeypatch):
@@ -406,10 +392,8 @@ def test_wrangler_bot_deploy_quotes_the_directory_and_allows_a_slow_deploy(monke
     assert deploy.kwargs["timeout"] == 600
 
 
-# ---------------------------------------------------------------------------
 # Ownership — a bot belongs to whoever created it; nobody else (except the
 # maintainer) can check, re-token, re-manifest, or deploy it.
-# ---------------------------------------------------------------------------
 
 STRANGER = "U0STRANGER"
 

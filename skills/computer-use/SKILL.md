@@ -16,9 +16,7 @@ inherently visual or GUI-only.
 
 ## The desktop and the tools
 Your sandbox has a real XFCE desktop with a mouse, a keyboard, and apps (Firefox, Chromium,
-LibreOffice, GIMP, a file manager, a text editor, a calculator). If the current turn isn't on a
-vision model, `computer_use` returns an error: tell the user to re-send their message starting
-with `[!WITH:vision]`.
+LibreOffice, GIMP, a file manager, a text editor, a calculator).
 
 In a Slack huddle coolton is in (a task from the huddle's voice agent), the stream tools don't
 post a link: your desktop becomes coolton's video in the huddle while you use it, and screenshots

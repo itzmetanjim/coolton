@@ -37,7 +37,7 @@ def _turn() -> list:
 def test_reads_slack_traces_and_stored_history(tmp_path):
     slack = [{"user": "U0LILY0001", "ts": "1.1", "text": "<@U0BOT00001> what's the plan?"}]
     ConversationTraceStore(str(tmp_path / "conversation_logs")).write("C0SECRET01", "1.1", _turn(), slack)
-    ConversationStore(directory=str(tmp_path / "conversations"), legacy_file=None).set_history("C0SECRET01", "1.1", _turn())
+    ConversationStore(directory=str(tmp_path / "conversations")).set_history("C0SECRET01", "1.1", _turn())
 
     scanned = coolton_convs.scan(str(tmp_path))
     assert sorted(s["format"] for s in scanned["summaries"]) == ["history", "trace"]

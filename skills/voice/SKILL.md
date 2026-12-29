@@ -7,7 +7,7 @@ description: Text-to-speech and speech-to-text audio work in the sandbox. Use wh
 
 ## Setup (coolton's sandbox)
 
-These aren't preinstalled in coolton's sandbox. Install them first if missing:
+The Python packages aren't preinstalled in coolton's sandbox (ffmpeg is in newer sandbox images). Install what's missing first:
 
 ```bash
 command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)

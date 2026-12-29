@@ -43,16 +43,6 @@ curl --silent --show-error --fail \
   --output <output.gif>
 ```
 
-Example:
-
-```bash
-curl --silent --show-error --fail \
-  --request POST 'https://67ify.vercel.app/api/convert' \
-  --form 'image=@./input.png' \
-  --form 'mode=67' \
-  --output ./output.gif
-```
-
 ## API Contract
 
 Multipart fields:
