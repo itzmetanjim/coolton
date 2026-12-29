@@ -1,6 +1,7 @@
 """agent.maintenance and its tools (agent.tool_groups.maintenance): the weekly maintenance
 run starts when due and only while HCAI is up, and only it reads feedback and logs."""
 
+import asyncio
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -156,7 +157,65 @@ def test_two_starts_at_once_start_one_run(monkeypatch):
     (tools.maintenance_try_model, ("hcai", "m")),
 ])
 def test_every_tool_refuses_outside_a_maintenance_run(tool, args):
-    assert tool(_ctx(maintenance_run=False), *args) == tools.REFUSAL
+    result = tool(_ctx(maintenance_run=False), *args)
+    if asyncio.iscoroutine(result):
+        result = asyncio.run(result)
+    assert result == tools.REFUSAL
+
+
+def test_try_model_awaits_the_probe(monkeypatch):
+    """Called from inside the maintenance run, a sync Agent.run_sync is rejected by
+    pydantic_ai (it would deadlock the run's event loop), so the tool is async and awaits
+    Agent.run; the tools it gives the probe must actually be called."""
+    import importlib
+
+    import pydantic_ai
+
+    from agent import provider_config
+
+    agent_mod = importlib.import_module("agent.agent")  # `agent.agent` in the package is the Agent itself
+
+    seen = {}
+
+    class Usage:
+        input_tokens = 7
+
+    class Result:
+        output = "42 DONE"
+
+        def usage(self):
+            return Usage()
+
+    class FakeAgent:
+        def __init__(self, model, tools=None, instructions=None):
+            self.tools = tools or []
+            seen["model"] = model
+            seen["tools"] = [t.__name__ for t in self.tools]
+            seen["instructions"] = len(instructions or "")
+
+        async def run(self, prompt, model_settings=None):
+            seen["prompt"] = prompt
+            seen["timeout"] = (model_settings or {}).get("timeout")
+            add, shout = self.tools
+            seen["results"] = [add(17, 25), shout("done")]
+            return Result()
+
+        def run_sync(self, *a, **k):
+            raise AssertionError("run_sync cannot be used inside an agent run")
+
+    monkeypatch.setattr(pydantic_ai, "Agent", FakeAgent)
+    monkeypatch.setattr(tools, "_provider", lambda provider_id: {
+        "id": provider_id, "api_url": "https://example.invalid/v1", "api_key_env_var_name": "TEST_KEY",
+    })
+    monkeypatch.setattr(provider_config, "provider_api_key", lambda pconf: "not-a-real-key")
+    monkeypatch.setattr(agent_mod, "chain_model", lambda config: ("model", config["model"]))
+    monkeypatch.setattr(agent_mod, "with_ignored_upstreams", lambda config, settings: settings)
+
+    out = asyncio.run(tools.maintenance_try_model(_ctx(), "hcai", "deepseek/deepseek-v4-flash-0731"))
+    assert out.startswith("OK ") and "tools called: ['add', 'shout']" in out and "input tokens 7" in out
+    assert seen["model"] == ("model", "deepseek/deepseek-v4-flash-0731")
+    assert seen["tools"] == ["add", "shout"] and seen["instructions"] > 1000 and seen["timeout"] == 120
+    assert "17+25" in seen["prompt"] and seen["results"] == [42, "DONE"]
 
 
 def test_code_mode_never_offers_them():

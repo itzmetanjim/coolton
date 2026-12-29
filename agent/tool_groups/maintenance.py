@@ -271,7 +271,7 @@ def maintenance_provider_models(ctx: RunContext[AgentDeps], provider_id: str, qu
     return redact(f"{len(lines)} model(s) at {provider_id}:\n" + "\n".join(lines[:200]) + more)
 
 
-def maintenance_try_model(ctx: RunContext[AgentDeps], provider_id: str, model: str) -> str:
+async def maintenance_try_model(ctx: RunContext[AgentDeps], provider_id: str, model: str) -> str:
     """Run one real request against a model, the way a coolton turn would (a long system
     prompt and two tools it must call), to check it works before putting it in the chain.
 
@@ -308,8 +308,10 @@ def maintenance_try_model(ctx: RunContext[AgentDeps], provider_id: str, model: s
     started = time.time()
     try:
         probe = Agent(chain_model(config), tools=[add, shout], instructions=filler)
-        result = probe.run_sync("Use the add tool for 17+25, then the shout tool on 'done', then reply with both results.",
-                                model_settings=with_ignored_upstreams(config, {"timeout": 120}))
+        # awaited, not run_sync: this tool is called from inside the maintenance run, and
+        # pydantic_ai rejects a nested sync run (it would deadlock the run's event loop)
+        result = await probe.run("Use the add tool for 17+25, then the shout tool on 'done', then reply with both results.",
+                                 model_settings=with_ignored_upstreams(config, {"timeout": 120}))
     except Exception as e:
         return redact(f"FAILED after {time.time() - started:.1f}s: {type(e).__name__}: {str(e)[:600]}")
     usage = result.usage() if callable(result.usage) else result.usage
