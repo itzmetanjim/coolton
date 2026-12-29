@@ -113,6 +113,9 @@ class AgentDeps:
     # agent_browser_stream_tool set this to 120 when they start a stream; the model can
     # override it via set_sandbox_keepalive_tool.
     sandbox_keepalive_seconds: float = 0.0
+    # Background jobs this run started with ends_with_turn: killed when the run (the turn,
+    # or the subagent run that started them) ends (sandbox_background.end_turn_jobs).
+    turn_jobs: list = field(default_factory=list)
     # Last time (time.time()) a desktop screenshot was posted to the thread as its
     # own message (agent.agent._maybe_post_screenshot). Throttles computer_use's
     # "screenshot" action so a fast click/screenshot loop doesn't spam the channel.

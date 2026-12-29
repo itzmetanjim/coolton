@@ -1419,7 +1419,16 @@ def test_run_background_command_tool_forwards_command_user_and_cwd(monkeypatch):
     ctx = _run_ctx(Mock())
     agent_mod.run_background_command_tool(ctx, "npm run dev", cwd="/app")
     assert captured["args"] == ("C1", "1.2", "npm run dev", "U_TEST", "/app")
-    assert captured["kwargs"] == {"pty": False}
+    assert captured["kwargs"] == {"pty": False, "turn_jobs": None}
+
+
+def test_run_background_command_tool_ending_with_the_turn_hands_over_the_runs_job_list(monkeypatch):
+    captured = {}
+    monkeypatch.setattr("agent.tools.sandbox_background.run_background_command", _capturing(captured, "started"))
+    ctx = _run_ctx(Mock())
+    ctx.deps.turn_jobs = []
+    agent_mod.run_background_command_tool(ctx, "Xvfb :99", ends_with_turn=True)
+    assert captured["kwargs"]["turn_jobs"] is ctx.deps.turn_jobs
 
 
 # skip(preserve=...) — plain skip() discards the turn (pre-turn history,

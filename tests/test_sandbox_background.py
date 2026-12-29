@@ -68,8 +68,15 @@ def sandbox_env(monkeypatch):
 def bg_store(monkeypatch):
     from agent import background_jobs_store, sandbox_keepalive
 
-    state = SimpleNamespace(registered=[], unregistered=[], armed=[], has_pending=lambda c, t: False)
-    monkeypatch.setattr(background_jobs_store, "register_job", lambda *a, started_at=None: state.registered.append(a))
+    state = SimpleNamespace(registered=[], unregistered=[], armed=[], ends_with_turn=[],
+                            has_pending=lambda c, t: False)
+
+    def register(*a, started_at=None, ends_with_turn=False):
+        state.registered.append(a)
+        if ends_with_turn:
+            state.ends_with_turn.append(a[0])
+
+    monkeypatch.setattr(background_jobs_store, "register_job", register)
     monkeypatch.setattr(background_jobs_store, "unregister_job", lambda job_id: state.unregistered.append(job_id))
     monkeypatch.setattr(background_jobs_store, "has_pending_jobs", lambda c, t: state.has_pending(c, t))
     monkeypatch.setattr(sandbox_keepalive, "arm", lambda c, t, s: state.armed.append((c, t, s)))
@@ -164,6 +171,39 @@ def test_run_background_command_returns_id_pid_and_paths(sandbox_env, bg_store):
     assert "/home/user/app" in sb.scripts[0]
     assert bg_store.registered == [(job, "C1", "1.2", "U1", "npm run dev")]
     assert bg_store.armed and sb.paused == 0
+
+
+def test_a_job_that_ends_with_the_turn_is_killed_when_the_run_ends(sandbox_env, bg_store):
+    sb = sandbox_env()
+    deps = SimpleNamespace(channel_id="C1", thread_ts="1.2", turn_jobs=[])
+    text = bg.run_background_command("C1", "1.2", "Xvfb :99", "U1", turn_jobs=deps.turn_jobs)
+    job = job_id_in(text)
+    assert deps.turn_jobs == [job] and bg_store.ends_with_turn == [job] and bg.is_live_turn_job(job)
+    assert "killed when you finish this reply" in text
+
+    sb.scripts.clear()
+    bg.end_turn_jobs(deps)
+    assert bg_store.unregistered == [job] and deps.turn_jobs == [] and not bg.is_live_turn_job(job)
+    assert len(sb.scripts) == 1 and f"{bg.JOBS_DIR}/{job}/pid" in sb.scripts[0] and "kill -- -" in sb.scripts[0]
+
+
+def test_a_plain_background_job_is_left_running_when_the_run_ends(sandbox_env, bg_store):
+    sb = sandbox_env()
+    deps = SimpleNamespace(channel_id="C1", thread_ts="1.2", turn_jobs=[])
+    bg.run_background_command("C1", "1.2", "npm run dev", "U1")
+    sb.scripts.clear()
+    bg.end_turn_jobs(deps)
+    assert bg_store.ends_with_turn == [] and bg_store.unregistered == [] and sb.scripts == []
+
+
+def test_ending_turn_jobs_whose_sandbox_is_gone_does_not_raise(monkeypatch, bg_store):
+    def gone(c, t):
+        raise bg.SandboxGone("recycled")
+
+    monkeypatch.setattr(bg, "get_live_sandbox", gone)
+    deps = SimpleNamespace(channel_id="C1", thread_ts="1.2", turn_jobs=["abcd1234"])
+    bg.end_turn_jobs(deps)
+    assert bg_store.unregistered == ["abcd1234"]
 
 
 def test_run_background_command_doesnt_register_a_failed_start(sandbox_env, bg_store):
@@ -280,3 +320,4 @@ def test_only_a_command_reading_its_own_stdin_is_waiting_for_input(tmp_path, mon
         for pid_file in tmp_path.glob("*/pid"):
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(int(pid_file.read_text()), signal.SIGKILL)
+

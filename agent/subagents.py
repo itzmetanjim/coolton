@@ -174,6 +174,7 @@ def subagent_deps(deps: AgentDeps) -> AgentDeps:
     sub.halted_messages = None
     sub.tool_preload = None
     sub.plan_tasks = {}
+    sub.turn_jobs = []
     sub.loop_watch = None
     sub.should_skip = False
     sub.report_retry_used = False
@@ -332,6 +333,8 @@ def _run(target: str, task: str, deps: AgentDeps) -> tuple[str, list, AgentDeps]
         e.partial_messages = list(sub.last_attempt_messages or [])
         raise
     finally:
+        from agent.tools.sandbox_background import end_turn_jobs
+        end_turn_jobs(sub)
         _merge_back(deps, sub)
     output_text = (result.output or "").strip()
     messages = list(result.all_messages())

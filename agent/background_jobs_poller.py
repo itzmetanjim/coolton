@@ -69,6 +69,14 @@ def _poll_one(job: dict) -> None:
             unregister_job(job_id)
             return
 
+    from agent.tools.sandbox_background import end_jobs, is_live_turn_job
+    if job.get("ends_with_turn") and not is_live_turn_job(job_id):
+        # Its run is gone (the process restarted mid-turn), so it should have ended with it.
+        logger.info("Background job %s outlived its turn; ending it", job_id)
+        unregister_job(job_id)
+        end_jobs(channel_id, thread_ts, [job_id])
+        return
+
     if time.time() - job.get("started_at", 0) > _MAX_JOB_AGE_SECONDS:
         logger.warning("Background job %s abandoned after %ds; no longer tracking it", job_id, _MAX_JOB_AGE_SECONDS)
         unregister_job(job_id)

@@ -397,6 +397,9 @@ def run_linux_command(ctx: RunContext[AgentDeps], command: str, timeout: int = 3
     timeout when you'd rather get control back sooner (e.g. starting something you'll
     check on later).
 
+    Don't start long-lived processes with `&` or `nohup` here: use
+    run_background_command_tool (with ends_with_turn when only this task needs them).
+
     Args:
         command: The shell command to run.
         timeout: Seconds to wait for it before it's moved to the background (1-300,
@@ -427,7 +430,7 @@ def run_linux_command(ctx: RunContext[AgentDeps], command: str, timeout: int = 3
 
 @agent.tool
 def run_background_command_tool(ctx: RunContext[AgentDeps], command: str, cwd: str = "", pty: bool = False,
-                                description: str = "") -> str:
+                                ends_with_turn: bool = False, description: str = "") -> str:
     """Start a command in the sandbox running DETACHED IN THE BACKGROUND and
     return immediately with its job id, PID and the paths of its stdout, stderr
     and stdin files, instead of waiting at all: for a dev server, a watcher, or
@@ -442,15 +445,25 @@ def run_background_command_tool(ctx: RunContext[AgentDeps], command: str, cwd: s
     if you're still working, or as a fresh message if you've already finished
     responding, so there's no need to keep checking just to wait on it.
 
+    Set ends_with_turn for anything you only need while you work on this request:
+    a display server (Xvfb), a browser you screenshot or drive, a server you start
+    just to test or screenshot. It's killed when you finish your reply, so it
+    doesn't linger. Leave it off only for what has to outlive your reply: a build
+    or test run you'll be told about, or a dev server the person will use.
+    Otherwise kill what you started with kill_background_command_tool when done.
+
     Args:
         command: The shell command to run in the background.
         cwd: Directory to run it from (optional, defaults to the home directory).
         pty: Run it in a pseudo-terminal (stdout and stderr become one stream).
+        ends_with_turn: Kill it when this reply is done (a helper only this task
+            needs), instead of keeping it running after it.
         description: A few words for the person watching on what this is for, like
             "starting the dev server": the purpose, not the command, and nothing secret.
     """
     from agent.tools.sandbox_background import run_background_command
-    return run_background_command(ctx.deps.channel_id, ctx.deps.thread_ts, command, person_of(ctx.deps), cwd, pty=pty)
+    return run_background_command(ctx.deps.channel_id, ctx.deps.thread_ts, command, person_of(ctx.deps), cwd,
+                                  pty=pty, turn_jobs=ctx.deps.turn_jobs if ends_with_turn else None)
 
 
 @agent.tool
@@ -3148,8 +3161,11 @@ def run_agent(text, deps, message_history=None, images=None, resume_from=None):
         # sandbox stays up: coolton waits for them with wait_tool, which ends this turn and
         # resumes later. human_control ends control itself (finished=true, or its time
         # limit) and pauses the sandbox then.
+        # Jobs started to end with this turn go first, so they don't count as pending below.
         from agent.tools import human_control
+        from agent.tools.sandbox_background import end_turn_jobs
 
+        end_turn_jobs(deps)
         if human_control.active(deps.channel_id, deps.thread_ts):
             pass
         elif _should_force_pause_sandbox(deps.channel_id, deps.thread_ts):

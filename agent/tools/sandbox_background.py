@@ -327,9 +327,12 @@ def _kill(sandbox, job_id: str) -> str:
 
 
 def run_background_command(channel_id: str, thread_ts: str, command: str, user_id: str, cwd: str = "",
-                           pty: bool = False) -> str:
+                           pty: bool = False, turn_jobs: list | None = None) -> str:
     """Start `command` in the background and return its id, PID and file paths at once. It
-    gets the same GitHub proxy environment run_linux_command's commands do."""
+    gets the same GitHub proxy environment run_linux_command's commands do.
+
+    With `turn_jobs` (the run's deps.turn_jobs), the job ends with that run: its id goes
+    in the list and end_turn_jobs kills it when the run is over."""
     try:
         sandbox, proxy_info = get_or_create_sandbox(channel_id, thread_ts)
     except Exception as e:
@@ -346,11 +349,54 @@ def run_background_command(channel_id: str, thread_ts: str, command: str, user_i
         return f"Error starting background command (exit {result.exit_code}): {result.stderr}"
     from agent import background_jobs_store
 
-    background_jobs_store.register_job(job_id, channel_id, thread_ts, user_id, command)
+    ends_with_turn = turn_jobs is not None
+    if ends_with_turn:
+        turn_jobs.append(job_id)
+        _live_turn_jobs.add(job_id)
+    background_jobs_store.register_job(job_id, channel_id, thread_ts, user_id, command,
+                                       ends_with_turn=ends_with_turn)
     pid = _read_pid(sandbox, job_id)
     _rearm_or_pause(sandbox, channel_id, thread_ts, still_running=True)
+    if ends_with_turn:
+        return (f"Started in the background; it's killed when you finish this reply.\n\n"
+                f"{_paths_text(job_id, pid)}")
     return (f"Started in the background.\n\n{_paths_text(job_id, pid)}\n\nYou'll be told when it finishes; "
             "no need to poll check_background_command_tool just to wait.")
+
+
+# Ids of ends_with_turn jobs whose run is still going in this process. One the store
+# still has that isn't here lost its run (the process restarted mid-turn), so the poller
+# ends it (agent.background_jobs_poller).
+_live_turn_jobs: set[str] = set()
+
+
+def is_live_turn_job(job_id: str) -> bool:
+    return job_id in _live_turn_jobs
+
+
+def end_turn_jobs(deps) -> None:
+    """Kill the ends_with_turn jobs a run started, at the end of that run. Never raises."""
+    job_ids, deps.turn_jobs = list(getattr(deps, "turn_jobs", None) or []), []
+    if not job_ids:
+        return
+    from agent.background_jobs_store import unregister_job
+    for job_id in job_ids:
+        _live_turn_jobs.discard(job_id)
+        unregister_job(job_id)
+    end_jobs(deps.channel_id, deps.thread_ts, job_ids)
+
+
+def end_jobs(channel_id: str, thread_ts: str, job_ids: list[str]) -> None:
+    """Kill these jobs in the thread's sandbox, if it still has one. Never raises."""
+    import logging
+    try:
+        sandbox = get_live_sandbox(channel_id, thread_ts)[0]
+        for job_id in job_ids:
+            _kill(sandbox, job_id)
+    except SandboxGone:
+        pass
+    except Exception:
+        logging.getLogger(__name__).warning("Couldn't end jobs %s", job_ids, exc_info=True)
 
 
 def _status_report(sandbox, job_id: str, tail_lines: int) -> dict:

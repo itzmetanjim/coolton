@@ -27,6 +27,26 @@ def not_banned(monkeypatch):
 
 # poll_background_jobs / _poll_one
 
+def test_a_job_that_outlived_its_turn_is_ended_without_a_status_check(monkeypatch):
+    ended, unregistered = [], []
+    monkeypatch.setattr("agent.background_jobs_store.unregister_job", unregistered.append)
+    monkeypatch.setattr("agent.tools.sandbox_background.end_jobs", lambda c, t, ids: ended.append((c, t, ids)))
+    monkeypatch.setattr("agent.tools.sandbox_background.get_job_status",
+                        lambda *a, **k: pytest.fail("a dead turn's job isn't checked"))
+    poller._poll_one(_job(ends_with_turn=True))
+    assert unregistered == ["abcd1234"] and ended == [("C1", "1.1", ["abcd1234"])]
+
+
+def test_a_job_whose_turn_is_still_running_is_checked_as_usual(monkeypatch):
+    from agent.tools import sandbox_background as bg
+    monkeypatch.setattr(bg, "_live_turn_jobs", {"abcd1234"})
+    monkeypatch.setattr(bg, "get_job_status", lambda *a, **k: ("EXITED", "done"))
+    notified = []
+    monkeypatch.setattr(poller, "_notify_finished", lambda job, output: notified.append(output))
+    poller._poll_one(_job(ends_with_turn=True))
+    assert notified == ["done"]
+
+
 
 def test_poll_background_jobs_skips_still_running_jobs(monkeypatch):
     monkeypatch.setattr("agent.background_jobs_store.list_jobs", lambda: [_job()])

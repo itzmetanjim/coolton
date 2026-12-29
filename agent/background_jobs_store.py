@@ -25,9 +25,10 @@ def _save(data: dict) -> None:
 
 
 def register_job(job_id: str, channel_id: str, thread_ts: str, user_id: str, command: str,
-                 started_at: float | None = None) -> None:
+                 started_at: float | None = None, ends_with_turn: bool = False) -> None:
     """started_at: when the command started, if before now (run_linux_command registers a
-    job only once it has waited on it)."""
+    job only once it has waited on it). ends_with_turn: killed when the run that started
+    it ends (agent.tools.sandbox_background.end_turn_jobs)."""
     with _lock:
         data = _load()
         data["jobs"].append({
@@ -37,6 +38,7 @@ def register_job(job_id: str, channel_id: str, thread_ts: str, user_id: str, com
             "user_id": user_id,
             "command": command,
             "started_at": started_at or time.time(),
+            **({"ends_with_turn": True} if ends_with_turn else {}),
         })
         _save(data)
 

@@ -358,7 +358,8 @@ FEATURES: tuple[Feature, ...] = (
         "Builds, dev servers and other long commands keep running in the background, and coolton tells the "
         "thread when they finish, even after its reply.",
         "- Example: `@coolton run the full test suite and tell me when it's done`\n"
-        "- A command waiting for input can be answered later.",
+        "- A command waiting for input can be answered later.\n"
+        "- Helpers coolton only needs while it works (a browser or display for screenshots) end with its reply.",
         tip="Long build or test run? coolton keeps it going in the background and posts when it finishes.",
         tools=("run_background_command_tool", "check_background_command_tool",
                "background_command_input_tool", "kill_background_command_tool"),

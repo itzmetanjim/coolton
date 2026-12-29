@@ -69,3 +69,37 @@ def test_load_rejects_non_dict_or_missing_jobs_key(tmp_file):
     with open(tmp_file, "w") as f:
         f.write('{"jobs": "not a list"}')
     assert store.list_jobs() == []
+
+
+def test_run_agent_ends_its_turn_jobs_and_then_pauses_the_sandbox(monkeypatch, tmp_path):
+    """The turn's job is gone before the end-of-turn pause check, so it doesn't keep the
+    sandbox warm like a real background job would."""
+    import importlib
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from agent import background_jobs_store as store
+    from agent.tools import sandbox_background as bg
+    from agent.deps import AgentDeps
+    from tests.test_prompt_caching import FakePlatform
+
+    agent_mod = importlib.import_module("agent.agent")
+    monkeypatch.setattr(store, "BACKGROUND_JOBS_FILE", str(tmp_path / "jobs.json"))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    monkeypatch.setattr("listeners.actions.instructions_actions.get_user_instructions", lambda uid: "")
+    ended, paused = [], []
+    monkeypatch.setattr(bg, "end_jobs", lambda c, t, ids: ended.extend(ids))
+    monkeypatch.setattr(agent_mod, "pause_if_running", lambda c, t: paused.append((c, t)))
+
+    def turn(agent, kw, deps, run_label=None):
+        deps.turn_jobs.append("abcd1234")
+        store.register_job("abcd1234", "C1", "1.1", "U1", "Xvfb :99", ends_with_turn=True)
+        store.register_job("ffff0000", "C1", "9.9", "U1", "npm run dev")  # another thread's
+        return SimpleNamespace(output="ok", all_messages=lambda: []), "x"
+
+    monkeypatch.setattr(agent_mod, "_run_with_provider_chain", turn)
+    deps = AgentDeps(client=Mock(), user_id="U1", channel_id="C1", thread_ts="1.1", message_ts="1.2",
+                     platform=FakePlatform())
+    agent_mod.run_agent("hello", deps)
+    assert ended == ["abcd1234"] and paused == [("C1", "1.1")]
+    assert [j["job_id"] for j in store.list_jobs()] == ["ffff0000"]
