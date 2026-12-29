@@ -706,3 +706,16 @@ def test_cant_invite_says_not_to_invent_a_cause():
     assert "don't name a cause" in api_error_note({"ok": False, "error": "cant_invite"})
     assert api_error_note({"ok": False, "error": "channel_not_found"}) == ""
 
+
+
+def test_an_upload_naming_a_second_channel_in_channel_id_checks_that_one_too(monkeypatch):
+    from agent import slack_access
+
+    checked = []
+    monkeypatch.setattr(slack_access, "acting_target_error",
+                        lambda channel: checked.append(channel) or ("tagged" if channel == "C_TAGGED" else None))
+
+    error = slack_access.check_api_call("files.completeUploadExternal",
+                                        {"files": "[]", "channel": "C_OK", "channel_id": "C_TAGGED"}, "C_OK")
+
+    assert error and "C_TAGGED" in error

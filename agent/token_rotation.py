@@ -20,12 +20,13 @@ from pathlib import Path
 
 import requests
 from agent.json_file import load_json, save_json
+from agent.slack_api_url import SLACK_API
 
 logger = logging.getLogger(__name__)
 
 TOKENS_FILE = Path(__file__).resolve().parent.parent / "xoxe_tokens.json"
 
-ROTATE_URL = "https://slack.com/api/tooling.tokens.rotate"
+ROTATE_URL = f"{SLACK_API}/tooling.tokens.rotate"
 
 # Rotate when the access token has this much (or less) life remaining.
 ROTATE_BEFORE_EXPIRY_SECONDS = 4 * 60 * 60

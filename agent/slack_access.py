@@ -27,8 +27,8 @@ import re
 import requests
 
 from agent.tools.slack_search import assert_readable_channel
+from agent.slack_api_url import SLACK_API
 
-SLACK_API = "https://slack.com/api"
 
 # Methods that read a channel's content — the channel must be readable (above).
 CHANNEL_READ_METHODS = {
@@ -259,7 +259,9 @@ def check_api_call(method: str, params: dict, current_channel_id: str, requester
     channel = _channel_param(params)
     from agent import rfc_tags
 
-    targets = [channel] if channel else []
+    # Every channel-ish param, not just the first one set: Slack may act on the one not checked
+    targets = list(dict.fromkeys(v for v in (params.get("channel"), params.get("channel_id"))
+                                 if isinstance(v, str) and v))
     if method == "files.completeUploadExternal" and isinstance(params.get("channels"), str):
         targets += [c.strip() for c in params["channels"].split(",") if c.strip()]
     if method in ACTING_METHODS | CHANNEL_CHANGE_METHODS:

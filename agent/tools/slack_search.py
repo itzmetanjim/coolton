@@ -1,8 +1,8 @@
 import os
 import re
 import requests
+from agent.slack_api_url import SLACK_API
 
-SLACK_API = "https://slack.com/api"
 
 
 def _clean_text(text: str) -> str:

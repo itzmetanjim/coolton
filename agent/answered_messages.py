@@ -56,6 +56,14 @@ def claim_offer(channel_id: str, message_ts: str, every: float = 120.0) -> bool:
         return True
 
 
+def unclaim_offer(channel_id: str, message_ts: str) -> None:
+    """The offer claim_offer allowed couldn't be posted: let the next edit try again."""
+    with _lock:
+        entry = _answered.get((channel_id, message_ts))
+        if entry is not None:
+            entry["offered_at"] = 0.0
+
+
 def clear() -> None:
     with _lock:
         _answered.clear()

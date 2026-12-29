@@ -168,7 +168,8 @@ def slack_transcript(client, file: dict) -> str:
                 logger.warning("files.info failed for clip %s", file.get("id"), exc_info=True)
         if full:
             # Fetched, unlike the preview: kept so a history rebuild doesn't fetch it again.
-            _remember(file["id"], full, "Slack")
+            if file.get("id"):
+                _remember(file["id"], full, "Slack")
             return full
         if text:
             return text + " …(Slack's preview; the rest of the transcript couldn't be read)"

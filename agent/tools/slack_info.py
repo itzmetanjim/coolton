@@ -4,8 +4,8 @@ import time
 import requests
 
 from agent.display_names import safe_name
+from agent.slack_api_url import SLACK_API
 
-SLACK_API = "https://slack.com/api"
 
 
 def _bot_headers():

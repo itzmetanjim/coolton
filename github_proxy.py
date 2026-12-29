@@ -47,7 +47,7 @@ LISTEN_PORT = 29054
 # Admin endpoint (localhost only) for the agent to issue/revoke per-sandbox tokens.
 ADMIN_PORT = 29055
 # code-mode tool proxy (runs in the coolton app process) for /agent_tools/* calls.
-TOOL_PROXY_PORT = 29057
+TOOL_PROXY_PORT = int(os.environ.get("COOLTON_TOOL_PROXY_PORT", "29057"))  # as agent/tool_proxy.py
 PROXY_HOST_SUFFIX = "ghproxy.tanjim.org"
 GITHUB_TOKEN = os.environ.get("COOLTON_GH_TOKEN", "")
 # Authenticates admin calls (issuing/revoking sandbox tokens). Its own secret, never the
@@ -607,7 +607,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
         # code-mode: sandboxed code calls coolton's own tools via /agent_tools/*. Route
-        # those to the in-app tool proxy (localhost:29057) instead of github.com.
+        # those to the in-app tool proxy (localhost:TOOL_PROXY_PORT) instead of github.com.
         if self.path == "/agent_tools" or self.path.startswith("/agent_tools/"):
             self._forward_to_tools()
             return

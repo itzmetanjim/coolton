@@ -41,10 +41,10 @@ def get_me(request: Request):
     owner_id = require_slack_id(request)
     if not owner_id:
         raise HTTPException(401, "Not signed in")
-    from agent.agent import _get_user_display_info
+    from agent.agent import _get_user_display_name
     from agent.policy_consent import has_consent
     from agent.user_prefs import trace_style
-    name, _pfp = _get_user_display_info(owner_id)
+    name = _get_user_display_name(owner_id)
     return {
         "slack_id": owner_id,
         "display_name": name or owner_id,

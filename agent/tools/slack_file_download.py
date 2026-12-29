@@ -2,6 +2,7 @@ import os
 import re
 import requests
 from typing import TYPE_CHECKING
+from agent.slack_api_url import SLACK_API
 
 if TYPE_CHECKING:
     from e2b import Sandbox
@@ -72,7 +73,7 @@ def download_file_by_id(
     file_id = match.group(1) if match else file_id
     if not re.match(r"^F[A-Z0-9]+$", file_id):
         return f"Error: Not a Slack file id: {file_id}. get_slack_file only downloads Slack files; use fetch_url for arbitrary web URLs."    # Get file info
-    info_url = "https://slack.com/api/files.info"
+    info_url = f"{SLACK_API}/files.info"
     headers = {"Authorization": f"Bearer {token}"}
 
     try:

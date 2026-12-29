@@ -26,6 +26,8 @@ COOLTON_REPO = os.environ.get("COOLTON_REPO", "https://github.com/itzmetanjim/co
 
 PROVISION = r"""
 set -x
+# A "cmd | tail -3 || echo X_FAILED" line reports cmd's failure, not tail's success
+set -o pipefail
 export DEBIAN_FRONTEND=noninteractive
 LOG=/home/user/provision.log
 exec > "$LOG" 2>&1
@@ -42,7 +44,7 @@ sudo apt-get install -y --no-install-recommends \
 # what current tooling needs — e.g. Wrangler requires Node >=22, apt's was 20.x).
 
 # --- editor / search niceties (tolerant; don't fail the build if one is unavailable) ---
-sudo apt-get install -y --no-install-recommends ripgrep neovim 2>&1 | tail -3 || true
+sudo apt-get install -y --no-install-recommends ripgrep neovim 2>&1 | tail -3 || echo "NICETIES_INSTALL_FAILED"
 
 # --- GitHub CLI (latest official binary tarball; avoids apt-repo suite issues) ---
 GH_VERSION=$(curl -fsSL https://api.github.com/repos/cli/cli/releases/latest | grep -oP '"tag_name": "\K[^"]+')

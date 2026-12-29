@@ -1,4 +1,3 @@
-import json
 import os
 import re
 import logging
@@ -11,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from slack_sdk import WebClient
 from agent.admin_alerts import is_admin
 from agent.json_file import load_json, save_json
+from agent.slack_api_url import SLACK_API
 
 logger = logging.getLogger(__name__)
 
@@ -852,7 +852,8 @@ def user_reminders(user_id: str) -> list[dict]:
     with reminders_lock:
         reminders = _load_reminders().get("reminders", [])
     pending = [{"id": r["id"], "text": r["text"], "due_at": r["due_at"]} for r in reminders
-               if r.get("user_id") == user_id and not r.get("sent") and not r.get("failed")]
+               if r.get("user_id") == user_id and not r.get("sent") and not r.get("failed")
+               and isinstance(r.get("due_at"), (int, float))]
     return sorted(pending, key=lambda r: r["due_at"])
 
 
@@ -954,21 +955,15 @@ WAIT_RETENTION_SECONDS = 7 * 86400
 
 
 def _load_waits() -> dict:
-    try:
-        with open(WAIT_TASKS_FILE, "r") as f:
-            data = json.load(f)
-        if not isinstance(data, dict) or "waits" not in data:
-            return {"waits": []}
-        return data
-    except (FileNotFoundError, json.JSONDecodeError):
-        return {"waits": []}
+    # load_json moves a corrupt file aside rather than letting the next save overwrite it
+    data = load_json(WAIT_TASKS_FILE)
+    if not isinstance(data.get("waits"), list):
+        data["waits"] = []
+    return data
 
 
 def _save_waits(data: dict):
-    temp = f"{WAIT_TASKS_FILE}.tmp"
-    with open(temp, "w") as f:
-        json.dump(data, f, indent=2)
-    os.replace(temp, WAIT_TASKS_FILE)
+    save_json(WAIT_TASKS_FILE, data)
 
 
 def _prune_fired_waits(data: dict) -> None:
@@ -1133,7 +1128,7 @@ def start_scheduler(app):
         for reminder in due:
             try:
                 resp = requests.post(
-                    "https://slack.com/api/chat.postMessage",
+                    f"{SLACK_API}/chat.postMessage",
                     json={
                         "channel": reminder["user_id"],
                         "text": f":alarm_clock: *Reminder:* {reminder['text']}",

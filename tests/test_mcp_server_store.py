@@ -104,7 +104,10 @@ def test_probe_server_reports_failure_for_unreachable_host(tmp_store, monkeypatc
     assert "Streamable HTTP" in detail and "SSE" in detail  # auto-detect tried both
 
 
-def test_probe_server_refuses_a_host_that_doesnt_resolve(tmp_store):
+def test_probe_server_refuses_a_host_that_doesnt_resolve(tmp_store, monkeypatch):
+    from agent import byok_store
+
+    monkeypatch.setattr(byok_store, "_resolve_host", lambda host: [])  # no real DNS in the suite
     ok, detail, _ = store.probe_server("https://this-host-should-not-resolve.invalid/mcp", "")
     assert ok is False and "doesn't resolve" in detail
 

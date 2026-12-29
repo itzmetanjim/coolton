@@ -37,7 +37,8 @@ def handle_instructions_submit(ack, body, client, context, logger):
     try:
         from listeners.actions.instructions_actions import set_user_instructions
         user_id = context.user_id
-        value = body["view"]["state"]["values"].get("instructions", {}).get("value", {}).get("value", "")
+        # Slack sends "value": null for an emptied input
+        value = body["view"]["state"]["values"].get("instructions", {}).get("value", {}).get("value") or ""
         set_user_instructions(user_id, value)
         client.chat_postEphemeral(
             channel=user_id,

@@ -14,16 +14,16 @@ import os
 import requests
 
 from agent.tools.slack_search import assert_readable_channel
+from agent.slack_api_url import SLACK_API
 
 logger = logging.getLogger(__name__)
 
-_API = "https://slack.com/api"
 
 
 def _call(method: str, token: str, payload: dict) -> dict:
     try:
         response = requests.post(
-            f"{_API}/{method}",
+            f"{SLACK_API}/{method}",
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=utf-8"},
             json=payload,
             timeout=15,

@@ -13,6 +13,7 @@ import threading
 import time
 
 import requests
+from agent.slack_api_url import SLACK_API
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +64,7 @@ def notify_admin(
             return
         try:
             resp = requests.post(
-                "https://slack.com/api/chat.postMessage",
+                f"{SLACK_API}/chat.postMessage",
                 headers={"Authorization": f"Bearer {bot_token}", "Content-Type": "application/json"},
                 json={"channel": MAINTAINER_ID, "text": text, **({"blocks": blocks} if blocks else {})},
                 timeout=10,

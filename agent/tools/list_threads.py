@@ -1,5 +1,6 @@
 import os
 import requests
+from agent.slack_api_url import SLACK_API
 
 
 def list_channel_threads(channel_id: str, limit: int = 10, user_token: str | None = None) -> str:
@@ -27,7 +28,7 @@ def list_channel_threads(channel_id: str, limit: int = 10, user_token: str | Non
     fetch_limit = min(max(limit * 5, 50), 200)
 
     try:
-        url = "https://slack.com/api/conversations.history"
+        url = f"{SLACK_API}/conversations.history"
         headers = {"Authorization": f"Bearer {token}"}
 
         resp = requests.get(

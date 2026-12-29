@@ -24,13 +24,16 @@ def _assert_load_dotenv_precedes_agent_import(path: Path) -> None:
     import ast
 
     tree = ast.parse(source, filename=str(path))
+    # listeners and web import agent themselves
+    project_packages = ("agent", "listeners", "web")
     for node in ast.walk(tree):
-        module = None
         if isinstance(node, ast.ImportFrom):
-            module = node.module or ""
+            modules = [node.module or ""]
         elif isinstance(node, ast.Import):
-            module = node.names[0].name if node.names else ""
-        if module and (module == "agent" or module.startswith("agent.")):
+            modules = [alias.name for alias in node.names]  # every alias: "import os, agent.x"
+        else:
+            continue
+        if any(m.split(".")[0] in project_packages for m in modules):
             lineno: int = node.lineno  # type: ignore[attr-defined]
             import_pos = sum(len(line) + 1 for line in source.splitlines(keepends=False)[: lineno - 1])
             assert import_pos > load_dotenv_pos, (

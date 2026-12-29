@@ -184,3 +184,11 @@ def test_a_ban_without_a_duration_is_permanent(tmp_store):
     assert store.is_banned("U1")
     assert "*Duration:* permanent" in sent[0]["text"]
 
+
+
+def test_a_zero_length_ban_is_over_at_once_not_permanent(tmp_store):
+    from unittest.mock import MagicMock
+
+    store.apply_ban_command(MagicMock(), "ban", "U1", "oops [!duration 0s]")
+
+    assert store.is_banned("U1") is False

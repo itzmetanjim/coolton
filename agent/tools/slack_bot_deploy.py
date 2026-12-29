@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 from agent.json_file import load_json, save_json
+from agent.slack_api_url import SLACK_API
 
 STORE = Path(os.environ.get("COOLTON_BOT_STORE", "~/.coolton_bots.json")).expanduser()
 
@@ -72,7 +73,7 @@ def _api(method: str, data: dict[str, Any]) -> dict[str, Any]:
         return {"ok": False, "error": "SLACK_CONFIG_TOKEN not configured and no xoxe token available."}
     try:
         response = requests.post(
-            f"https://slack.com/api/{method}",
+            f"{SLACK_API}/{method}",
             headers={"Authorization": f"Bearer {token}"},
             data={k: json.dumps(v) if isinstance(v, (dict, list)) else v for k, v in data.items()},
             timeout=30,
@@ -204,7 +205,8 @@ def update_slack_bot_manifest(uuid: str, manifest: dict, requester_id: str, admi
     The manifest passed here REPLACES the app's entire configuration, so include every
     field (scopes, bot_user, etc.), not just the URL you're changing.
     """
-    if not isinstance(manifest, dict) or not manifest.get("display_information", {}).get("name"):
+    display = manifest.get("display_information") if isinstance(manifest, dict) else None
+    if not isinstance(display, dict) or not display.get("name"):
         return "Error: manifest.display_information.name is required."
     _record, error = _owned_record(_load(), uuid, requester_id, admin)
     if error:

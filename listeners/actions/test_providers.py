@@ -12,10 +12,6 @@ from agent.message_split import split_markdown
 logger = logging.getLogger(__name__)
 
 
-def _build_provider_order(user_id: str) -> list[tuple[str, dict]]:
-    return provider_config.build_provider_order(user_id)
-
-
 # Provider tests spend real model calls on every configured provider, so only
 # an admin (agent.admin_alerts.ADMIN_USER_IDS) can run them — the App
 # Home only shows the buttons to them, and each handler re-checks, since an
@@ -41,7 +37,7 @@ def handle_test_providers(ack: Ack, body: dict, client: WebClient, context: Bolt
         user_id = context.user_id
         if _refuse_unless_admin(client, user_id):
             return
-        _probe_and_report(client, user_id, _build_provider_order(user_id), "Testing all AI providers...", full_sweep=True)
+        _probe_and_report(client, user_id, provider_config.build_provider_order(user_id), "Testing all AI providers...", full_sweep=True)
     except Exception as e:
         logger.exception("Failed to test providers: %s", e)
 
@@ -156,7 +152,7 @@ def handle_test_provider_open(ack: Ack, body: dict, client: WebClient, context: 
     if _refuse_unless_admin(client, user_id):
         return
     try:
-        order = _build_provider_order(user_id)
+        order = provider_config.build_provider_order(user_id)
         if not order:
             client.chat_postEphemeral(channel=user_id, user=user_id, text="No AI providers configured.")
             return
@@ -175,7 +171,7 @@ def handle_test_provider_submit(ack: Ack, body: dict, client: WebClient, view: d
         selected = view["state"]["values"]["provider"]["value"]["selected_option"]["value"]
         # Re-resolved at submit time rather than trusting anything carried in
         # the modal: the config (API key included) is never put in the view.
-        order = [entry for entry in _build_provider_order(user_id) if entry[0] == selected]
+        order = [entry for entry in provider_config.build_provider_order(user_id) if entry[0] == selected]
         if not order:
             client.chat_postMessage(channel=user_id, text=f"`{selected}` is no longer a configured provider.")
             return

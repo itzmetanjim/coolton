@@ -67,10 +67,10 @@ def analyze_image(image_data: bytes, filename: str, prompt: str = "Describe this
 
     errors = []
     for provider, base_url, api_key, model in _vision_provider_chain():
-        result = _analyze_openai_compatible(data_uri, prompt, base_url, api_key, model)
-        if result and not result.startswith("Error"):
+        result, error = _analyze_openai_compatible(data_uri, prompt, base_url, api_key, model)
+        if result:  # may itself start with "Error" (a screenshot of an error dialog)
             return result
-        errors.append(f"{provider}/{model}: {result or 'empty response'}")
+        errors.append(f"{provider}/{model}: {error}")
     return "Error: All vision providers failed:\n" + "\n".join(errors)
 
 
@@ -83,7 +83,9 @@ def _vision_provider_chain() -> list[tuple[str, str, str, str]]:
     return build_vision_chain()
 
 
-def _analyze_openai_compatible(data_uri: str, prompt: str, base_url: str, api_key: str, model: str) -> str:
+def _analyze_openai_compatible(data_uri: str, prompt: str, base_url: str, api_key: str,
+                               model: str) -> tuple[str, str]:
+    """(the model's description, "") or ("", what went wrong)."""
     try:
         response = requests.post(
             f"{base_url}/chat/completions",
@@ -110,9 +112,9 @@ def _analyze_openai_compatible(data_uri: str, prompt: str, base_url: str, api_ke
         if "choices" in res and res["choices"]:
             content = res["choices"][0].get("message", {}).get("content")
             if content:
-                return content
+                return content, ""
         err = res.get("error", {})
         message = err.get("message") if isinstance(err, dict) else err
-        return f"Error: {message or res}"
+        return "", f"Error: {message or res}"
     except Exception as e:
-        return f"Error: {e}"
+        return "", f"Error: {e}"

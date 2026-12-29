@@ -204,15 +204,16 @@ def _plan_lock(deps):
 def _recipient(deps) -> dict:
     """Who the stream is for: Slack wants the person and their workspace for a channel."""
     user = getattr(deps, "user_id", "") or getattr(deps, "on_behalf_of", "")
-    if deps.channel_id not in _team_ids:
-        team = ""
+    team = _team_ids.get(deps.channel_id)
+    if team is None:
         try:
             channel = deps.client.conversations_info(channel=deps.channel_id).get("channel") or {}
             team = channel.get("context_team_id") or ""
+            # Only a lookup that worked is kept: a failed one (rate limited) is tried again next time
+            _team_ids[deps.channel_id] = team = team if isinstance(team, str) else ""
         except Exception as e:
             _log_slack_error("Couldn't look up the channel's workspace for the plan stream", e)
-        _team_ids[deps.channel_id] = team if isinstance(team, str) else ""
-    team = _team_ids[deps.channel_id]
+            team = ""
     return {"recipient_user_id": user, "recipient_team_id": team} if user and team else {}
 
 

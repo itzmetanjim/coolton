@@ -290,8 +290,7 @@ def _make_provider_name(provider_id: str, model_index: int) -> str:
 def build_provider_order(user_id: str | None = None, tag: str | None = None) -> list[tuple[str, dict]]:
     """Build the provider fallback order from JSON config.
 
-    Returns list of (provider_name, config_dict) pairs, same shape as the
-    old _build_provider_order. BYOK is always prepended when a user endpoint
+    Returns list of (provider_name, config_dict) pairs. BYOK is always prepended when a user endpoint
     exists. Entries whose env var is unset are skipped.
 
     `tag`, when given, restricts the order to only models tagged with it
@@ -446,15 +445,14 @@ def get_model_from_config(user_id: str | None = None):
 
         return build_model(model_name, api_key)
 
-    raise RuntimeError(
-        "No AI provider configured. Set at least one supported provider key: "
-        + ", ".join(
-            p.get("api_key_env_var_name", p["id"])
-            for p in _get_providers()
-            if p.get("api_key_env_var_name")
-        )
-        + "."
-    )
+    raise no_provider_error()
+
+
+def no_provider_error() -> RuntimeError:
+    """The error for no usable provider, naming every key providers.json reads."""
+    names = [n for p in _get_providers() for n in (p.get("api_key_env_var_name"), *(p.get("fallback_api_key_env_var_names") or [])) if n]
+    return RuntimeError("No AI provider configured. Set at least one supported provider key: "
+                        + ", ".join(dict.fromkeys(names)) + ".")
 
 
 # Image-gen quality -> the providers.json tag that model is declared under.

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 # Slack rejects the whole view (invalid_blocks, so nothing renders, not even Delete) when an
 # option's text is over 75 chars, a select has over 100 options or a view over 100 blocks.
@@ -204,7 +204,7 @@ def build_app_home_view(
     blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": "*⏰ Reminders*" + (
         "" if pending_reminders else "\nNo pending reminders. Ask coolton to set one.")}})
     for r in pending_reminders[:10]:
-        due = f"<!date^{int(r['due_at'])}^{{date_short_pretty}} {{time}}|{datetime.fromtimestamp(r['due_at']).strftime('%b %d %H:%M')} UTC>"
+        due = f"<!date^{int(r['due_at'])}^{{date_short_pretty}} {{time}}|{datetime.fromtimestamp(r['due_at'], timezone.utc).strftime('%b %d %H:%M')} UTC>"
         preview = r["text"][:150] + ("..." if len(r["text"]) > 150 else "")
         blocks.append({
             "type": "section", "text": {"type": "mrkdwn", "text": f"{preview}\n_due {due}_"},
@@ -216,7 +216,7 @@ def build_app_home_view(
                        "text": f"...and {len(pending_reminders) - 10} more. Ask coolton to list them."}]})
     tasks = scheduled_tasks or []
     blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": "*🔁 Scheduled tasks*" + (
-        "" if tasks else "\nNo scheduled tasks. Ask coolton to do something on a schedule.")}})
+        "" if tasks or triggers else "\nNo scheduled tasks. Ask coolton to do something on a schedule.")}})
     for t in (triggers or [])[:10]:
         blocks.append({
             "type": "section",

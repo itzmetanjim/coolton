@@ -57,6 +57,13 @@ def fresh_secret_cache(monkeypatch):
     monkeypatch.setattr(redact_mod, "_secret_values_cache", None)
 
 
+def _chain_deps(**fields):
+    """A stand-in for AgentDeps with the fields _run_with_provider_chain reads."""
+    defaults = dict(channel_id="", thread_ts="", byok_only=False, debug_timer=None, provider_tag_filter=None,
+                    plan_ts=None, last_attempt_messages=None)
+    return SimpleNamespace(**{**defaults, **fields})
+
+
 def test_redact_masks_known_secret(monkeypatch, fresh_secret_cache):
     monkeypatch.setenv("JAMS_API_KEY", "sk-jams-secret-123")
     redacted = agent_mod._redact("provider failed with key sk-jams-secret-123 here")
@@ -198,52 +205,6 @@ def test_redact_ignores_empty_values(monkeypatch, fresh_secret_cache):
 
 
 # ---------------------------------------------------------------------------
-# enforce_rate_limit
-# ---------------------------------------------------------------------------
-
-
-class _FakeTime:
-    def __init__(self):
-        self.now = 100.0
-        self.slept = []
-
-    def time(self):
-        return self.now
-
-    def sleep(self, seconds):
-        self.slept.append(seconds)
-
-
-def test_rate_limit_no_sleep_on_first_call(monkeypatch):
-    fake = _FakeTime()
-    monkeypatch.setattr(agent_mod, "time", fake)
-    monkeypatch.setattr(agent_mod, "_last_request_time", 0.0)
-    agent_mod.enforce_rate_limit()
-    assert fake.slept == []
-
-
-def test_rate_limit_sleeps_when_called_again_too_soon(monkeypatch):
-    fake = _FakeTime()
-    monkeypatch.setattr(agent_mod, "time", fake)
-    monkeypatch.setattr(agent_mod, "_last_request_time", 0.0)
-    agent_mod.enforce_rate_limit()  # 100.0, no sleep
-    fake.now = 105.0  # 5s later < 15s
-    agent_mod.enforce_rate_limit()
-    assert len(fake.slept) == 1
-    assert fake.slept[0] == pytest.approx(10.0)
-
-
-def test_rate_limit_no_sleep_after_interval_elapsed(monkeypatch):
-    fake = _FakeTime()
-    monkeypatch.setattr(agent_mod, "time", fake)
-    monkeypatch.setattr(agent_mod, "_last_request_time", 0.0)
-    agent_mod.enforce_rate_limit()  # at t=100
-    fake.now = 120.0  # 20s later >= 15s
-    agent_mod.enforce_rate_limit()
-    assert fake.slept == []
-
-
-# ---------------------------------------------------------------------------
 # provider_config.build_model
 # ---------------------------------------------------------------------------
 
@@ -262,7 +223,7 @@ def test_each_model_gets_its_own_key_and_the_environment_is_left_alone(clean_env
 
 
 # ---------------------------------------------------------------------------
-# _build_provider_order
+# provider_config.build_provider_order
 # ---------------------------------------------------------------------------
 
 
@@ -272,12 +233,12 @@ def test_provider_order_anthropic_only(isolated_config, monkeypatch, clean_env):
         "models": [{"provider": "anthropic", "model": "m1", "context_window": 100_000}],
     })
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
-    order = agent_mod._build_provider_order(None)
+    order = agent_mod.provider_config.build_provider_order(None)
     assert [name for name, _ in order] == ["anthropic"]
 
 
 def test_provider_order_no_config(monkeypatch, clean_env):
-    assert agent_mod._build_provider_order(None) == []
+    assert agent_mod.provider_config.build_provider_order(None) == []
 
 
 def test_provider_order_multiple_models_get_indexed_names(isolated_config, monkeypatch, clean_env):
@@ -286,7 +247,7 @@ def test_provider_order_multiple_models_get_indexed_names(isolated_config, monke
         "models": [{"provider": "p1", "model": f"m{i}", "context_window": 100_000} for i in range(4)],
     })
     monkeypatch.setenv("P1_KEY", "k")
-    order = agent_mod._build_provider_order(None)
+    order = agent_mod.provider_config.build_provider_order(None)
     names = [name for name, _ in order]
     assert names == ["p1_0", "p1_1", "p1_2", "p1_3"]
     # a base_url provider's entries carry the explicit base_url through
@@ -296,7 +257,7 @@ def test_provider_order_multiple_models_get_indexed_names(isolated_config, monke
 def test_provider_order_byok_first(monkeypatch, clean_env):
     monkeypatch.setattr(agent_mod, "get_user_text_endpoint", lambda uid: {"model": "m", "base_url": "https://user", "api_key": "uk"})
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
-    order = agent_mod._build_provider_order("U1")
+    order = agent_mod.provider_config.build_provider_order("U1")
     assert order[0][0] == "byok"
     assert order[0][1]["base_url"] == "https://user"
 
@@ -310,7 +271,7 @@ def test_provider_order_tag_filter_restricts_to_tagged_models(isolated_config, m
         ],
     })
     monkeypatch.setenv("P1_KEY", "k")
-    order = agent_mod._build_provider_order(None, tag="mytag")
+    order = agent_mod.provider_config.build_provider_order(None, tag="mytag")
     assert [cfg["model"] for _, cfg in order] == ["tagged"]
 
 
@@ -327,7 +288,7 @@ def test_provider_order_tag_filter_matches_multiple_providers(isolated_config, m
     })
     monkeypatch.setenv("P1_KEY", "k1")
     monkeypatch.setenv("P2_KEY", "k2")
-    order = agent_mod._build_provider_order(None, tag="shared")
+    order = agent_mod.provider_config.build_provider_order(None, tag="shared")
     assert [cfg["model"] for _, cfg in order] == ["m1", "m2"]
 
 
@@ -342,7 +303,7 @@ def test_provider_order_tag_filter_vision_matches_configured_vision_models(isola
         ],
     })
     monkeypatch.setenv("P1_KEY", "k")
-    order = agent_mod._build_provider_order(None, tag="vision")
+    order = agent_mod.provider_config.build_provider_order(None, tag="vision")
     assert [cfg["model"] for _, cfg in order] == ["sees"]
 
 
@@ -353,14 +314,14 @@ def test_provider_order_tag_filter_excludes_byok(isolated_config, monkeypatch, c
     })
     monkeypatch.setattr(agent_mod, "get_user_text_endpoint", lambda uid: {"model": "m", "base_url": "https://user", "api_key": "uk"})
     monkeypatch.setenv("P1_KEY", "k")
-    order = agent_mod._build_provider_order("U1", tag="mytag")
+    order = agent_mod.provider_config.build_provider_order("U1", tag="mytag")
     assert "byok" not in [name for name, _ in order]
 
 
 def test_provider_order_unknown_tag_yields_empty_order(monkeypatch, clean_env):
     monkeypatch.setenv("HCAI_API_KEY", "h")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
-    assert agent_mod._build_provider_order(None, tag="nonexistent-tag") == []
+    assert agent_mod.provider_config.build_provider_order(None, tag="nonexistent-tag") == []
 
 
 def test_resolve_provider_order_tag_skips_fallback_cache_reordering(isolated_config, monkeypatch, clean_env):
@@ -586,7 +547,7 @@ def _run_ctx(client):
     from types import SimpleNamespace
 
     deps = SimpleNamespace(
-        client=client, channel_id="C1", thread_ts="1.2", user_id="U_TEST",
+        client=client, channel_id="C1", thread_ts="1.2", user_id="U_TEST", on_behalf_of="",
         last_screenshot_post_ts=0.0, sandbox_keepalive_seconds=0.0,
     )
     return RunContext(model=None, usage=None, prompt="", deps=deps)
@@ -825,7 +786,7 @@ def test_run_with_provider_chain_shows_model_before_run_sync_returns(monkeypatch
         return SimpleNamespace(output="ok")
 
     fake_agent = SimpleNamespace(run_sync=fake_run_sync)
-    deps = SimpleNamespace(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None)
+    deps = _chain_deps(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None)
 
     result, provider = agent_mod._run_with_provider_chain(fake_agent, {}, deps)
 
@@ -865,7 +826,7 @@ def test_run_with_provider_chain_updates_model_task_again_on_fallback(monkeypatc
         return SimpleNamespace(output="ok")
 
     fake_agent = SimpleNamespace(run_sync=fake_run_sync)
-    deps = SimpleNamespace(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None)
+    deps = _chain_deps(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None)
 
     result, provider = agent_mod._run_with_provider_chain(fake_agent, {}, deps)
 
@@ -917,7 +878,7 @@ def test_run_with_provider_chain_skips_entire_family_on_daily_spending_limit(mon
     warned = []
     monkeypatch.setattr("agent.hcai_status.warn_hcai_outage", lambda deps, reason: warned.append(deps))
     fake_agent = SimpleNamespace(run_sync=fake_run_sync)
-    deps = SimpleNamespace(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None)
+    deps = _chain_deps(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None)
 
     result, provider = agent_mod._run_with_provider_chain(fake_agent, {}, deps)
 
@@ -948,7 +909,7 @@ def test_a_tool_error_that_reads_like_an_outage_marks_nothing(monkeypatch, clean
             raise RuntimeError("Daily spending limit of $3 reached. Payment required.")
         return SimpleNamespace(output="ok")
 
-    deps = SimpleNamespace(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None)
+    deps = _chain_deps(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None)
     agent_mod._run_with_provider_chain(SimpleNamespace(run_sync=fake_run_sync), {}, deps)
 
     from agent import fallback_cache
@@ -989,7 +950,7 @@ def test_run_with_provider_chain_switches_hcai_to_its_next_key_when_one_runs_out
             raise ModelHTTPError(status, "m0", body=body)
         return SimpleNamespace(output="ok")
 
-    deps = SimpleNamespace(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None)
+    deps = _chain_deps(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None)
     _, provider = agent_mod._run_with_provider_chain(SimpleNamespace(run_sync=fake_run_sync), {}, deps)
 
     from agent import fallback_cache, provider_config
@@ -1023,7 +984,7 @@ def test_run_with_provider_chain_forces_single_tool_call_for_minimax(monkeypatch
         return SimpleNamespace(output="ok")
 
     fake_agent = SimpleNamespace(run_sync=fake_run_sync)
-    deps = SimpleNamespace(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None)
+    deps = _chain_deps(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None)
 
     agent_mod._run_with_provider_chain(fake_agent, {"model_settings": {"temperature": 0.5}}, deps)
 
@@ -1044,7 +1005,7 @@ def test_claude_through_an_openai_compatible_gateway_asks_to_be_prompt_cached(mo
     monkeypatch.setattr("agent.plan_block.set_model_task", lambda *a, **k: None)
     seen_settings = []
     fake_agent = SimpleNamespace(run_sync=lambda **kw: seen_settings.append(kw.get("model_settings")) or SimpleNamespace(output="ok"))
-    deps = SimpleNamespace(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None)
+    deps = _chain_deps(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None)
 
     agent_mod._run_with_provider_chain(fake_agent, {"model_settings": {"temperature": 0.5}}, deps)
 
@@ -1068,7 +1029,7 @@ def test_run_with_provider_chain_leaves_other_models_settings_untouched(monkeypa
         return SimpleNamespace(output="ok")
 
     fake_agent = SimpleNamespace(run_sync=fake_run_sync)
-    deps = SimpleNamespace(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None)
+    deps = _chain_deps(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None)
 
     agent_mod._run_with_provider_chain(fake_agent, {"model_settings": {"temperature": 0.5}}, deps)
 
@@ -1095,7 +1056,7 @@ def test_run_with_provider_chain_resumes_from_checkpoint_after_mid_turn_fallback
     monkeypatch.setattr("agent.plan_block.set_model_task", lambda *a, **k: None)
 
     checkpoint = ["fake-partial-history-after-a-tool-call"]
-    deps = SimpleNamespace(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None)
+    deps = _chain_deps(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None)
     seen_kwargs = []
 
     def fake_run_sync(**kwargs):
@@ -1142,7 +1103,7 @@ def test_run_with_provider_chain_does_not_touch_history_without_progress(monkeyp
     # A stale checkpoint left over from something unrelated (e.g. a prior subagent call
     # sharing this same deps) must never leak into this attempt's fallback.
     stale_checkpoint = ["stale, unrelated history"]
-    deps = SimpleNamespace(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=stale_checkpoint)
+    deps = _chain_deps(user_id=None, provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=stale_checkpoint)
     seen_kwargs = []
 
     def fake_run_sync(**kwargs):
@@ -1196,8 +1157,7 @@ def test_run_with_provider_chain_includes_raw_http_body_in_all_errors(monkeypatc
 
     monkeypatch.setattr(httpx.AsyncClient, "__init__", patched_init)
 
-    from types import SimpleNamespace
-    deps = SimpleNamespace(user_id=None, provider_tag_filter=None, plan_ts=None, last_attempt_messages=None)
+    deps = _chain_deps(user_id=None, provider_tag_filter=None, plan_ts=None, last_attempt_messages=None)
     real_agent = Agent(deps_type=type(deps), system_prompt="test")
     run_kwargs = {"user_prompt": "hi", "message_history": None}
 
@@ -2373,10 +2333,6 @@ def test_a_turn_pauses_the_sandbox_it_used_at_its_end(monkeypatch, used, pending
 
 
 def test_agent_browser_stream_ensures_desktop_before_starting_stream(monkeypatch):
-    # agent/tools/__init__.py does `from .agent_browser_stream import agent_browser_stream`,
-    # which overwrites the `agent_browser_stream` attribute on the `agent.tools` package with
-    # the function itself — `import agent.tools.agent_browser_stream as x` would resolve to
-    # that shadowed function, not the submodule. Go through sys.modules directly instead.
     abs_mod = importlib.import_module("agent.tools.agent_browser_stream")
 
     calls = []
@@ -2470,7 +2426,7 @@ def test_forced_tag_success_marks_the_model_up_without_making_it_preferred(monke
     monkeypatch.setattr(agent_mod, "_resolve_provider_order", lambda user_id, tag=None, **kw: [("hcai_0", {"model": "openai/luna"})])
     monkeypatch.setattr("agent.plan_block.set_model_task", lambda *a, **k: None)
 
-    deps = SimpleNamespace(user_id="U1", provider_tag_filter="luna", plan_ts=None, last_attempt_messages=None)
+    deps = _chain_deps(user_id="U1", provider_tag_filter="luna", plan_ts=None, last_attempt_messages=None)
     agent_mod._run_with_provider_chain(SimpleNamespace(run_sync=lambda **kw: SimpleNamespace(output="ok")), {}, deps)
 
     assert "hcai_0" not in fc.get_dead_providers()
@@ -2488,7 +2444,7 @@ def test_subagent_runs_leave_the_turns_model_display_alone(monkeypatch, clean_en
     shown = []
     monkeypatch.setattr("agent.plan_block.set_model_task", lambda deps, model_used, status="complete": shown.append(model_used))
 
-    deps = SimpleNamespace(user_id="U1", provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None, model_used="hcai_1 / main-model")
+    deps = _chain_deps(user_id="U1", provider_tag_filter=None, plan_ts="1.1", last_attempt_messages=None, model_used="hcai_1 / main-model")
     agent_mod._run_with_provider_chain(
         SimpleNamespace(run_sync=lambda **kw: SimpleNamespace(output="summary")), {}, deps, run_label="summarizer subagent",
     )
@@ -2509,7 +2465,7 @@ def _run_chain_with_history(monkeypatch, window: int, history: list):
         seen["history"] = kwargs["message_history"]
         return SimpleNamespace(output="ok")
 
-    deps = SimpleNamespace(user_id="U1", provider_tag_filter=None, plan_ts=None, last_attempt_messages=None)
+    deps = _chain_deps(user_id="U1", provider_tag_filter=None, plan_ts=None, last_attempt_messages=None)
     agent_mod._run_with_provider_chain(SimpleNamespace(run_sync=run_sync), {"message_history": history}, deps)
     return seen["history"], deps
 

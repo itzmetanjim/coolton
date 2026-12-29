@@ -923,6 +923,16 @@ def _streaming_deps(monkeypatch):
     return deps
 
 
+def test_a_failed_workspace_lookup_is_tried_again_next_time(monkeypatch):
+    from agent import plan_block
+
+    deps = _streaming_deps(monkeypatch)
+    deps.client.conversations_info.side_effect = [RuntimeError("ratelimited"), {"channel": {"context_team_id": "T1"}}]
+
+    assert plan_block._recipient(deps) == {}
+    assert plan_block._recipient(deps) == {"recipient_user_id": "U1", "recipient_team_id": "T1"}
+
+
 def _task_chunks(call):
     return [c for c in call.kwargs["chunks"] if c["type"] == "task_update"]
 

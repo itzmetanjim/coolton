@@ -9,9 +9,7 @@ from dataclasses import replace
 
 from agent.deps import AgentDeps
 from agent.turn_guard import PersonalToolset, TurnGuard
-from agent.agent import (
-    get_thread_sandbox_id,
-)
+from agent.sandbox_store import get_thread_sandbox_id
 
 logger = logging.getLogger(__name__)
 

@@ -56,7 +56,7 @@ def extract_tar_gz_in_sandbox(channel_id: str, thread_ts: str, archive_path: str
         if check_result.exit_code != 0:
             return f"Error reading archive: {check_result.stderr or check_result.stdout}"
         for member in check_result.stdout.splitlines():
-            if member.startswith("/") or ".." in member or member.startswith("./.."):
+            if member.startswith("/") or ".." in member.split("/"):
                 return f"Error: Archive contains unsafe path: {member}"
         # Extract using tar
         result = run_command(sandbox, f"tar -xzf {shlex.quote(archive_path)} -C {shlex.quote(extract_to)} 2>&1")

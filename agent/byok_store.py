@@ -136,6 +136,7 @@ def add_endpoint(
 ) -> str:
     fernet = _get_fernet()
     ep_id = _new_id()
+    base_url = validate_endpoint_url(base_url)  # resolves DNS: not under the store lock
     with store_lock:
         data = _load_store()
         user_data = data.setdefault(
@@ -145,7 +146,7 @@ def add_endpoint(
         endpoints = user_data.setdefault("endpoints", {})
         endpoints[ep_id] = {
             "name": name,
-            "base_url": validate_endpoint_url(base_url),
+            "base_url": base_url,
             "api_key_encrypted": _enc(fernet, api_key),
             "model": model,
         }
@@ -159,13 +160,14 @@ def update_endpoint(
     user_id: str, ep_id: str, name: str, base_url: str, api_key: str, model: str
 ):
     fernet = _get_fernet()
+    base_url = validate_endpoint_url(base_url)  # resolves DNS: not under the store lock
     with store_lock:
         data = _load_store()
         ep = data.get(user_id, {}).get("endpoints", {}).get(ep_id)
         if not ep:
             raise ValueError(f"Endpoint {ep_id} not found")
         ep["name"] = name
-        ep["base_url"] = validate_endpoint_url(base_url)
+        ep["base_url"] = base_url
         if api_key and api_key != "••••••••":
             ep["api_key_encrypted"] = _enc(fernet, api_key)
         ep["model"] = model

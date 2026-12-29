@@ -19,10 +19,10 @@ import re
 import requests
 
 from agent.attribution import _attributable
+from agent.slack_api_url import SLACK_API
 
 logger = logging.getLogger(__name__)
 
-SLACK_API = "https://slack.com/api"
 
 _CHANGES = {
     "conversations.setTopic": "The channel topic was changed by {who}.",

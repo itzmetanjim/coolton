@@ -18,13 +18,16 @@ class _FakeFiles:
         self.store = dict(initial or {})
 
     def read(self, path, format="text"):
+        def raw():
+            value = self.store[path]
+            return value if isinstance(value, bytes) else value.encode()
         if path not in self.store:
             raise FileNotFoundException(path)
         if path in self.sizes:
             raise AssertionError("a big file must not be read whole")
         if format == "stream":
-            return iter([self.store[path].encode()])
-        return self.store[path].encode() if format == "bytes" else self.store[path]
+            return iter([raw()])
+        return raw() if format == "bytes" else self.store[path]
 
     def get_info(self, path):
         from e2b import FileType
@@ -167,6 +170,14 @@ def test_edit_replaces_a_unique_match(sandbox_env):
     assert fake.files.store["/f.py"] == "def foo():\n    return 2\n"
 
 
+def test_edit_leaves_a_file_that_isnt_utf8_alone(sandbox_env):
+    latin1 = "caf\xe9 = 1\n".encode("latin-1")
+    fake = sandbox_env(files={"/f.py": latin1})
+    result = sf.edit_sandbox_file("C1", "1.1", "/f.py", "= 1", "= 2")
+    assert "isn't UTF-8" in result
+    assert fake.files.store["/f.py"] == latin1
+
+
 def test_edit_rejects_empty_old_string(sandbox_env):
     sandbox_env(files={"/f.py": "x = 1"})
     result = sf.edit_sandbox_file("C1", "1.1", "/f.py", "", "y = 2")
@@ -247,11 +258,18 @@ def test_grep_files_with_matches_uses_dash_l_not_dash_n(sandbox_env):
     assert "-n" not in grep_portion
 
 
-def test_grep_count_mode_drops_zero_count_files(sandbox_env):
-    fake = sandbox_env(canned=[("grep", SimpleNamespace(stdout="/a.py:3\n/b.py:0\n", stderr="", exit_code=0))])
-    result = sf.search_sandbox_files("C1", "1.1", "foo", output_mode="count")
-    assert result == "/a.py:3"
-    assert "-c" in fake.commands.last_cmd.split()
+def test_grep_count_mode_drops_zero_count_files_before_the_head_limit(sandbox_env):
+    fake = sandbox_env(canned=[("grep", SimpleNamespace(stdout="/a.py:3\n", stderr="", exit_code=0))])
+    sf.search_sandbox_files("C1", "1.1", "foo", output_mode="count")
+    pipeline = [stage.strip() for stage in fake.commands.last_cmd.split("|")]
+    assert "-c" in pipeline[0].split()
+    assert pipeline.index("grep -v ':0$'") < next(i for i, s in enumerate(pipeline) if s.startswith("head"))
+
+
+def test_grep_passes_a_pattern_starting_with_a_dash_as_the_pattern(sandbox_env):
+    fake = sandbox_env(canned=[("grep", SimpleNamespace(stdout="x\n", stderr="", exit_code=0))])
+    sf.search_sandbox_files("C1", "1.1", "-v", path="/home/user")
+    assert "-e -v -- /home/user" in fake.commands.last_cmd
 
 
 def test_grep_context_lines_adds_dash_capital_c_in_content_mode(sandbox_env):

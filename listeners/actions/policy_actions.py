@@ -26,6 +26,7 @@ def handle_policy_opt_in(ack, body: dict, client: WebClient, logger: Logger):
             try:
                 client.conversations_invite(channel=POLICY_CHANNEL_ID, users=pending["user_id"])
             except Exception as exc:
+                join = False  # consent still counts; the record says they didn't join
                 logger.warning("could not invite user to policy channel: %s", exc)
         record_consent(pending["user_id"], joined_policy_channel=join)
         # Stale prompts for the same user (one per pre-consent message) can no

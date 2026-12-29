@@ -67,10 +67,10 @@ def build_web_hooks(conversation_id: str):
                 deps.halted_messages = deps.last_attempt_messages
             raise HaltRun("!stop requested")
 
-        has_tool_calls = any(
-            getattr(part, "part_kind", None) == "tool-call" for part in response.parts
-        )
-        if has_tool_calls:
+        tool_names = [part.tool_name for part in response.parts if getattr(part, "part_kind", None) == "tool-call"]
+        # text_only_response is the final reply itself (agent.agent.OUTPUT_TYPE): text beside it
+        # isn't a status update, and posting it would show the reply twice (as on Slack, plan_block).
+        if tool_names and "text_only_response" not in tool_names:
             status_text = "\n\n".join(
                 part.content
                 for part in response.parts

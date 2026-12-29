@@ -166,4 +166,5 @@ def _offer_reanswer(client, logger, channel_id: str, thread_ts: str, message_ts:
             ],
         )
     except Exception:
+        answered_messages.unclaim_offer(channel_id, message_ts)
         logger.exception("Couldn't offer a re-answer for an edit in %s", channel_id)

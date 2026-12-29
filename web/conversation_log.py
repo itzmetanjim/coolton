@@ -26,6 +26,8 @@ import time
 import uuid
 from typing import Any, Callable
 
+from agent.json_file import load_json, save_json
+
 logger = logging.getLogger(__name__)
 
 STORE_DIR = os.environ.get("WEB_CONVERSATIONS_DIR", "web_conversations")
@@ -72,20 +74,13 @@ def _index_path() -> str:
 
 
 def _load_index() -> dict:
-    try:
-        with open(_index_path()) as f:
-            return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
-        return {}
+    # load_json moves a corrupt index aside (kept for recovery) instead of the next save
+    # silently replacing every conversation's owner and title
+    return load_json(_index_path())
 
 
 def _save_index(data: dict) -> None:
-    os.makedirs(STORE_DIR, exist_ok=True)
-    path = _index_path()
-    temp = f"{path}.tmp"
-    with open(temp, "w") as f:
-        json.dump(data, f, indent=2)
-    os.replace(temp, path)
+    save_json(_index_path(), data)
 
 
 # ---------------------------------------------------------------------------
@@ -239,8 +234,8 @@ def _last_seq_for(conversation_id: str) -> int:
                     continue
                 try:
                     seq = max(seq, json.loads(line).get("seq", 0))
-                except Exception:
-                    continue
+                except (ValueError, AttributeError):
+                    logger.warning("Skipping a corrupt event line in %s", path)
     _last_seq[conversation_id] = seq
     return seq
 

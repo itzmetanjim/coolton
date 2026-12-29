@@ -1519,7 +1519,9 @@ def build_app():
 
         def on_resize(self) -> None:
             self.call_after_refresh(self.refill)
-            if self.errors:
+            # The first resize is the earliest the toast shows; later ones would only repeat it
+            if self.errors and not getattr(self, "_errors_shown", False):
+                self._errors_shown = True
                 denied = sum("permission denied" in e for e in self.errors)
                 detail = f"{denied} couldn't be read (permission denied)" if denied == len(self.errors) else \
                     f"{len(self.errors)} files couldn't be read, e.g. {self.errors[0]}"

@@ -131,7 +131,7 @@ def apply_ban_command(client, action: str, target_user_id: str, reason: str) -> 
     in ANNOUNCE_CHANNEL_ID — the one place both listeners.events.message and
     listeners.events.app_mentioned land after checking is_authorized."""
     reason, seconds, length = split_duration(reason)
-    until = time.time() + seconds if action == "ban" and seconds else None
+    until = time.time() + seconds if action == "ban" and seconds is not None else None
     if action == "ban":
         ban_user(target_user_id, reason, until)
     else:

@@ -3,8 +3,6 @@ import os
 import random
 import re
 import time
-import json
-import threading
 import requests
 from pydantic_ai import RunContext
 from pydantic_ai import Agent, TextOutput, ToolOutput
@@ -21,26 +19,25 @@ from agent.deps import AgentDeps
 from agent.surface import get_surface as _surface
 from agent.platforms.slack import SlackPlatform
 from agent.stop_store import HaltRun
-from agent.tools import add_emoji_reaction
+from agent.tools.emoji_reaction import add_emoji_reaction
 from agent.tools.slack_file_download import is_slack_host
+from agent.tools.slack_bot_api import slack_api_call_with_token
 from agent.tools.computer_use import computer_use as _computer_use_dispatch
 from agent.tools.computer_use import computer_stream as _computer_stream_start
 from agent.tools.agent_browser_stream import agent_browser_stream as _agent_browser_stream_start
 from agent.byok_store import get_text_endpoint_id, get_endpoint_decrypted
 from agent import provider_config
-from agent.redact import redact as _redact, strip_secret_keys as _strip_secret_keys
+from agent.redact import redact as _redact
 from e2b import Sandbox
 from e2b.exceptions import FileNotFoundException
 from agent.sandbox_helpers import (
     attachment_filename, cap_output, get_or_create_sandbox, holds_sandbox, pause_if_running, read_capped, run_command, sandbox_use, _proxy_env,
 )
-# Re-exported for agent/kevinton.py, which imports it from here.
-from agent.sandbox_store import get_thread_sandbox_id  # noqa: F401
 from agent import sandbox_keepalive
 from agent.github_proxy_client import PUBLIC_PROXY_HOST, issue_sandbox_token, revoke_sandbox_token
 from agent.keyed_locks import KeyedLocks
 from agent.tool_args import parse_json_object_param
-from agent.usage_budget import person_of
+from agent.usage_budget import OverBudget, person_of
 from agent import tool_groups
 from agent.tool_groups import agentmail, code_channels, huddles, maintenance, skills, slack_bots  # noqa: F401  (tool_groups.*)
 from agent.tool_proxy import (
@@ -50,26 +47,23 @@ from agent.tool_proxy import (
     unregister_sandbox,
     start as start_tool_proxy,
 )
+from agent.slack_api_url import SLACK_API
 
 logger = logging.getLogger(__name__)
 
-rate_limit_lock = threading.Lock()
-_last_request_time = 0.0
-RATE_LIMIT_INTERVAL = 15.0
-
-_user_info_cache: dict[str, tuple[str, str]] = {}
+_user_info_cache: dict[str, str] = {}
 
 
-def _get_user_display_info(user_id: str) -> tuple[str, str]:
-    """Fetch display_name and profile picture URL for a Slack user. Cached per turn."""
+def _get_user_display_name(user_id: str) -> str:
+    """A Slack user's display name. Cached per turn."""
     if user_id in _user_info_cache:
         return _user_info_cache[user_id]
     bot_token = os.environ.get("SLACK_BOT_TOKEN")
     if not bot_token or not user_id:
-        return ("", "")
+        return ""
     try:
         resp = requests.get(
-            "https://slack.com/api/users.info",
+            f"{SLACK_API}/users.info",
             params={"user": user_id},
             headers={"Authorization": f"Bearer {bot_token}"},
             timeout=5,
@@ -79,27 +73,12 @@ def _get_user_display_info(user_id: str) -> tuple[str, str]:
             user = data.get("user", {})
             profile = user.get("profile", {})
             name = profile.get("display_name") or profile.get("real_name") or user.get("name") or ""
-            pfp = profile.get("image_72") or profile.get("image_48") or ""
-            _user_info_cache[user_id] = (name, pfp)
-            return (name, pfp)
+            _user_info_cache[user_id] = name
+            return name
     except Exception:
         pass
-    return ("", "")
+    return ""
 
-
-
-def enforce_rate_limit():
-    global _last_request_time
-    now = time.time()
-    with rate_limit_lock:
-        elapsed = now - _last_request_time
-        if elapsed >= RATE_LIMIT_INTERVAL:
-            _last_request_time = now
-            return
-        sleep_needed = RATE_LIMIT_INTERVAL - elapsed
-        _last_request_time = now + sleep_needed
-    logger.warning(f"Rate Limit Check: Sleeping for {sleep_needed:.2f}s")
-    time.sleep(sleep_needed)
 
 SYSTEM_PROMPT = SlackPlatform().system_prompt
 
@@ -118,7 +97,7 @@ def get_runtime_model(deps_user_id: str | None = None):
     endpoint first when present), built with its key like run_agent does. Raises
     RuntimeError if none is configured.
     """
-    provider_order = _build_provider_order(deps_user_id)
+    provider_order = provider_config.build_provider_order(deps_user_id)
     for provider_name, prov_config in provider_order:
         api_key = prov_config.get("api_key")
         if not api_key and provider_name != "byok":
@@ -135,10 +114,7 @@ def get_runtime_model(deps_user_id: str | None = None):
                 ),
             )
         return provider_config.build_model(model_name, api_key)
-    raise RuntimeError(
-        "No AI provider configured. "
-        "Set HCAI_API_KEY, INCEPTION_API_KEY or GROQ_API_KEY."
-    )
+    raise provider_config.no_provider_error()
 
 
 def _resolve_provider_order(deps_user_id: str | None = None, tag: str | None = None,
@@ -159,12 +135,10 @@ def _resolve_provider_order(deps_user_id: str | None = None, tag: str | None = N
     """
     from agent.fallback_cache import get_dead_families, get_dead_providers, get_working_provider
 
-    provider_order = _build_provider_order(deps_user_id, tag)
+    provider_order = provider_config.build_provider_order(deps_user_id, tag)
     if byok_only:
         own = [(n, c) for n, c in provider_order if n == "byok"]
         if not own:
-            from agent.usage_budget import OverBudget
-
             raise OverBudget("you've used today's coolton budget, and your own model couldn't be loaded. "
                              "check it under \"Your models\" in coolton's Home tab or web settings.")
         return own
@@ -202,11 +176,6 @@ def _resolve_provider_order(deps_user_id: str | None = None, tag: str | None = N
                     logger.info(f"Fallback cache: trying {cached_provider} first (global)")
                     break
     return provider_order
-
-
-def _build_provider_order(deps_user_id: str | None = None, tag: str | None = None) -> list:
-    """Build the provider fallback order from providers.json."""
-    return provider_config.build_provider_order(deps_user_id, tag)
 
 
 def get_user_text_endpoint(user_id: str | None) -> dict | None:
@@ -344,7 +313,7 @@ def invite_coolton_user_to_channel(ctx: RunContext[AgentDeps]) -> str:
     if denied:
         return f"Error: {denied}."
 
-    url = "https://slack.com/api/conversations.invite"
+    url = f"{SLACK_API}/conversations.invite"
     headers = {
         "Authorization": f"Bearer {bot_token}",
         "Content-Type": "application/json; charset=utf-8"
@@ -361,7 +330,7 @@ def invite_coolton_user_to_channel(ctx: RunContext[AgentDeps]) -> str:
             return "Notice: cooltonUser is already a member."
         return f"Failed to invite: {error_code}."
     except Exception as e:
-        return f"Error: {str(e)}"
+        return f"Error: {e}"
 
 
 def _run_in_thread_sandbox(ctx: RunContext[AgentDeps], use, command: str, wait: int, pty: bool = False):
@@ -450,7 +419,7 @@ def run_linux_command(ctx: RunContext[AgentDeps], command: str, timeout: int = 3
         with sandbox_use(channel_id, thread_ts) as use:
             return _run_in_thread_sandbox(ctx, use, command, wait, pty)
     except Exception as e:
-        return f"Error: {str(e)}"
+        return f"Error: {e}"
 
 
 @agent.tool
@@ -676,7 +645,7 @@ def code_mode(ctx: RunContext[AgentDeps], code: str) -> str:
         output.append(f"Exit Code: {result.exit_code}")
         return "\n\n".join(output)
     except Exception as e:
-        return f"Error: {str(e)}"
+        return f"Error: {e}"
 
 
 def download_slack_attachments(
@@ -701,8 +670,8 @@ def download_slack_attachments(
     token = tokens[0]
     sandbox.commands.run("mkdir -p ~/attachments")
     url = (
-        "https://slack.com/api/conversations.history" if not thread_ts
-        else "https://slack.com/api/conversations.replies"
+        f"{SLACK_API}/conversations.history" if not thread_ts
+        else f"{SLACK_API}/conversations.replies"
     )
     headers = {"Authorization": f"Bearer {token}"}
 
@@ -761,7 +730,7 @@ def download_slack_attachments(
             results.append(f"✓ {filename} ({len(file_resp.content)} bytes)")
         return "Downloaded to ~/attachments/:\n" + "\n".join(results)
     except Exception as e:
-        return f"Error downloading attachments: {str(e)}"
+        return f"Error downloading attachments: {e}"
 
 
 @agent.tool
@@ -776,7 +745,7 @@ def download_attachments_to_sandbox(ctx: RunContext[AgentDeps]) -> str:
         sandbox, _ = get_or_create_sandbox(channel_id, thread_ts)
         return _surface(ctx.deps).download_attachments(sandbox)
     except Exception as e:
-        return f"Error: {str(e)}"
+        return f"Error: {e}"
 
 
 @agent.tool
@@ -853,7 +822,7 @@ def upload_file_from_sandbox(
         url = upload_to_bucky(file_content, filename)
         return _surface(ctx.deps).post_file_link(url, filename, title=title, comment=initial_comment)
     except Exception as e:
-        return f"Error uploading file: {str(e)}"
+        return f"Error uploading file: {e}"
 
 
 @agent.tool
@@ -904,7 +873,7 @@ def analyze_image_tool(ctx: RunContext[AgentDeps], image_path: str, prompt: str 
         filename = os.path.basename(image_path)
         return analyze_image(image_data, filename, prompt)
     except Exception as e:
-        return f"Error analyzing image: {str(e)}"
+        return f"Error analyzing image: {e}"
 
 
 _IMAGE_MAX_BYTES = 15 * 1024 * 1024
@@ -1077,15 +1046,13 @@ def computer_use(
         return ToolReturn("Error: E2B_API_KEY not configured.")
     if not provider_config.is_vision_model(ctx.model.model_name):
         return ToolReturn(_VISION_GATE_ERROR.format(model=ctx.model.model_name))
-    # "ctrl+c" -> ["ctrl", "c"] for a combo; a bare "enter" stays a single string —
-    # press_key (agent/desktop_helpers.py) already handles both, and already rejoins a
-    # list with "+" for xdotool, so this is just moving the same split earlier: keys
-    # used to be typed `list[str] | str`, a compound/union shape a model has to
-    # correctly nest JSON for, now it's the same plain "+"-joined string a human would
-    # type — see api_parameters (slack_api_call) for the same fix and why it mattered.
+    # A plain "+"-joined string, as a person would type it ("ctrl+c"), so the model needn't
+    # nest a JSON list; a "+" key itself ("+", "ctrl++") is kept as the key named "plus".
     parsed_keys: list[str] | str | None = None
-    if keys.strip():
-        parsed_keys = keys.split("+") if "+" in keys else keys
+    combo = keys.strip()
+    if combo:
+        parts = combo.replace("++", "+plus").split("+") if combo != "+" else ["plus"]
+        parsed_keys = parts if len(parts) > 1 else parts[0]
     try:
         result = _computer_use_dispatch(
             ctx.deps.channel_id, ctx.deps.thread_ts, action,
@@ -1477,7 +1444,7 @@ def _post_image_to_channel(channel_id: str, thread_ts: str, image_url: str, alt_
         payload["thread_ts"] = thread_ts
     try:
         response = requests.post(
-            "https://slack.com/api/chat.postMessage",
+            f"{SLACK_API}/chat.postMessage",
             json=payload,
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=utf-8"},
             timeout=20,
@@ -1487,7 +1454,7 @@ def _post_image_to_channel(channel_id: str, thread_ts: str, image_url: str, alt_
             return None
         return f"Error posting diagram: {res_json}"
     except Exception as e:
-        return f"Error posting diagram: {str(e)}"
+        return f"Error posting diagram: {e}"
 
 
 @agent.tool
@@ -1720,7 +1687,6 @@ def create_trigger_tool(ctx: RunContext[AgentDeps], message_link: str, kind: str
     """
     from agent.triggers import create
     from agent.turn_guard import standing_task_refusal
-    from agent.usage_budget import person_of
 
     if refused := standing_task_refusal(ctx.deps, "a trigger"):
         return refused
@@ -1748,7 +1714,6 @@ def create_poll_tool(ctx: RunContext[AgentDeps], question: str, options: list[st
     """
     from agent.surfaces.web import WebSurface
     from agent.polls import create
-    from agent.usage_budget import person_of
 
     if isinstance(_surface(ctx.deps), WebSurface):
         return "Error: polls are for Slack; this web chat has only the person you're talking to."
@@ -1776,7 +1741,6 @@ def close_poll_tool(ctx: RunContext[AgentDeps], poll_id: str) -> str:
         poll_id: The id create_poll_tool returned.
     """
     from agent.polls import close, refresh_message, results_text
-    from agent.usage_budget import person_of
 
     from agent.turn_guard import admin_rights
 
@@ -1792,7 +1756,6 @@ def list_triggers_tool(ctx: RunContext[AgentDeps]) -> str:
     """List the requester's triggers that haven't fired yet (from create_trigger_tool) and
     their channel watches (from create_channel_watch_tool)."""
     from agent.triggers import user_triggers
-    from agent.usage_budget import person_of
 
     triggers = user_triggers(person_of(ctx.deps))
     if not triggers:
@@ -1808,7 +1771,6 @@ def cancel_trigger_tool(ctx: RunContext[AgentDeps], trigger_id: str) -> str:
         trigger_id: The id from create_trigger_tool, create_channel_watch_tool or list_triggers_tool.
     """
     from agent.triggers import cancel
-    from agent.usage_budget import person_of
 
     return cancel(person_of(ctx.deps), trigger_id)
 
@@ -2222,10 +2184,12 @@ def run_opencode_tool(ctx: RunContext[AgentDeps], task: str, model: str = "") ->
     return run_opencode_in_sandbox(ctx.deps.channel_id, ctx.deps.thread_ts, task, model)
 
 
+_EMBED_THUMBNAIL_URL = "https://placehold.co/1280x720?text=click%20to%20open%20the%20\\ncoolton%20embed"
+
+
 def send_web_embed(
     channel_id: str, text: str, url: str, title: str,
-    thumbnail_url: str = "https://placehold.co/1280x720?text=click%20to%20open%20the%20\\ncoolton%20embed",
-    user_token: str | None = None,
+    thumbnail_url: str = _EMBED_THUMBNAIL_URL,
     thread_ts: str | None = None,
 ) -> str:
     token = os.environ.get("SLACK_BOT_TOKEN")
@@ -2242,7 +2206,7 @@ def send_web_embed(
         payload["thread_ts"] = thread_ts
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=utf-8"}
     try:
-        response = requests.post("https://slack.com/api/chat.postMessage", json=payload, headers=headers, timeout=30)
+        response = requests.post(f"{SLACK_API}/chat.postMessage", json=payload, headers=headers, timeout=30)
         res_json = response.json()
         if res_json.get("ok"):
             return f"Success: Embed sent to {channel_id}"
@@ -2250,10 +2214,9 @@ def send_web_embed(
         metadata = res_json.get("response_metadata", {})
         return f"Error: {error} | url: {url} | metadata: {metadata}"
     except Exception as e:
-        return f"Error sending web embed: {str(e)}"
+        return f"Error sending web embed: {e}"
 
 
-_EMBED_THUMBNAIL_URL = "https://placehold.co/1280x720?text=click%20to%20open%20the%20\\ncoolton%20embed"
 
 
 _WHITEBOARD_ID_RE = re.compile(r"^[0-9A-Fa-f]{6}$")
@@ -2394,17 +2357,11 @@ def send_card_tool(ctx: RunContext[AgentDeps], spec: str) -> str:
     return _surface(ctx.deps).post_card(blocks, text)
 
 
-def _parse_api_parameters(api_parameters: str) -> tuple[dict | None, str | None]:
-    return parse_json_object_param("api_parameters", api_parameters, example='{"channel": "C0123456"}')
-
-
-
-
 def _prepare_slack_api_call(ctx: RunContext[AgentDeps], method: str, api_parameters: str) -> tuple[dict | None, str | None]:
     """Shared by slack_api_call and slack_api_call_as_bot_tool: parse the
     params, enforce the method allowlist and read rules (agent.slack_access),
     and credit any message to whoever asked (agent.attribution)."""
-    parsed_parameters, parse_error = _parse_api_parameters(api_parameters)
+    parsed_parameters, parse_error = parse_json_object_param("api_parameters", api_parameters, example='{"channel": "C0123456"}')
     if parse_error:
         return None, parse_error
     from agent.attribution import MESSAGE_METHODS, attribute_api_params, attribution_user_id, is_valid_method
@@ -2470,31 +2427,14 @@ def slack_api_call(ctx: RunContext[AgentDeps], method: str, api_parameters: str)
         api_parameters: JSON-encoded object of parameters for the method, as a plain
             STRING (e.g. '{"channel": "C0123456"}'), not a nested object.
     """
-    user_token = os.environ.get("SLACK_USER_TOKEN")
-    if not user_token:
+    if not os.environ.get("SLACK_USER_TOKEN"):
         return "Error: SLACK_USER_TOKEN not configured"
     parsed_parameters, error = _prepare_slack_api_call(ctx, method, api_parameters)
     if error:
         return error
-    url = f"https://slack.com/api/{method}"
-    headers = {"Authorization": f"Bearer {user_token}"}
-    form = {
-        k: json.dumps(v) if isinstance(v, (dict, list)) else v
-        for k, v in parsed_parameters.items()
-    }
 
     def call(on_success) -> str:
-        try:
-            response = requests.post(url, data=form, headers=headers, timeout=30)
-            res_json = _strip_secret_keys(response.json())
-            if res_json.get("ok"):
-                if on_success:
-                    on_success(res_json)
-                return f"Success: {_redact(str(res_json), context='slack_api_call')}"
-            from agent.slack_access import api_error_note
-            return f"Slack API error: {_redact(str(res_json), context='slack_api_call')}{api_error_note(res_json)}"
-        except Exception as e:
-            return f"Error: {_redact(str(e), context='slack_api_call')}"
+        return slack_api_call_with_token("SLACK_USER_TOKEN", method, parsed_parameters, on_success)
 
     return _with_change_notice(ctx, method, parsed_parameters, call)
 
@@ -2773,8 +2713,8 @@ def get_datetime(ctx: RunContext[AgentDeps]) -> str:
 
     now = datetime.datetime.now(datetime.timezone.utc)
     text = f"{now.strftime('%A, %Y-%m-%d %H:%M:%S')} UTC (ISO 8601: {now.isoformat(timespec='seconds')})"
-    requester = getattr(ctx.deps, "on_behalf_of", "") or ctx.deps.user_id
-    tz = timezone_of(requester, getattr(ctx.deps, "client", None))
+    requester = ctx.deps.on_behalf_of or ctx.deps.user_id
+    tz = timezone_of(requester, ctx.deps.client)
     if tz:
         local = now.astimezone(ZoneInfo(tz))
         text += (f"\nFor the requester (<@{requester}>, {tz}): {local.strftime('%A, %Y-%m-%d %H:%M')} "
@@ -3041,13 +2981,13 @@ def run_agent(text, deps, message_history=None, images=None, resume_from=None):
     deps.user_token = deps.user_token or os.environ.get("SLACK_USER_TOKEN")
     from agent.tool_preload import collect_preloads
     preload_started = time.perf_counter()
-    jev_picks = collect_preloads(getattr(deps, "tool_preload", None))
+    jev_picks = collect_preloads(deps.tool_preload)
     # One Jev call answers both: which tool groups to load, and abuse checks (agent.abuse_report).
     deps.abuse_flags = {k.removeprefix("abuse_") for k in jev_picks if k.startswith("abuse_")}
     from agent.tool_preload import groups_for_channel, groups_from_text
     deps.preloaded_tool_groups = ({k for k in jev_picks if not k.startswith("abuse_")}
                                   | groups_from_text(deps.request_text) | groups_for_channel(deps.channel_id))
-    if getattr(deps, "debug_timer", None) is not None and getattr(deps, "tool_preload", None) is not None:
+    if deps.debug_timer is not None and deps.tool_preload is not None:
         loaded = ", ".join(sorted(deps.preloaded_tool_groups)) or "nothing"
         deps.debug_timer.record("jev", "waiting on Jev tool preload", preload_started, time.perf_counter(), f"loaded {loaded}")
 
@@ -3087,7 +3027,7 @@ def run_agent(text, deps, message_history=None, images=None, resume_from=None):
     capabilities.append(RequestOnlyHistory(lambda _ctx, messages: cap_images(messages)))
     capabilities.append(RequestOnlyHistory(trim_to_window))
     capabilities.append(_checkpoint_hooks(deps))
-    if getattr(deps, "debug_timer", None) is not None:
+    if deps.debug_timer is not None:
         from agent.debug_timing import build_timing_hooks
         capabilities.append(build_timing_hooks(deps.debug_timer))
 
@@ -3554,8 +3494,8 @@ def _run_with_provider_chain(agent_dynamic, run_kwargs, deps, run_label: str | N
     from agent import langfuse_tracing
 
     with langfuse_tracing.run(
-        name=run_label or "coolton turn", user_id=getattr(deps, "user_id", None),
-        channel_id=getattr(deps, "channel_id", ""), thread_ts=getattr(deps, "thread_ts", ""),
+        name=run_label or "coolton turn", user_id=deps.user_id,
+        channel_id=deps.channel_id, thread_ts=deps.thread_ts,
         tags=["subagent" if run_label else "turn"],
     ):
         return _run_provider_chain(agent_dynamic, run_kwargs, deps, run_label)
@@ -3578,7 +3518,7 @@ def _run_provider_chain(agent_dynamic, run_kwargs, deps, run_label: str | None =
     from agent.fallback_cache import mark_alive, mark_dead, set_working_provider
     from agent.plan_block import set_model_task
 
-    # Provider fallback order: BYOK endpoint → Anthropic → OpenAI → OpenRouter → Cerebras
+    # The order comes from providers.json (BYOK endpoints first; see _resolve_provider_order)
     provider_order = _resolve_provider_order(deps.user_id, tag=deps.provider_tag_filter,
                                              byok_only=getattr(deps, "byok_only", False))
 
@@ -3638,23 +3578,20 @@ def _run_provider_chain(agent_dynamic, run_kwargs, deps, run_label: str | None =
         "unauthorized",
     ]
 
-    def is_retryable_error(error: Exception) -> bool:
+    fatal_patterns = ["coroutine", "has no len()", "has no attribute", "'module' object is not callable"]
+
+    def _matches(error: Exception, markers: list[str]) -> bool:
         error_str = str(error).lower()
-        return any(retryable in error_str.lower() for retryable in retryable_errors)
+        return any(marker in error_str for marker in markers)
+
+    def is_retryable_error(error: Exception) -> bool:
+        return _matches(error, retryable_errors)
 
     def is_hard_error(error: Exception) -> bool:
-        error_str = str(error).lower()
-        return any(marker in error_str.lower() for marker in hard_error_markers)
+        return _matches(error, hard_error_markers)
 
     def is_fatal_error(error: Exception) -> bool:
-        error_str = str(error).lower()
-        fatal_patterns = [
-            "coroutine",
-            "has no len()",
-            "has no attribute",
-            "'module' object is not callable",
-        ]
-        return any(p in error_str for p in fatal_patterns)
+        return _matches(error, fatal_patterns)
 
     all_errors = []
     # Baseline to detect whether THIS call's own tool calls advanced the checkpoint
@@ -3679,7 +3616,7 @@ def _run_provider_chain(agent_dynamic, run_kwargs, deps, run_label: str | None =
         # again if it falls back to a different one.
         if run_label is None:
             set_model_task(deps, f"{provider_name} / {model_name}")
-        timer = getattr(deps, "debug_timer", None)
+        timer = deps.debug_timer
         for attempt in range(provider_max_retries):
             raw_response: dict = {}
             attempt_label = f"{run_label + ': ' if run_label else ''}{provider_name} / {model_name} (attempt {attempt + 1})"
@@ -3702,10 +3639,6 @@ def _run_provider_chain(agent_dynamic, run_kwargs, deps, run_label: str | None =
                         event_hooks={"response": [lambda r: _capture_raw_response(raw_response, r)]},
                         limits=httpx.Limits(max_keepalive_connections=0),
                     )
-
-                # Rate limit for Cerebras
-                if "cerebras" in model_name.lower():
-                    enforce_rate_limit()
 
                 run_kwargs["model"] = chain_model(prov_config, http_client)
                 # MiniMax models served through OpenAI-compatible gateways (kilocode,
@@ -3783,7 +3716,7 @@ def _run_provider_chain(agent_dynamic, run_kwargs, deps, run_label: str | None =
                         f"failed: {_redact(str(e), context='debug timing')[:150]}",
                     )
                 if is_fatal_error(e):
-                    logger.critical(f"Fatal error in {provider_name}: {_redact(str(e), context='provider {provider_name}')}")
+                    logger.critical(f"Fatal error in {provider_name}: {_redact(str(e), context=f'provider {provider_name}')}")
                     raise
                 err = _redact(str(e), context=f"provider {provider_name}")
                 if raw_response.get("body") is not None:
@@ -3849,9 +3782,9 @@ def _run_provider_chain(agent_dynamic, run_kwargs, deps, run_label: str | None =
                 else:
                     logger.warning(f"{provider_name} failed (attempt {attempt + 1}/{provider_max_retries}): {err}")
                     break  # Try next provider
-
-        # All retries exhausted for this provider, try next provider
-        logger.warning(f"Provider {provider_name} exhausted all retries, trying next provider...")
+        else:
+            # Only reached when every attempt ended in `continue` (no break path logged why)
+            logger.warning(f"Provider {provider_name} exhausted all retries, trying next provider...")
 
     # All providers failed
     errors_str = "\n".join(f"  - {err}" for err in all_errors)
