@@ -1019,12 +1019,13 @@ def _safe_str(value) -> str:
 
 def _pretty_args(value) -> str:
     """Render tool args / results compactly for logging (dicts, lists, strings)."""
+    def one(v) -> str:
+        # not _truncate: that shows empty text as "Done", which reads as a value
+        text = _safe_str(v)
+        return text[:300] if text else '""'
+
     if isinstance(value, dict):
-        parts = []
-        for k, v in value.items():
-            v_str = _truncate(_safe_str(v), 300)
-            parts.append(f"{k}={v_str}")
-        return "{" + ", ".join(parts) + "}"
+        return "{" + ", ".join(f"{k}={one(v)}" for k, v in value.items()) + "}"
     if isinstance(value, (list, tuple)):
-        return "[" + ", ".join(_truncate(_safe_str(v), 300) for v in value) + "]"
+        return "[" + ", ".join(one(v) for v in value) + "]"
     return _safe_str(value)

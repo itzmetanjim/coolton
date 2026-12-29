@@ -831,6 +831,8 @@ def test_display_for_tool_unknown():
 def test_pretty_args_variants():
     assert _pretty_args({"a": 1, "b": "x"}) == "{a=1, b=x}"
     assert _pretty_args([1, "two"]) == "[1, two]"
+    # an empty argument is shown as empty, not as the word an empty result gets
+    assert _pretty_args({"user_id": "U1", "since": ""}) == '{user_id=U1, since=""}'
     assert _pretty_args("plain") == "plain"
 
 

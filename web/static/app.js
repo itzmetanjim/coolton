@@ -578,6 +578,28 @@
       if (socket) socket.close();
     });
 
+    function deliver(ev) {
+      if (stream.signal.aborted || id !== currentConversationId) return;
+      if (ev.seq != null) {
+        if (seenSeqs.has(ev.seq)) return;
+        seenSeqs.add(ev.seq);
+        lastSeq = Math.max(lastSeq, ev.seq);
+      }
+      if (transcriptEl.querySelector('.empty-state')) transcriptEl.innerHTML = '';
+      handleEvent(ev);
+      scrollToBottomIfNearBottom();
+    }
+
+    // When the socket can't connect (a proxy on the way that drops WebSockets),
+    // or every connection dies, the page used to sit frozen until a reload: in
+    // between attempts it fetches what it missed instead.
+    async function catchUp() {
+      try {
+        const data = await apiJson(`/api/conversations/${encodeURIComponent(id)}?after=${lastSeq}`);
+        for (const ev of data.events || []) deliver(ev);
+      } catch (e) { /* the next attempt tries again */ }
+    }
+
     function open() {
       if (stream.signal.aborted || id !== currentConversationId || document.hidden) return;
       const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -586,21 +608,15 @@
       socket.onmessage = (msg) => {
         let ev;
         try { ev = JSON.parse(msg.data); } catch (e) { return; }
-        if (id !== currentConversationId) return;
-        if (ev.seq != null) {
-          if (seenSeqs.has(ev.seq)) return;
-          seenSeqs.add(ev.seq);
-          lastSeq = Math.max(lastSeq, ev.seq);
-        }
-        if (transcriptEl.querySelector('.empty-state')) transcriptEl.innerHTML = '';
-        handleEvent(ev);
-        scrollToBottomIfNearBottom();
+        deliver(ev);
       };
 
       socket.onclose = () => {
         if (stream.signal.aborted || id !== currentConversationId) return;
         clearTimeout(reconnectTimer);
-        if (!document.hidden) reconnectTimer = setTimeout(open, 2000);
+        if (document.hidden) return;
+        catchUp();
+        reconnectTimer = setTimeout(open, 2000);
       };
       socket.onerror = () => socket.close();
     }

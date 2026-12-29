@@ -93,3 +93,16 @@ def test_delete_refuses_a_conversation_someone_else_owns():
         routes.delete_conversation_route(cid, request)
     assert exc.value.status_code == 404
     assert log.get_conversation_meta(cid) is not None
+
+
+def test_get_conversation_returns_only_events_after_the_given_seq():
+    # the page polls with `after` when its WebSocket can't stay open
+    cid = log.create_conversation("U1")
+    for text in ("one", "two", "three"):
+        log.append_event(cid, {"type": "turn_status", "text": text})
+    request, signed_in = _request_for("U1")
+    with signed_in:
+        everything = routes.get_conversation_route(cid, request)["events"]
+        later = routes.get_conversation_route(cid, request, after=2)["events"]
+    assert [e["text"] for e in everything] == ["one", "two", "three"]
+    assert [e["text"] for e in later] == ["three"]

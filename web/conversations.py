@@ -85,11 +85,13 @@ def create_conversation_route(request: Request):
 
 
 @router.get("/api/conversations/{conversation_id}")
-def get_conversation_route(conversation_id: str, request: Request):
+def get_conversation_route(conversation_id: str, request: Request, after: int = 0):
+    """The conversation's events after `after` (all of them by default). The page
+    also polls this with `after` when its WebSocket can't stay open."""
     _require_owner(request, conversation_id)
     return {
         "meta": log.get_conversation_meta(conversation_id),
-        "events": log.read_events(conversation_id),
+        "events": log.read_events(conversation_id, after=after),
     }
 
 
