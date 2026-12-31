@@ -366,6 +366,19 @@ def test_mcp_dm_read_by_user_id_is_refused():
     assert "refused" in error
 
 
+def test_mcp_read_of_cooltons_own_dm_points_at_the_bot_token(public_only):
+    """slack_read_channel on the current DM fails with channel_not_found (cooltonUser
+    isn't in coolton's DM), so the guard answers first and names the read that works."""
+    _, error = guard_args("slack_read_channel", {"channel_id": "D0DM1"}, _deps(channel_id="D0DM1"))
+    assert "cooltonUser" in error and "channel_not_found" in error
+    assert "slack_api_call_as_bot_tool" in error and "conversations.history" in error
+    _, error = guard_args("slack_read_thread", {"channel_id": "D0DM1", "message_ts": "1.1"},
+                          _deps(channel_id="D0DM1"))
+    assert "slack_api_call_as_bot_tool" in error
+    # A channel, not a DM: the normal read path is unchanged.
+    assert guard_args("slack_read_channel", {"channel_id": "P_PUBLIC"}, _deps())[1] is None
+
+
 def test_mcp_file_reads_are_checked(monkeypatch):
     monkeypatch.setattr(
         "agent.slack_access.fetch_file_info",

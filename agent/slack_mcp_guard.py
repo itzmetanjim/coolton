@@ -21,7 +21,10 @@ tools:
   (headings included), and Slack already records who edited it;
 - slack_send_message (no way to force the footer onto an immediate post —
   chat_postMessage does that instead) and slack_search_public_and_private (its
-  whole point is searching private channels and DMs) are hidden entirely.
+  whole point is searching private channels and DMs) are hidden entirely;
+- reading the current conversation when it's coolton's own DM is answered with
+  an explanation instead of Slack's channel_not_found (cooltonUser isn't in that
+  DM; see own_dm_read_error).
 """
 
 from __future__ import annotations
@@ -88,6 +91,27 @@ _CHANNEL_LISTING_TOOLS = {
 }
 
 
+def own_dm_read_error(name: str, channel_id: str, current: str) -> str | None:
+    """Why this tool can't read this conversation when it is coolton's own DM, else None.
+
+    The Slack MCP tools run as cooltonUser, who is not a member of coolton's DM with
+    the person, so Slack answers channel_not_found for it (seen live: coolton called
+    slack_read_channel on the current DM, got channel_not_found, then fell back to
+    download_attachments_to_sandbox). The bot token IS in that DM, so say where the
+    history can be read instead of letting the call fail opaquely."""
+    if not channel_id or channel_id != current or not channel_id.startswith("D"):
+        return None
+    return (
+        f"Error: {name} can't read this DM — it is coolton's own DM with the person, and the "
+        f"slack_* tools run as cooltonUser, who isn't in it (Slack answers channel_not_found; "
+        f"don't retry). This conversation's earlier messages are already in your context. For "
+        f"older ones, or a thread's replies, call slack_api_call_as_bot_tool with "
+        f"method=\"conversations.history\" (or \"conversations.replies\") and "
+        f"channel=\"{channel_id}\" — the bot token is in this DM. Attached files come from "
+        f"download_attachments_to_sandbox."
+    )
+
+
 def guard_args(name: str, args: dict[str, Any], deps: Any) -> tuple[dict[str, Any] | None, str | None]:
     """(args to call the tool with, None), or (None, error to return instead)."""
     from agent.slack_access import channel_read_error, file_edit_error, file_read_error
@@ -97,11 +121,15 @@ def guard_args(name: str, args: dict[str, Any], deps: Any) -> tuple[dict[str, An
         return None, f"Error: {name} isn't available to coolton."
     if name in _CHANNEL_READ_TOOLS:
         thread = str(args.get("message_ts") or "") if name in ("slack_read_thread", "slack_get_reactions") else ""
-        denied = channel_read_error(str(args.get(_CHANNEL_READ_TOOLS[name]) or ""), current, thread,
+        target = str(args.get(_CHANNEL_READ_TOOLS[name]) or "")
+        denied = channel_read_error(target, current, thread,
                                     getattr(deps, "thread_ts", "") or "",
                                     content=name != "slack_list_channel_members")
         if denied:
             return None, f"Error: {name} refused — {denied}"
+        dm_error = own_dm_read_error(name, target, current)
+        if dm_error:
+            return None, dm_error
     elif args.get("channel_id"):
         # Anything else naming a channel acts in it (posting, scheduling, reacting,
         # uploading): never in one tagged no-agents-as-members (RFC 2i).
