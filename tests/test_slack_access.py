@@ -372,6 +372,11 @@ def test_mcp_read_of_cooltons_own_dm_points_at_the_bot_token(public_only):
     _, error = guard_args("slack_read_channel", {"channel_id": "D0DM1"}, _deps(channel_id="D0DM1"))
     assert "cooltonUser" in error and "channel_not_found" in error
     assert "slack_api_call_as_bot_tool" in error and "conversations.history" in error
+    # The example call is valid as written (the tool is deferred, so it goes through call_tool).
+    import json
+    import re
+    arguments = json.loads(re.search(r"call_tool\(name=\"slack_api_call_as_bot_tool\", arguments='(.*?)'\)", error).group(1))
+    assert json.loads(arguments["api_parameters"]) == {"channel": "D0DM1"}
     _, error = guard_args("slack_read_thread", {"channel_id": "D0DM1", "message_ts": "1.1"},
                           _deps(channel_id="D0DM1"))
     assert "slack_api_call_as_bot_tool" in error

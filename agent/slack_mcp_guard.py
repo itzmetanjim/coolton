@@ -105,10 +105,11 @@ def own_dm_read_error(name: str, channel_id: str, current: str) -> str | None:
         f"Error: {name} can't read this DM — it is coolton's own DM with the person, and the "
         f"slack_* tools run as cooltonUser, who isn't in it (Slack answers channel_not_found; "
         f"don't retry). This conversation's earlier messages are already in your context. For "
-        f"older ones, or a thread's replies, call slack_api_call_as_bot_tool with "
-        f"method=\"conversations.history\" (or \"conversations.replies\") and "
-        f"channel=\"{channel_id}\" — the bot token is in this DM. Attached files come from "
-        f"download_attachments_to_sandbox."
+        f"older ones, or a thread's replies, use the bot token, which is in this DM: "
+        f"call_tool(name=\"slack_api_call_as_bot_tool\", arguments='{{\"method\": "
+        f"\"conversations.history\", \"api_parameters\": \"{{\\\"channel\\\": "
+        f"\\\"{channel_id}\\\"}}\"}}') (conversations.replies with a ts for a thread). "
+        f"Attached files come from download_attachments_to_sandbox."
     )
 
 
