@@ -254,7 +254,7 @@ def test_an_empty_dm_with_a_clip_becomes_a_turn_about_what_it_says(client, deepg
                        say_stream=Mock(), set_status=None)
 
     run_turn.assert_called_once()
-    assert run_turn.call_args.kwargs["text"].strip() == (
+    assert run_turn.call_args.kwargs["text"].strip().endswith(
         "[voice clip F1 (0:42), transcript by Deepgram: can you check my repo]")
 
 

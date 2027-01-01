@@ -157,6 +157,18 @@ def extra_text(msg: dict) -> str:
     return "\n\n" + clip("\n\n".join(pieces), _MAX_EXTRA)
 
 
+def attachments_note(msg: dict) -> str:
+    """" [attachments: name (F123), ...]" for a Slack message's files ("" if none), so the
+    model knows they're there even when it hasn't opened them, and how to."""
+    files = [f for f in (msg.get("files") or []) if isinstance(f, dict)]
+    if not files:
+        return ""
+    described = ", ".join(
+        f"{f.get('name') or f.get('title') or f.get('filetype') or 'file'} ({f.get('id', '?')})" for f in files
+    )
+    return f" [attachments: {described}; not opened: download_attachments_to_sandbox or get_slack_file_tool]"
+
+
 def full_text(msg: dict) -> str:
     """A message's text followed by what it shows besides (extra_text)."""
     return ((msg.get("text") or "") + extra_text(msg)).strip()

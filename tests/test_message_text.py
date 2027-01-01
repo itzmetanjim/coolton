@@ -66,3 +66,24 @@ def test_thread_history_shows_a_forward():
 
     message = _to_model_message(Client(), msg, {}, "")
     assert "the plan" in message.parts[0].content
+
+
+def test_the_message_being_answered_names_its_attachments(monkeypatch):
+    """Older thread messages already listed their files; the one being answered didn't,
+    so coolton didn't know a non-image file was there to download."""
+    from unittest.mock import Mock, patch
+
+    from listeners.events.message import handle_message
+
+    monkeypatch.setattr("agent.policy_consent.has_consent", lambda user_id: True)
+    monkeypatch.setattr("agent.policy_consent.user_is_in_policy_channel", lambda client, user_id: False)
+    event = {"type": "message", "subtype": "file_share", "channel_type": "im", "text": "what's in this?",
+             "ts": "5.0", "channel": "D1", "user": "U1",
+             "files": [{"id": "F9", "name": "report.pdf", "mimetype": "application/pdf"}]}
+    with patch("listeners.events.turn.run_agent_turn") as run_turn, \
+         patch("listeners.events.shared.is_run_active", return_value=False):
+        handle_message(client=Mock(), context=Mock(channel_id="D1", user_id="U1", user_token=None), event=event,
+                       logger=Mock(), say=Mock(), say_stream=Mock(), set_status=None)
+    assert run_turn.call_args.kwargs["text"] == (
+        "what's in this? [attachments: report.pdf (F9); not opened: download_attachments_to_sandbox "
+        "or get_slack_file_tool]")

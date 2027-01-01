@@ -359,3 +359,26 @@ def test_a_turn_queued_for_a_conversation_deleted_meanwhile_never_runs(conversat
     assert ran == []
     assert not os.path.exists(log._path(conversation_id))
     assert not is_run_active("web", conversation_id)
+
+
+def test_the_model_is_told_the_names_of_a_messages_attachments(conversation_id, monkeypatch):
+    """Turn and steering text both name every attachment (not just the images the model
+    sees), so it knows to download the rest; the recorded message stays as typed."""
+    from agent.active_runs import mark_run_started
+    from agent.steering_store import clear_steering_messages, peek_steering_messages
+    from web import runner
+
+    files = [{"id": "a1", "name": "report.pdf", "media_type": "application/pdf"},
+             {"id": "a2", "name": "shot.png", "media_type": "image/png"}]
+    note = " [attachments: report.pdf, shot.png; not opened: download_attachments_to_sandbox]"
+    calls = []
+    monkeypatch.setattr(runner._executor, "submit", lambda fn, *a: calls.append(a))
+    runner.submit_message(conversation_id, "U1", "summarize this", files)
+    assert calls[0][2] == "summarize this" + note
+    assert log.read_events(conversation_id)[0]["text"] == "summarize this"
+
+    mark_run_started("web", conversation_id, time.time())
+    runner.submit_message(conversation_id, "U1", "and this", files[:1])
+    assert peek_steering_messages("web", conversation_id)[0]["text"] == (
+        "and this [attachments: report.pdf; not opened: download_attachments_to_sandbox]")
+    clear_steering_messages("web", conversation_id)

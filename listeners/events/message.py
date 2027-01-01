@@ -263,12 +263,12 @@ def handle_message(
     ):
         return
 
-    from thread_context.message_text import extra_text as _extra_text
+    from thread_context.message_text import attachments_note, extra_text as _extra_text
     # What a voice or video clip on it says (agent.voice_clips), only now that they've opted in.
     from agent.voice_clips import notes_for as _clip_notes
     clip_text = _clip_notes(client, event)
     # Forwards, bot cards and link previews come after what they typed (thread_context.message_text).
-    full_text = text + _extra_text(event) + clip_text
+    full_text = text + _extra_text(event) + attachments_note(event) + clip_text
     reserved_at = steer_or_reserve(client, logger, channel_id, thread_ts, full_text, user_id, event["ts"])
     if reserved_at is None:
         return

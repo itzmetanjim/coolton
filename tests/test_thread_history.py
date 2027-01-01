@@ -150,9 +150,9 @@ def test_attachments_are_listed_with_their_file_ids():
     ])
     history = build_thread_context(client, "C1", "1.0", exclude_ts="9.0")
     texts = [p.content for m in history for p in m.parts]
-    assert texts[0].endswith("here's the log [attachments: build.log (F0AAA)]")
+    assert texts[0].endswith("here's the log [attachments: build.log (F0AAA); not opened: download_attachments_to_sandbox or get_slack_file_tool]")
     # A file-only message is kept, not dropped for having no text.
-    assert texts[1].endswith(" [attachments: screenshot.png (F0BBB), notes (F0CCC)]")
+    assert texts[1].endswith(" [attachments: screenshot.png (F0BBB), notes (F0CCC); not opened: download_attachments_to_sandbox or get_slack_file_tool]")
 
 
 def test_unseen_catch_up_includes_file_only_messages():
@@ -161,7 +161,7 @@ def test_unseen_catch_up_includes_file_only_messages():
         {"ts": "10.0", "user": "U1", "text": "<@UBOT> thoughts?"},
     ])
     unseen = build_unseen_messages(client, "C1", "1.0", "5.0", exclude_ts="10.0", history=[])
-    assert unseen[1].parts[0].content.endswith("[attachments: diagram.png (F0DDD)]")
+    assert unseen[1].parts[0].content.endswith("[attachments: diagram.png (F0DDD); not opened: download_attachments_to_sandbox or get_slack_file_tool]")
 
 
 def test_another_bot_is_named_not_just_its_id(monkeypatch):

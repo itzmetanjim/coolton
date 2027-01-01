@@ -109,7 +109,7 @@ def _answer(client, body: dict, message: dict, channel_id: str, thread_ts: str, 
     )
     from listeners.events.turn import release_reservation, run_agent_turn
     from thread_context import conversation_store
-    from thread_context.message_text import extra_text
+    from thread_context.message_text import attachments_note, extra_text
 
     event = {**message, "channel": channel_id, "ts": message_ts}
     if thread_ts:
@@ -122,7 +122,7 @@ def _answer(client, body: dict, message: dict, channel_id: str, thread_ts: str, 
     if not ensure_consent(client, say, user_id=user_id, channel_id=channel_id, thread_ts=thread_ts,
                           message_ts=message_ts):
         return
-    text = REANSWER_NOTE + (message.get("text") or "") + extra_text(event)
+    text = REANSWER_NOTE + (message.get("text") or "") + extra_text(event) + attachments_note(event)
     reserved_at = steer_or_reserve(client, logger, channel_id, thread_ts, text, user_id, message_ts)
     if reserved_at is None:
         return

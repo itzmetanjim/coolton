@@ -44,6 +44,15 @@ def _client() -> WebClient:
     return _bot_client
 
 
+def attachments_note(attachments: list[dict]) -> str:
+    """" [attachments: a.pdf, b.png]" for a web message's files ("" if none), so the model
+    knows they're there even when it hasn't opened them, and how to (images it also sees)."""
+    names = [a.get("name") or a.get("id") or "file" for a in attachments or [] if isinstance(a, dict)]
+    if not names:
+        return ""
+    return f" [attachments: {', '.join(names)}; not opened: download_attachments_to_sandbox]"
+
+
 def submit_message(conversation_id: str, user_id: str, text: str, attachments: list[dict] | None = None) -> None:
     """Record the message and either fold it into the run already in flight
     (steering — same rule Slack follows: don't race a second turn alongside a
@@ -99,13 +108,14 @@ def submit_message(conversation_id: str, user_id: str, text: str, attachments: l
 
     # Checked and marked under one lock, so two messages landing together can't
     # both see the conversation idle and each start a turn.
+    model_text = text + attachments_note(attachments)
     with _submit_lock:
         steer = is_run_active(WEB_CHANNEL_ID, conversation_id)
         if steer:
             logger.info("Steering: queuing message into active web run %s", conversation_id)
-            queue_steering_message(WEB_CHANNEL_ID, conversation_id, text, user_id, str(user_event["seq"]))
+            queue_steering_message(WEB_CHANNEL_ID, conversation_id, model_text, user_id, str(user_event["seq"]))
         else:
-            _submit_turn(conversation_id, user_id, text, user_event["seq"], attachments)
+            _submit_turn(conversation_id, user_id, model_text, user_event["seq"], attachments)
     if steer:
         log.append_event(conversation_id, {
             "type": "reaction", "op": "add", "emoji": "white_check_mark", "target_seq": user_event["seq"],

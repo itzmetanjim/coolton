@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pydantic_ai.messages import ModelRequest, ModelResponse, UserPromptPart, TextPart
 
 from agent import rfc_tags
-from thread_context.message_text import full_text
+from thread_context.message_text import attachments_note, full_text
 
 logger = logging.getLogger(__name__)
 
@@ -62,18 +62,6 @@ def _timestamp(msg: dict):
         return None
 
 
-def _attachments_note(msg: dict) -> str:
-    """" [attachments: name (F123), ...]" for a message's files, so the model
-    knows they exist and can fetch one by id (get_slack_file)."""
-    files = [f for f in (msg.get("files") or []) if isinstance(f, dict)]
-    if not files:
-        return ""
-    described = ", ".join(
-        f"{f.get('name') or f.get('title') or f.get('filetype') or 'file'} ({f.get('id', '?')})" for f in files
-    )
-    return f" [attachments: {described}]"
-
-
 def _has_content(msg: dict) -> bool:
     return bool(full_text(msg) or msg.get("files"))
 
@@ -93,7 +81,7 @@ def _to_model_message(client, msg: dict, name_cache: dict, coolton_bot_id: str):
     from agent.voice_clips import notes_for as clip_notes
 
     # What its voice or video clips say (agent.voice_clips): only ever this thread's messages.
-    text = full_text(msg) + _attachments_note(msg) + clip_notes(client, msg)
+    text = full_text(msg) + attachments_note(msg) + clip_notes(client, msg)
     try:
         is_bot_message = bool(msg.get("bot_id")) or msg.get("subtype") == "bot_message"
         if is_bot_message and coolton_bot_id and msg.get("user") == coolton_bot_id:
