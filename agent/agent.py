@@ -812,9 +812,9 @@ def upload_file_from_sandbox(
 ) -> str:
     """Post a file from the sandbox in the current channel/thread.
 
-    An image (png, jpg, gif, webp) shows in the thread itself: uploaded to Slack, or as an
-    image if that upload doesn't go through. Other files are hosted on Bucky
-    (bucky.hackclub.com), Hack Club's public file host, and their link is posted.
+    Uploads it as a Slack file (Slack's own upload), images and all. Only if Slack refuses
+    or doesn't share the upload does it fall back to hosting the file on the coolton web
+    helper and posting the link.
     """
     channel_id = ctx.deps.channel_id
     thread_ts = ctx.deps.thread_ts
@@ -830,13 +830,15 @@ def upload_file_from_sandbox(
             return f"Error: {e}"
         filename = os.path.basename(filepath)
         surface = _surface(ctx.deps)
+        if hasattr(surface, "upload_file"):
+            return surface.upload_file(file_content, filename, title=title, comment=initial_comment)
         if filename.lower().endswith(_IMAGE_SUFFIXES) and hasattr(surface, "upload_image"):
             return surface.upload_image(file_content, filename, title=title, comment=initial_comment)
 
-        from agent.bucky_client import upload_to_bucky
+        from agent.web64_client import upload_bytes
 
-        url = upload_to_bucky(file_content, filename)
-        return _surface(ctx.deps).post_file_link(url, filename, title=title, comment=initial_comment)
+        url = upload_bytes(file_content, filename)
+        return surface.post_file_link(url, filename, title=title, comment=initial_comment)
     except Exception as e:
         return f"Error uploading file: {e}"
 

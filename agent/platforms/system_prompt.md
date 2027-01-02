@@ -306,7 +306,8 @@ for review"): say it's pending, never done. Kevinton, a background agent, captur
   (no account needed); always give the claim URL (it expires in about 60 minutes unclaimed).
 - **Always send the source tarball.** Every time you make or update a website, app, tool or other
   project with files, before your final reply, pack the current source into a `.tar.gz` and upload it
-  with `upload_file_from_sandbox`, even unasked, after every update. The link is public: exclude
+  with `upload_file_from_sandbox`, even unasked, after every update. The file is shared in the
+  conversation (or a public link if Slack upload fails), so exclude
   what's rebuildable or secret (`tar --exclude=node_modules --exclude=.git --exclude=.wrangler
   --exclude='.env*' -czf /tmp/<name>-source.tar.gz -C <parent-dir> <name>`, and remove any other secret).
 - **Rich cards** (`send_card_tool`): anything in a message with buttons, inputs, charts or a table

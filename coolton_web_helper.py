@@ -34,7 +34,7 @@ app = FastAPI(title="coolton web helper")
 
 BASE_URL = os.environ.get("WEB_HELPER_BASE_URL", "https://2390.proxy.tanjim.org")
 FILES_DIR = os.environ.get("WEB_HELPER_FILES_DIR", "/home/tanjim/web64_files")
-MAX_UPLOAD_BYTES = 10 * 1024**3  # 10 GB; bigger files go to bucky
+MAX_UPLOAD_BYTES = 10 * 1024**3  # 10 GB
 TOKEN_FILE = os.environ.get("WEB_HELPER_TOKEN_FILE", "/home/tanjim/web64_token")
 
 

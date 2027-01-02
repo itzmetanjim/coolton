@@ -399,8 +399,8 @@ FEATURES: tuple[Feature, ...] = (
     ),
     Feature(
         "files", "Files in and out", "Code and the sandbox",
-        "coolton pulls your attachments (or any Slack file it may read) into its sandbox, and uploads files "
-        "it makes to Bucky, Hack Club's file host, with a link.",
+        "coolton pulls your attachments (or any Slack file it may read) into its sandbox, and hands back "
+        "files it makes by uploading them to Slack in the thread.",
         "- Example: attach a zip and ask `what's in here?`, or `@coolton make me a PDF of this and send it`",
         tip="Attach files and coolton can work on them, then hand back results as a download link.",
         tools=("download_attachments_to_sandbox", "get_slack_file_tool", "upload_file_from_sandbox"),

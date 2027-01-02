@@ -60,10 +60,41 @@ class SlackSurface:
         from agent.agent import _post_image_to_channel
         return _post_image_to_channel(self.channel_id, self.thread_ts, image_url, alt_text)
 
+    def upload_file(self, content: bytes, filename: str, title: str = "", comment: str = "") -> str:
+        """Post a file to the conversation as a Slack file (Slack's own upload). If Slack
+        refuses the upload or doesn't share it here within a few seconds (it has dropped
+        shares in this workspace), fall back to hosting it on the coolton web helper and
+        posting the link."""
+        from agent.mentions import defuse_mass_mentions
+
+        label = title or filename
+        comment = defuse_mass_mentions(_redact(comment, context="file comment")) if comment else ""
+        try:
+            resp = self.client.files_upload_v2(
+                channel=self.channel_id, thread_ts=self.thread_ts or None, content=content,
+                filename=filename, title=label, initial_comment=comment or None,
+            )
+            file_id = (resp.get("file") or {}).get("id") or ""
+            if file_id and self._shared_here(file_id):
+                return f"Uploaded {filename} to the thread."
+            logger.warning("Slack didn't share the upload of %s in %s; posting it as a link",
+                           filename, self.channel_id)
+            if file_id:  # so it can't turn up later beside the link
+                try:
+                    self.client.files_delete(file=file_id)
+                except Exception:
+                    logger.debug("Couldn't delete the unshared upload %s", file_id, exc_info=True)
+        except Exception as e:
+            logger.warning("Uploading %s to Slack failed (%s); posting it as a link", filename, e)
+        from agent.web64_client import upload_bytes
+
+        url = upload_bytes(content, filename)
+        return self.post_file_link(url, filename, title=title, comment=comment)
+
     def upload_image(self, content: bytes, filename: str, title: str = "", comment: str = "") -> str:
         """Post an image so it shows in the thread: uploaded as a Slack file, or, if Slack
         doesn't share the upload here within a few seconds (it has dropped shares in this
-        workspace), as an image block of the file hosted on Bucky."""
+        workspace), as an image block of the file hosted on the coolton web helper."""
         from agent.mentions import defuse_mass_mentions
 
         label = title or filename
@@ -85,9 +116,11 @@ class SlackSurface:
                     logger.debug("Couldn't delete the unshared upload %s", file_id, exc_info=True)
         except Exception as e:
             logger.warning("Uploading %s to Slack failed (%s); posting it as an image block", filename, e)
-        from agent.bucky_client import upload_to_bucky
+        import mimetypes
 
-        url = upload_to_bucky(content, filename)
+        from agent.web64_client import upload_bytes
+
+        url = upload_bytes(content, filename, mime=mimetypes.guess_type(filename)[0] or "")
         blocks = ([{"type": "markdown", "text": comment}] if comment else []) + [
             {"type": "image", "image_url": url, "alt_text": label[:2000],
              "title": {"type": "plain_text", "text": label[:2000]}}]
