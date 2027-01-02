@@ -42,6 +42,22 @@ class WebSurface:
         self._append({"type": "agent_message", "variant": "image", "url": image_url, "alt_text": alt_text})
         return None
 
+    def upload_file(self, content: bytes, filename: str, title: str = "", comment: str = "") -> str:
+        from agent.web64_client import upload_bytes
+
+        url = upload_bytes(content, filename)
+        return self.post_file_link(url, filename, title=title, comment=comment)
+
+    def upload_image(self, content: bytes, filename: str, title: str = "", comment: str = "") -> str:
+        from agent.web64_client import upload_bytes
+
+        url = upload_bytes(content, filename)
+        self._append({
+            "type": "agent_message", "variant": "image",
+            "url": url, "filename": filename, "title": title, "comment": comment,
+        })
+        return f"Uploaded {filename} to this conversation."
+
     def post_file_link(self, url: str, filename: str, title: str = "", comment: str = "") -> str:
         self._append({
             "type": "agent_message", "variant": "file",

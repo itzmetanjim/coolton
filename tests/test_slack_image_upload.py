@@ -10,7 +10,7 @@ from agent.surfaces.slack import SlackSurface
 @pytest.fixture
 def surface(monkeypatch):
     monkeypatch.setattr("time.sleep", lambda s: None)
-    monkeypatch.setattr("agent.bucky_client.upload_to_bucky", lambda content, name, mime="": f"https://host/{name}")
+    monkeypatch.setattr("agent.web64_client.upload_bytes", lambda content, name, mime="": f"https://host/{name}")
     client = Mock()
     client.files_upload_v2.return_value = {"ok": True, "file": {"id": "F1"}}
     return SlackSurface(client, "C1", "1.1", "1.2")
@@ -43,3 +43,23 @@ def test_a_failed_upload_becomes_an_image_block(surface):
     surface.upload_image(b"png", "shot.jpg")
     (image,) = surface.client.chat_postMessage.call_args.kwargs["blocks"]
     assert image["image_url"] == "https://host/shot.jpg"
+
+
+def test_a_non_image_file_is_uploaded_to_slack(surface):
+    surface.client.files_info.side_effect = None
+    surface.client.files_info.return_value = {"file": {"shares": {"private": {"C1": [{"ts": "2.2"}]}}}}
+    result = surface.upload_file(b"%PDF", "report.pdf", title="the report", comment="here")
+    assert result == "Uploaded report.pdf to the thread."
+    upload = surface.client.files_upload_v2.call_args.kwargs
+    assert (upload["channel"], upload["thread_ts"], upload["filename"], upload["title"]) == (
+        "C1", "1.1", "report.pdf", "the report")
+    surface.client.chat_postMessage.assert_not_called()
+
+
+def test_a_failed_file_upload_falls_back_to_a_hosted_link(surface):
+    surface.client.files_upload_v2.side_effect = RuntimeError("missing_scope")
+    surface.client.chat_postMessage.return_value = {"ok": True}
+    result = surface.upload_file(b"%PDF", "report.pdf")
+    post = surface.client.chat_postMessage.call_args.kwargs
+    assert "https://host/report.pdf" in post["text"]
+    assert result.startswith("Uploaded report.pdf")

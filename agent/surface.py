@@ -38,6 +38,10 @@ class Surface(Protocol):
         """Post an image. Returns None on success, or an error string."""
         ...
 
+    def upload_file(self, content: bytes, filename: str, title: str = "", comment: str = "") -> str:
+        """Post a file into the current conversation (a native Slack upload on Slack)."""
+        ...
+
     def post_file_link(self, url: str, filename: str, title: str = "", comment: str = "") -> str:
         """Post a link to a hosted file."""
         ...

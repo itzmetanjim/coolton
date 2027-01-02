@@ -61,7 +61,7 @@ Use this when someone asks about coolton itself. Answer from these facts, not gu
 
 ### Files
 - Downloads the thread's attachments, or any Slack file by id or link that it's allowed to read, into the sandbox.
-- Uploads files from the sandbox to Bucky (bucky.hackclub.com, Hack Club's file host) and posts the link.
+- Uploads files from the sandbox to Slack as a file in the thread (falling back to a hosted link only if Slack won't take it).
 
 ### Acting in Slack
 - Posts messages to other channels, threads or DMs, schedules messages, writes unsent drafts, and creates channels, DMs and group DMs. Every post made for someone carries a "(sent from @whoever-asked)" footer.
@@ -172,7 +172,7 @@ This is the same list as the public feature guide canvas, "coolton: everything i
 - **Big coding jobs with opencode**: For big coding jobs coolton can hand the work to opencode, an open-source coding agent, inside the sandbox. Example: `@coolton use opencode to port this script to TypeScript`
 - **Bulk work with code mode**: For bulk jobs, coolton writes a small program that calls its own tools in a loop, like checking hundreds of channel members at once. Example: `@coolton which members of #my-channel have a pronouns field set?`
 - **Data analysis (CSV, SQL)**: coolton analyzes CSVs and spreadsheets: summaries, SQL queries, charts and custom analysis code, and unpacks .tar.gz archives. Example: attach a CSV and ask `which month had the most signups? make a chart`
-- **Files in and out**: coolton pulls your attachments (or any Slack file it may read) into its sandbox, and uploads files it makes to Bucky, Hack Club's file host, with a link. Example: attach a zip and ask `what's in here?`, or `@coolton make me a PDF of this and send it`
+- **Files in and out**: coolton pulls your attachments (or any Slack file it may read) into its sandbox, and hands back files it makes by uploading them to Slack in the thread. Example: attach a zip and ask `what's in here?`, or `@coolton make me a PDF of this and send it`
 
 ### Browsers and a desktop
 - **Computer use (a real desktop)**: coolton drives a real desktop (Firefox, Chromium, LibreOffice, GIMP...) and a browser it controls from the command line, for websites and apps that need clicking around. Example: `@coolton open this site and check if the signup form works` It needs a model that can see; `[!WITH:vision]` picks one. Screenshots post to the thread as it goes.
